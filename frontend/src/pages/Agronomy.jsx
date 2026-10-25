@@ -1,56 +1,203 @@
 import { useTranslation } from "react-i18next";
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import api from '../services/api';
 import useFetchWithCache from '../hooks/useFetchWithCache';
 import useSpeechRecognition from '../hooks/useSpeechRecognition';
-import { motion, AnimatePresence, prefersReducedMotion } from 'framer-motion';
-import { Send, Bot, User, Sparkles, Sprout, CloudRain, Tractor, ChevronDown, Plus, MessageSquare, Trash2, Menu, Edit2, Check, X, ChartArea, RadioTower, Thermometer, Wind, Droplets, Umbrella, MapPin, Clock, Mic, MicOff, RotateCcw } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { 
+  Send, Bot, User, Sparkles, Sprout, CloudRain, Tractor, ChevronDown, 
+  Plus, MessageSquare, Trash2, Menu, Edit2, Check, X, ChartArea, 
+  RadioTower, Thermometer, Wind, Droplets, Umbrella, MapPin, Clock, 
+  Mic, MicOff, RotateCcw, Copy, Volume2, VolumeX, AlertTriangle, ShieldCheck
+} from 'lucide-react';
 
 const SUGGESTIONS = [
   { icon: Sprout, text: "What fertilizer is best for my crops?" },
   { icon: CloudRain, text: "Should I spray pesticide today given the weather?" },
   { icon: Tractor, text: "How can I improve my farm's yield this season?" },
-  {icon:ChartArea, text:"Can you help me analyze crop prices?"},
-  {icon:RadioTower,text:"What's the weather like for my farm today?"}
+  { icon: ChartArea, text: "Can you help me analyze crop prices?" },
+  { icon: RadioTower, text: "What's the weather like for my farm today?" }
 ];
 
 const WELCOME_MSG = { 
   id: 'welcome',
   sender: 'ai', 
-  text: "Hello! I am  Dr Agri  Ai, your elite AI Agronomist.\n\nI have access to your saved farm profile, crops, and live local weather data. How can I help you optimize your yield today?" 
+  text: "Hello! I am Dr Agri AI, your elite AI Agronomist.\n\nI have access to your saved farm profile, crops, and live local weather data. How can I help you optimize your yield today?",
+  source: 'agronomy_knowledge_engine',
+  model_used: 'Dr Agri AI Agronomist'
 };
 
+// ─── RICH MARKDOWN RENDERER ──────────────────────────────────────────
+const MarkdownMessage = ({ content }) => {
+  if (!content) return null;
+
+  const lines = content.split('\n');
+  const elements = [];
+  let currentList = [];
+  let listType = null; // 'ul' or 'ol'
+
+  const flushList = () => {
+    if (currentList.length > 0) {
+      if (listType === 'ol') {
+        elements.push(
+          <ol key={`ol-${elements.length}`} className="list-decimal pl-5 space-y-1.5 my-2">
+            {currentList.map((item, idx) => (
+              <li key={idx} className="text-gray-800 dark:text-gray-200 leading-relaxed">{renderInline(item)}</li>
+            ))}
+          </ol>
+        );
+      } else {
+        elements.push(
+          <ul key={`ul-${elements.length}`} className="space-y-1.5 my-2">
+            {currentList.map((item, idx) => (
+              <li key={idx} className="flex items-start gap-2 text-gray-800 dark:text-gray-200 leading-relaxed">
+                <span className="text-emerald-500 font-bold shrink-0 mt-0.5">•</span>
+                <span className="flex-1">{renderInline(item)}</span>
+              </li>
+            ))}
+          </ul>
+        );
+      }
+      currentList = [];
+      listType = null;
+    }
+  };
+
+  const renderInline = (str) => {
+    if (!str) return null;
+    // Replace bold **text**
+    const parts = str.split(/(\*\*.*?\*\*|`.*?`)/g);
+    return parts.map((part, index) => {
+      if (part.startsWith('**') && part.endsWith('**')) {
+        return <strong key={index} className="font-bold text-gray-900 dark:text-white">{part.slice(2, -2)}</strong>;
+      }
+      if (part.startsWith('`') && part.endsWith('`')) {
+        return <code key={index} className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-mono text-xs border border-emerald-200/50 dark:border-emerald-800/40">{part.slice(1, -1)}</code>;
+      }
+      return <span key={index}>{part}</span>;
+    });
+  };
+
+  lines.forEach((rawLine, lineIdx) => {
+    const line = rawLine.trim();
+
+    if (!line) {
+      flushList();
+      elements.push(<div key={`blank-${lineIdx}`} className="h-2" />);
+      return;
+    }
+
+    // Headers
+    if (line.startsWith('### ')) {
+      flushList();
+      elements.push(
+        <h4 key={`h4-${lineIdx}`} className="text-base font-bold text-gray-900 dark:text-white mt-3 mb-1.5 flex items-center gap-1.5">
+          {renderInline(line.slice(4))}
+        </h4>
+      );
+      return;
+    }
+    if (line.startsWith('## ')) {
+      flushList();
+      elements.push(
+        <h3 key={`h3-${lineIdx}`} className="text-lg font-bold text-gray-900 dark:text-white mt-4 mb-2">
+          {renderInline(line.slice(3))}
+        </h3>
+      );
+      return;
+    }
+    if (line.startsWith('# ')) {
+      flushList();
+      elements.push(
+        <h2 key={`h2-${lineIdx}`} className="text-xl font-black text-gray-900 dark:text-white mt-4 mb-2">
+          {renderInline(line.slice(2))}
+        </h2>
+      );
+      return;
+    }
+
+    // Numbered lists (e.g. "1. ", "2. ")
+    const numMatch = line.match(/^(\d+)\.\s+(.*)/);
+    if (numMatch) {
+      if (listType !== 'ol') flushList();
+      listType = 'ol';
+      currentList.push(numMatch[2]);
+      return;
+    }
+
+    // Bullet points (e.g. "• ", "- ", "* ")
+    if (line.startsWith('• ') || line.startsWith('- ') || line.startsWith('* ')) {
+      if (listType !== 'ul') flushList();
+      listType = 'ul';
+      currentList.push(line.slice(2));
+      return;
+    }
+
+    // Callout/Alert lines (starting with 🌱, ⚠️, ✅, 🌦️)
+    if (line.startsWith('🌱') || line.startsWith('⚠️') || line.startsWith('✅') || line.startsWith('🌦️')) {
+      flushList();
+      elements.push(
+        <div key={`callout-${lineIdx}`} className="p-3 my-2 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-800/40 text-emerald-950 dark:text-emerald-100 text-sm font-medium leading-relaxed">
+          {renderInline(line)}
+        </div>
+      );
+      return;
+    }
+
+    // Regular paragraph
+    flushList();
+    elements.push(
+      <p key={`p-${lineIdx}`} className="text-gray-800 dark:text-gray-200 leading-relaxed my-1">
+        {renderInline(line)}
+      </p>
+    );
+  });
+
+  flushList();
+  return <div className="space-y-1 text-[15px]">{elements}</div>;
+};
+
+// ─── MAIN AGRONOMY COMPONENT ─────────────────────────────────────────
 const Agronomy = () => {
   const { t } = useTranslation();
-  
 
   // State for History
   const [sessions, setSessions] = useState(() => {
-    const saved = localStorage.getItem('agrivision_chat_history');
-    let parsed = saved ? JSON.parse(saved) : [];
-    
-    // Clean up any empty "New Chat" duplicates so we don't spam the history
-    parsed = parsed.filter(s => !(s.title === 'New Chat' && s.messages.length <= 1));
-    
-    // Always inject a fresh "New Chat" at the top when the page loads
-    // This ensures every visit to the AI Assistant starts a fresh session
-    return [{ id: Date.now().toString(), title: 'New Chat', messages: [WELCOME_MSG] }, ...parsed];
+    try {
+      const saved = localStorage.getItem('agrivision_chat_history');
+      let parsed = saved ? JSON.parse(saved) : [];
+      parsed = parsed.filter(s => !(s.title === 'New Chat' && s.messages.length <= 1));
+      return [{ id: Date.now().toString(), title: 'New Chat', messages: [WELCOME_MSG] }, ...parsed];
+    } catch (e) {
+      return [{ id: Date.now().toString(), title: 'New Chat', messages: [WELCOME_MSG] }];
+    }
   });
 
   const [activeSessionId, setActiveSessionId] = useState(() => sessions[0].id);
-  // Default to hidden so it opens only when hamburger menu is clicked
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [language, setLanguage] = useState('en-US');
+  const [editingChatId, setEditingChatId] = useState(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [copiedMsgId, setCopiedMsgId] = useState(null);
+  const [speakingMsgId, setSpeakingMsgId] = useState(null);
 
   const activeSession = sessions.find(s => s.id === activeSessionId) || sessions[0];
   const messages = activeSession?.messages || [];
 
-  const [input, setInput] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [language, setLanguage] = useState('en-US');
-
-  const [editingChatId, setEditingChatId] = useState(null);
-  const [editTitle, setEditTitle] = useState('');
-  const { isListening, transcript, setTranscript, toggleListening, hasSupport } = useSpeechRecognition(language);
+  // Speech Recognition Hook
+  const { 
+    isListening, 
+    transcript, 
+    interimTranscript,
+    setTranscript, 
+    resetTranscript, 
+    toggleListening, 
+    stopListening,
+    error: speechError, 
+    hasSupport 
+  } = useSpeechRecognition(language);
 
   // Sync speech transcript with input
   useEffect(() => {
@@ -59,38 +206,89 @@ const Agronomy = () => {
     }
   }, [transcript]);
 
-  // Weather State using global cache to prevent refetching on route change
+  // Weather State using global cache
   const { data: weatherData, loading: weatherLoading } = useFetchWithCache('/weather');
 
-
   const chatContainerRef = useRef(null);
+  const inputRef = useRef(null);
 
-  // Sync to localStorage
+  // Sync sessions to localStorage
   useEffect(() => {
-    localStorage.setItem('agrivision_chat_history', JSON.stringify(sessions));
+    try {
+      localStorage.setItem('agrivision_chat_history', JSON.stringify(sessions));
+    } catch (e) {}
   }, [sessions]);
 
-  const scrollToBottom = () => {
-    
-
+  // Auto scroll to bottom
+  const scrollToBottom = useCallback(() => {
     if (chatContainerRef.current) {
       chatContainerRef.current.scrollTo({
         top: chatContainerRef.current.scrollHeight,
         behavior: 'smooth'
       });
     }
-  };
+  }, []);
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages, loading, activeSessionId]);
+  }, [messages, loading, activeSessionId, scrollToBottom]);
+
+  // Handle Speech Synthesis (TTS)
+  const handleToggleSpeak = useCallback((msg) => {
+    if (typeof window === 'undefined' || !window.speechSynthesis) return;
+
+    if (speakingMsgId === msg.id) {
+      window.speechSynthesis.cancel();
+      setSpeakingMsgId(null);
+      return;
+    }
+
+    // Cancel any ongoing speech
+    window.speechSynthesis.cancel();
+
+    // Clean markdown symbols for natural speech
+    const cleanSpeech = msg.text
+      .replace(/[*#_`•]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const utterance = new SpeechSynthesisUtterance(cleanSpeech);
+    utterance.lang = language || 'en-US';
+    utterance.rate = 0.95; // comfortable cadence for agricultural guidance
+
+    utterance.onend = () => setSpeakingMsgId(null);
+    utterance.onerror = () => setSpeakingMsgId(null);
+
+    setSpeakingMsgId(msg.id);
+    window.speechSynthesis.speak(utterance);
+  }, [speakingMsgId, language]);
+
+  // Stop speech synthesis on unmount
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  // Copy to clipboard
+  const handleCopyMessage = async (text, id) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsgId(id);
+      setTimeout(() => setCopiedMsgId(null), 2000);
+    } catch (err) {
+      console.warn("Copy failed:", err);
+    }
+  };
 
   const handleNewChat = () => {
-    
+    if (isListening && typeof stopListening === 'function') stopListening();
+    if (typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.cancel();
+    setSpeakingMsgId(null);
 
-    // If there is already an empty New Chat, just switch to it instead of making a duplicate
     const emptyChat = sessions.find(s => s.title === 'New Chat' && s.messages.length <= 1);
-
     if (emptyChat) {
       setActiveSessionId(emptyChat.id);
     } else {
@@ -107,8 +305,6 @@ const Agronomy = () => {
   };
 
   const handleDeleteChat = (id, e) => {
-    
-
     e.stopPropagation();
     const updated = sessions.filter(s => s.id !== id);
     if (updated.length === 0) {
@@ -122,8 +318,6 @@ const Agronomy = () => {
   };
 
   const handleSaveEdit = (id, e) => {
-    
-
     e.stopPropagation();
     if (editTitle.trim()) {
       setSessions(prev => prev.map(s => s.id === id ? { ...s, title: editTitle.trim() } : s));
@@ -132,11 +326,8 @@ const Agronomy = () => {
   };
 
   const updateActiveSession = (newMessages) => {
-    
-
     setSessions(prev => prev.map(s => {
       if (s.id === activeSessionId) {
-        // Auto-generate title from first user message if it's "New Chat"
         let title = s.title;
         if (title === 'New Chat' && newMessages.length > 1) {
           const firstUserMsg = newMessages.find(m => m.sender === 'user');
@@ -151,6 +342,11 @@ const Agronomy = () => {
   };
 
   const handleSend = async (textOverride = null) => {
+    // If speech recognition is running, stop it cleanly
+    if (isListening && typeof stopListening === 'function') stopListening();
+    if (typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.cancel();
+    setSpeakingMsgId(null);
+
     const textToSend = typeof textOverride === 'string' ? textOverride : input;
     if (!textToSend || !textToSend.trim() || loading) return;
 
@@ -165,10 +361,11 @@ const Agronomy = () => {
         content: m.text
       }));
 
-    const userMsg = { id: Date.now().toString(), sender: 'user', text: trimmedText };
+    const userMsg = { id: Date.now().toString(), sender: 'user', text: trimmedText, timestamp: Date.now() };
     const newMessages = [...messages, userMsg];
     updateActiveSession(newMessages);
     setInput('');
+    if (typeof resetTranscript === 'function') resetTranscript();
     setLoading(true);
 
     try {
@@ -184,7 +381,8 @@ const Agronomy = () => {
         text: response.data.reply,
         source: response.data?.source,
         model_used: response.data?.model_used,
-        warning: response.data?.warning
+        warning: response.data?.warning,
+        timestamp: Date.now()
       };
       updateActiveSession([...newMessages, aiMsg]);
     } catch (error) {
@@ -192,35 +390,23 @@ const Agronomy = () => {
       const errorMsg = { 
         id: (Date.now() + 1).toString(), 
         sender: 'ai', 
-        text: "I'm sorry, I'm having trouble connecting to the agronomy engine right now. Please tap Retry to try again.",
+        text: "I'm sorry, I'm having trouble connecting to the agronomy intelligence engine right now. Please tap Retry to try again.",
         isError: true,
-        failedText: trimmedText
+        failedText: trimmedText,
+        timestamp: Date.now()
       };
       updateActiveSession([...newMessages, errorMsg]);
     } finally {
       setLoading(false);
+      setTimeout(() => inputRef.current?.focus(), 100);
     }
   };
 
   const handleKeyDown = (e) => {
-    
-
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSend();
     }
-  };
-
-  const renderText = (text) => {
-    
-
-    const parts = text.split(/(\*\*.*?\*\*)/g);
-    return parts.map((part, index) => {
-      if (part.startsWith('**') && part.endsWith('**')) {
-        return <strong key={index} className="font-bold">{part.slice(2, -2)}</strong>;
-      }
-      return <span key={index}>{part}</span>;
-    });
   };
 
   return (
@@ -239,7 +425,7 @@ const Agronomy = () => {
         <div className="p-3 sm:p-4 border-b border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950/50 flex items-center gap-2">
           <button 
             onClick={handleNewChat}
-            className="flex-1 flex items-center justify-center gap-2 bg-gray-900 dark:bg-white text-white dark:text-gray-900 py-2 sm:py-2.5 rounded-xl font-bold text-sm hover:scale-[1.02] transition shadow-md"
+            className="flex-1 flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-600 text-white py-2 sm:py-2.5 rounded-xl font-bold text-sm transition shadow-md cursor-pointer"
           >
             <Plus size={18} />{t("new_chat")}
           </button>
@@ -258,7 +444,7 @@ const Agronomy = () => {
               key={session.id}
               onClick={() => {
                 setActiveSessionId(session.id);
-                setIsSidebarOpen(false); // Close drawer on selection
+                setIsSidebarOpen(false);
               }}
               className={`flex items-center justify-between p-3 rounded-xl cursor-pointer transition group min-w-[14rem] ${
                 activeSessionId === session.id 
@@ -331,7 +517,7 @@ const Agronomy = () => {
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button 
               onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-              className="p-1.5 sm:p-2 -ml-1 text-gray-500 hover:text-gray-900 dark:hover:text-white transition rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 bg-white dark:bg-gray-800 shadow-sm border border-gray-200 dark:border-gray-700 md:border-transparent md:shadow-none shrink-0"
+              className="p-1.5 sm:p-2 -ml-1 text-gray-500 hover:text-gray-900 dark:hover:text-white transition rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 bg-white dark:bg-gray-800 shadow-sm border border-gray-200 dark:border-gray-700 md:border-transparent md:shadow-none shrink-0 cursor-pointer"
               title="Show Chat History & New Chat"
             >
               <Menu size={18} className="sm:w-5 sm:h-5" />
@@ -373,11 +559,9 @@ const Agronomy = () => {
               <div className="flex items-center gap-1.5"><Wind size={14} className="text-teal-500" /> <span>{t("wind_")}{weatherData.wind_speed}{t("m_s")}</span></div>
             </div>
             
-              
-              <div className="flex items-center gap-1.5">
-                <Clock size={12} /> 
-                <span>{new Date(weatherData.retrieved_at * 1000).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
-              
+            <div className="flex items-center gap-1.5">
+              <Clock size={12} /> 
+              <span>{new Date(weatherData.retrieved_at * 1000).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
             </div>
           </div>
         ) : weatherLoading ? (
@@ -395,63 +579,137 @@ const Agronomy = () => {
           </div>
         )}
 
-        {/* Chat Area */}
+        {/* Speech Recognition Error Banner */}
+        {speechError && (
+          <div className="bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 px-4 py-2 flex items-center justify-between text-xs text-amber-800 dark:text-amber-200">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={14} className="text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>{speechError}</span>
+            </div>
+            <button onClick={resetTranscript} className="text-amber-700 hover:text-amber-900 dark:hover:text-amber-100 p-1">
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
+        {/* Chat Messages Area */}
         <div ref={chatContainerRef} className="flex-1 overflow-y-scroll p-4 md:p-8 space-y-6 overflow-x-hidden">
           <div className="max-w-4xl mx-auto space-y-6">
-            <AnimatePresence>
+            <AnimatePresence initial={false}>
               {messages.map((msg) => (
                 <motion.div
                   key={msg.id}
-                  initial={{ opacity: 0, y: 10 }}
+                  initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className={`flex gap-4 ${msg.sender === 'user' ? 'flex-row-reverse' : 'flex-row'}`}
+                  transition={{ duration: 0.2 }}
+                  className={`flex gap-3 sm:gap-4 ${msg.sender === 'user' ? 'flex-row-reverse' : 'flex-row'}`}
                 >
                   {/* Avatar */}
-                  <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-sm ${
+                  <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center shrink-0 shadow-sm ${
                     msg.sender === 'user' 
                       ? 'bg-gray-900 dark:bg-white text-white dark:text-gray-900' 
-                      : 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/50'
+                      : 'bg-gradient-to-br from-emerald-500 to-green-600 text-white shadow-emerald-500/20'
                   }`}>
                     {msg.sender === 'user' ? <User size={18} /> : <Bot size={20} />}
                   </div>
 
-                  {/* Message Bubble */}
-                  <div className={`max-w-[85%] md:max-w-[75%] rounded-2xl p-4 ${
-                    msg.sender === 'user'
-                      ? 'bg-gray-900 dark:bg-white text-white dark:text-gray-900 rounded-tr-sm'
-                      : msg.isError
-                      ? 'bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-200 rounded-tl-sm shadow-sm'
-                      : 'bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-gray-800 dark:text-gray-200 rounded-tl-sm shadow-sm'
-                  }`}>
-                    <div className="whitespace-pre-wrap break-words leading-relaxed text-[15px]">
-                      {renderText(msg.text)}
+                  {/* Message Bubble Container */}
+                  <div className="max-w-[88%] md:max-w-[80%] flex flex-col gap-1.5">
+                    <div className={`rounded-2xl p-4 sm:p-5 ${
+                      msg.sender === 'user'
+                        ? 'bg-gray-900 dark:bg-gray-800 text-white rounded-tr-sm shadow-md'
+                        : msg.isError
+                        ? 'bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-red-900 dark:text-red-200 rounded-tl-sm shadow-sm'
+                        : 'bg-white dark:bg-gray-900 border border-gray-200/80 dark:border-gray-800 text-gray-900 dark:text-gray-100 rounded-tl-sm shadow-xs'
+                    }`}>
+                      {msg.sender === 'user' ? (
+                        <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{msg.text}</p>
+                      ) : (
+                        <MarkdownMessage content={msg.text} />
+                      )}
+
+                      {/* Error State with Retry Button */}
+                      {msg.isError && msg.failedText && (
+                        <button
+                          onClick={() => handleSend(msg.failedText)}
+                          disabled={loading}
+                          className="mt-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-white dark:bg-gray-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition shadow-xs disabled:opacity-50 cursor-pointer"
+                        >
+                          <RotateCcw size={13} /> Retry
+                        </button>
+                      )}
                     </div>
-                    {msg.isError && msg.failedText && (
-                      <button
-                        onClick={() => handleSend(msg.failedText)}
-                        disabled={loading}
-                        className="mt-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-white dark:bg-gray-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition shadow-xs disabled:opacity-50"
-                      >
-                        <RotateCcw size={13} /> Retry
-                      </button>
+
+                    {/* Action Bar for AI Messages */}
+                    {msg.sender === 'ai' && !msg.isError && (
+                      <div className="flex items-center gap-2 px-1 text-xs text-gray-400 dark:text-gray-500">
+                        {/* Copy button */}
+                        <button
+                          onClick={() => handleCopyMessage(msg.text, msg.id)}
+                          className="flex items-center gap-1 hover:text-emerald-600 dark:hover:text-emerald-400 transition p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer"
+                          title="Copy advice"
+                        >
+                          {copiedMsgId === msg.id ? (
+                            <>
+                              <Check size={13} className="text-emerald-500" />
+                              <span className="text-[11px] text-emerald-500 font-semibold">Copied!</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy size={13} />
+                              <span className="text-[11px] hidden sm:inline">Copy</span>
+                            </>
+                          )}
+                        </button>
+
+                        {/* Read Aloud / TTS button */}
+                        <button
+                          onClick={() => handleToggleSpeak(msg)}
+                          className={`flex items-center gap-1 transition p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer ${
+                            speakingMsgId === msg.id 
+                              ? 'text-emerald-600 dark:text-emerald-400 font-semibold' 
+                              : 'hover:text-emerald-600 dark:hover:text-emerald-400'
+                          }`}
+                          title={speakingMsgId === msg.id ? "Stop voice reading" : "Read aloud"}
+                        >
+                          {speakingMsgId === msg.id ? (
+                            <>
+                              <VolumeX size={13} className="text-red-500 animate-pulse" />
+                              <span className="text-[11px] text-emerald-600 dark:text-emerald-400">Playing...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 size={13} />
+                              <span className="text-[11px] hidden sm:inline">Listen</span>
+                            </>
+                          )}
+                        </button>
+
+                        {/* Intelligence Source Badge */}
+                        <span className="ml-auto text-[10px] uppercase tracking-wider font-bold text-gray-400 dark:text-gray-600 flex items-center gap-1">
+                          <ShieldCheck size={11} className="text-emerald-500/70" />
+                          {msg.source === 'gemini' ? (msg.model_used || 'Gemini 2.5 Flash') : 'Agronomy Engine'}
+                        </span>
+                      </div>
                     )}
                   </div>
                 </motion.div>
               ))}
             </AnimatePresence>
 
+            {/* Thinking / Typing Indicator */}
             {loading && (
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex gap-4">
-                <div className="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/50 flex items-center justify-center shrink-0">
+              <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="flex gap-3 sm:gap-4">
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-br from-emerald-500 to-green-600 text-white flex items-center justify-center shrink-0 shadow-sm">
                   <Bot size={20} />
                 </div>
-                <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl rounded-tl-sm p-4 shadow-sm flex items-center gap-2">
-                  <div className="flex gap-1">
+                <div className="bg-white dark:bg-gray-900 border border-gray-200/80 dark:border-gray-800 rounded-2xl rounded-tl-sm p-4 shadow-xs flex items-center gap-3">
+                  <div className="flex gap-1.5 items-center">
                     <span className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
                     <span className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
                     <span className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
                   </div>
-                  <span className="text-sm font-medium text-gray-500 ml-2">{t("analyzing farm conter")}</span>
+                  <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{t("analyzing farm conter")}...</span>
                 </div>
               </motion.div>
             )}
@@ -459,39 +717,48 @@ const Agronomy = () => {
         </div>
 
         {/* Input Area */}
-        <div className="bg-white/90 dark:bg-gray-900/90 backdrop-blur-md border-t border-gray-200 dark:border-gray-800 p-4 shrink-0">
+        <div className="bg-white/95 dark:bg-gray-900/95 backdrop-blur-md border-t border-gray-200 dark:border-gray-800 p-3 sm:p-4 shrink-0">
           <div className="max-w-4xl mx-auto">
             
-            {/* Suggestions (Only show if few messages) */}
+            {/* Quick Suggestions (Shown when conversation is short) */}
             {messages.length <= 2 && (
-              <div className="flex flex-wrap gap-2 mb-4">
+              <div className="flex flex-wrap gap-2 mb-3">
                 {SUGGESTIONS.map((sug, idx) => (
                   <button
                     key={idx}
                     onClick={() => handleSend(sug.text)}
-                    className="flex items-center gap-2 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 text-xs font-bold px-4 py-2 rounded-full hover:bg-emerald-50 dark:hover:bg-emerald-900/30 hover:text-emerald-700 dark:hover:text-emerald-400 hover:border-emerald-200 dark:hover:border-emerald-800 transition"
+                    className="flex items-center gap-2 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 text-xs font-semibold px-3.5 py-1.5 rounded-full hover:bg-emerald-50 dark:hover:bg-emerald-900/30 hover:text-emerald-700 dark:hover:text-emerald-400 hover:border-emerald-300 transition cursor-pointer"
                   >
-                    <sug.icon size={14} /> {sug.text}
+                    <sug.icon size={13} className="text-emerald-500" /> {sug.text}
                   </button>
                 ))}
               </div>
             )}
 
-            <div className="relative flex items-end gap-2 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded-2xl p-2 focus-within:ring-2 focus-within:ring-emerald-500 focus-within:border-transparent transition shadow-inner">
+            {/* Live Interim Speech Preview */}
+            {isListening && interimTranscript && (
+              <div className="mb-2 px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2 animate-pulse">
+                <Mic size={13} className="text-red-500 shrink-0" />
+                <span className="truncate">Hearing: <em>"{interimTranscript}"</em></span>
+              </div>
+            )}
+
+            {/* Input Box */}
+            <div className="relative flex items-center gap-2 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded-2xl p-1.5 focus-within:ring-2 focus-within:ring-emerald-500 focus-within:border-transparent transition shadow-xs">
               {hasSupport && (
                 <button
+                  type="button"
                   onClick={() => {
                     if (isListening) {
-                      toggleListening();
+                      stopListening();
                     } else {
-                      setTranscript('');
-                      setInput('');
+                      resetTranscript();
                       toggleListening();
                     }
                   }}
-                  className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition shadow-sm ${
+                  className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 transition shadow-xs cursor-pointer ${
                     isListening 
-                      ? 'bg-red-500 text-white animate-pulse shadow-red-500/50' 
+                      ? 'bg-red-500 text-white animate-pulse shadow-red-500/40' 
                       : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-700'
                   }`}
                   title={isListening ? "Stop listening" : "Start speaking"}
@@ -499,29 +766,31 @@ const Agronomy = () => {
                   {isListening ? <MicOff size={18} /> : <Mic size={18} />}
                 </button>
               )}
+
               <input
+                ref={inputRef}
                 type="text"
                 value={input}
-                onChange={(e) => {
-                  setInput(e.target.value);
-                  if (isListening) setTranscript(e.target.value);
-                }}
+                onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder={isListening ? "Listening..." : "Ask Agri AI about crop diseases, fertilizers..."}
-                className="w-full bg-transparent text-gray-900 dark:text-white placeholder-gray-500 text-[15px] outline-none py-2.5 px-3"
+                placeholder={isListening ? "Listening... Speak now" : "Ask Agri AI about crops, fertilizers, pest diseases..."}
+                disabled={loading}
+                className="w-full bg-transparent text-gray-900 dark:text-white placeholder-gray-400 text-[15px] outline-none py-2 px-2 disabled:opacity-50"
               />
+
               <button
-                onClick={() => {
-                  if (isListening) toggleListening();
-                  handleSend();
-                }}
+                type="button"
+                onClick={() => handleSend()}
                 disabled={!input.trim() || loading}
-                className="w-11 h-11 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0 hover:bg-emerald-600 disabled:opacity-50 disabled:bg-gray-300 dark:disabled:bg-gray-700 transition shadow-md"
+                className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-600 text-white flex items-center justify-center shrink-0 disabled:opacity-40 disabled:bg-gray-300 dark:disabled:bg-gray-700 transition shadow-md cursor-pointer"
+                title="Send message"
               >
                 <Send size={18} className={input.trim() ? "translate-x-0.5 -translate-y-0.5" : ""} />
               </button>
             </div>
-            <p className="text-center text-[10px] font-bold text-gray-400 dark:text-gray-600 mt-3 uppercase tracking-wider">{t("dr agri ai can make mistake")}</p>
+
+            {/* Disclaimer */}
+            <p className="text-center text-[10px] font-bold text-gray-400 dark:text-gray-600 mt-2.5 uppercase tracking-wider">{t("dr agri ai can make mistake")}</p>
           </div>
         </div>
       </div>

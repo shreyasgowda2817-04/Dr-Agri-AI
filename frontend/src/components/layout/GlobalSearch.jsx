@@ -1,9 +1,10 @@
 import { useTranslation } from "react-i18next";
 import { useState, useEffect, useRef } from 'react';
-import { Search, Loader2, Sparkles, Navigation, Info, ArrowRight, Zap, Target, CreditCard, LayoutDashboard, Settings } from 'lucide-react';
+import { Search, Loader2, Sparkles, Navigation, Info, ArrowRight, Zap, Target, CreditCard, LayoutDashboard, Settings, ShoppingBagIcon, CropIcon, CornerUpLeftIcon, LeafIcon } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import api from '../../services/api';
 import { motion, AnimatePresence } from 'framer-motion';
+import CropManager from "../../pages/CropManager";
 
 const GlobalSearch = () => {
   const { t } = useTranslation();
@@ -21,7 +22,7 @@ const GlobalSearch = () => {
     const handleKeyDown = (e) => {
       
 
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key === 's') {
         e.preventDefault();
         setIsOpen((prev) => !prev);
       }
@@ -85,8 +86,10 @@ const GlobalSearch = () => {
   const quickActions = [
     { icon: <Zap size={18} className="text-emerald-500" />, label: 'Run AI Disease Scan', url: '/scan' },
     { icon: <Target size={18} className="text-blue-500" />, label: 'Add New Farm Plot', url: '/farm' },
-    { icon: <CreditCard size={18} className="text-purple-500" />, label: 'Upgrade to Pro', url: '/settings' },
+    { icon: <CreditCard size={18} className="text-purple-500" />, label: 'Upgrade to Pro', url: '/settings/billing' },
     { icon: <LayoutDashboard size={18} className="text-amber-500" />, label: 'View Analytics', url: '/dashboard' },
+    { icon: <ShoppingBagIcon size={18} className="text-emerald-500" />, label: 'Order your items', url: '/marketplace' },
+    { icon: <LeafIcon size={18} className="text-emerald-500" />, label: 'My Crops', url: '/crops' },
   ];
 
   return (
@@ -100,8 +103,7 @@ const GlobalSearch = () => {
       >
         <Search size={16} className="shrink-0 text-gray-400" />
         <span className="flex-1 text-left truncate">{t("search_dr_agri___")}</span>
-        <kbd className="hidden sm:inline-flex items-center gap-1 font-sans text-xs bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded px-1.5 py-0.5 shadow-sm font-bold shrink-0">
-          <span className="text-xs">⌘</span>{t("k")}</kbd>
+        
       </button>
 
       {/* Command K Modal Overlay */}
@@ -180,8 +182,8 @@ const GlobalSearch = () => {
                         <div className="w-16 h-16 bg-gray-100 dark:bg-gray-800 rounded-full flex items-center justify-center mx-auto mb-4">
                           <Search className="text-gray-400 w-8 h-8" />
                         </div>
-                        <p className="text-gray-900 dark:text-white font-bold">{t("no_results_found_for")}{query}"</p>
-                        <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{t("try_searching_for__d")}</p>
+                        <p className="text-gray-900 dark:text-white font-bold">{t("no_results_found")}{query}"</p>
+                        <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{t("try_searching_for_diseas")}</p>
                       </div>
                     ) : (
                       <div className="space-y-1">
@@ -222,7 +224,7 @@ const GlobalSearch = () => {
                   <span className="flex items-center gap-1"><kbd className="bg-gray-200 dark:bg-gray-800 px-1.5 py-0.5 rounded text-gray-600 dark:text-gray-300 font-sans">{t("enter")}</kbd>{t("to_select")}</span>
                 </div>
                 <div className="flex items-center gap-1 text-xs font-bold text-gray-400">
-                  <Sparkles size={12} className="text-emerald-500" />{t("powered_by_gemini")}</div>
+                  <Sparkles size={12} className="text-emerald-500" />{t("powered by Agri Ai")}</div>
               </div>
             </motion.div>
           </div>

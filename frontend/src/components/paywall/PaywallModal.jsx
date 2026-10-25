@@ -9,7 +9,7 @@ import { useDispatch, useSelector } from 'react-redux';
 
 const PRO_FEATURES = [
   'Unlimited AI Disease Scans',
-  'Priority AI Chatbot (Gemini 2.5)',
+  'Priority AI Chatbot (Agri Ai 2.5)',
   'Full IoT Real-Time Analytics',
   'Marketplace & E-Commerce Access',
   'PDF Reports & Order History',

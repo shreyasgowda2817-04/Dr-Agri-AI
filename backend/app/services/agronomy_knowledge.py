@@ -1,6 +1,6 @@
 """
 Dr Agri AI - Advanced Autonomous Agronomy Knowledge Engine
-Provides intelligent, multi-lingual agronomy consultation when external LLMs
+Provides intelligent, multi-turn, multi-lingual agronomy consultation when external LLMs
 (Gemini API) are unreachable, unauthenticated, rate-limited, or awaiting user key setup.
 """
 
@@ -10,6 +10,33 @@ from typing import Optional, Dict, Any, List
 CROP_DATABASE = {
     "tomato": {
         "name": "Tomato",
+        "synonyms": ["tomato", "tomatoes", "tamatar", "ಟೊಮೆಟೊ", "टमाटर", "టమోటా", "தக்காளி"],
+        "stages": {
+            "seedling": {
+                "name": "Seedling / Nursery Stage",
+                "fertilizer": "Apply 19:19:19 (3 g/L) root drench or 12:61:0 (Mono Ammonium Phosphate) @ 3 g/L for root initiation. Drench with Trichoderma viride to prevent damping off.",
+                "action": "Ensure soil in nursery trays is moist but not saturated. Provide 50% shade netting.",
+                "warning": "Do not apply heavy granular fertilizer directly touching tender young stems."
+            },
+            "vegetative": {
+                "name": "Vegetative Growth Stage",
+                "fertilizer": "Apply basal DAP (50 kg/acre) + MOP (25 kg/acre). Foliar spray NPK 19:19:19 @ 4-5 g/L every 10 days with Micronutrient mixture (Zinc, Iron, Manganese) @ 1.5 g/L.",
+                "action": "Stake plants with bamboo stakes or trellis wires to keep foliage off moist soil. Prune lower sucker leaves.",
+                "warning": "Excessive nitrogen at this stage can delay flowering and make plants susceptible to early blight."
+            },
+            "flowering": {
+                "name": "Flowering Stage",
+                "fertilizer": "Reduce nitrogen to prevent flower drop. Spray NPK 13:0:45 (Potassium Nitrate) @ 4 g/L or 0:52:34 (MKP) @ 4 g/L every 10-12 days. Spray Soluble Boron (20%) @ 1 g/L + Chelated Calcium @ 1 g/L at peak bloom to prevent blossom drop and blossom end rot.",
+                "action": "Maintain uniform soil moisture. Avoid alternate drought and excessive flooding. Tap trellis wires gently to aid self-pollination.",
+                "warning": "Never apply high-nitrogen fertilizers (like pure Urea) during bloom; excess nitrogen causes flower abortion and poor fruit set."
+            },
+            "fruiting": {
+                "name": "Fruiting & Harvesting Stage",
+                "fertilizer": "Apply Sulphate of Potash (SOP 0:0:50) @ 5 g/L or fertigate 3 kg/acre every 4 days. Spray Calcium Nitrate @ 2 g/L to enhance fruit wall thickness and shelf life.",
+                "action": "Harvest mature green or breaker-stage fruits early morning. Scout underside of leaves for fruit borer larvae.",
+                "warning": "Irregular irrigation during fruiting causes radial and concentric fruit cracking."
+            }
+        },
         "common_diseases": {
             "blight": {
                 "name": "Tomato Early/Late Blight (Alternaria / Phytophthora)",
@@ -49,6 +76,27 @@ CROP_DATABASE = {
     },
     "potato": {
         "name": "Potato",
+        "synonyms": ["potato", "potatoes", "aloo", "ಆಲೂಗಡ್ಡೆ", "आलू", "బంగాళాదుంప", "உருளைக்கிழங்கு"],
+        "stages": {
+            "vegetative": {
+                "name": "Sprouting & Vegetative Stage",
+                "fertilizer": "Apply 50% Nitrogen (Urea 50 kg/acre) + full dose of Phosphorus (SSP 150 kg/acre) and 50% Potash (MOP 40 kg/acre) at planting.",
+                "action": "Ensure loose, well-drained ridge beds to allow vigorous stolon initiation.",
+                "warning": "Avoid waterlogging; rotting of mother seed tubers occurs rapidly in saturated soil."
+            },
+            "flowering": {
+                "name": "Tuber Initiation & Flowering Stage",
+                "fertilizer": "Top-dress remaining 50% Nitrogen (Urea 40 kg/acre) and 50% Potash (MOP 30 kg/acre). Spray NPK 0:52:34 @ 4 g/L + Boron @ 1 g/L.",
+                "action": "Perform thorough earthing-up (mounding soil around stems) to prevent tubers from turning green due to sun exposure.",
+                "warning": "Green tubers produce toxic solanine and lose commercial market value."
+            },
+            "fruiting": {
+                "name": "Tuber Bulking Stage",
+                "fertilizer": "Spray Sulphate of Potash (SOP 0:0:50) @ 5 g/L to accelerate starch deposition and thicken skin.",
+                "action": "Withhold irrigation 10-12 days before dehaulming/harvest to cure tuber skins.",
+                "warning": "Do not irrigate right before harvest to prevent bacterial soft rot during storage."
+            }
+        },
         "common_diseases": {
             "blight": {
                 "name": "Potato Late Blight (Phytophthora infestans)",
@@ -66,6 +114,27 @@ CROP_DATABASE = {
     },
     "chilli": {
         "name": "Chilli / Pepper",
+        "synonyms": ["chilli", "chili", "pepper", "mirchi", "ಮೆಣಸಿನಕಾಯಿ", "मिर्च", "మిర్చి", "மிளகாய்"],
+        "stages": {
+            "vegetative": {
+                "name": "Vegetative Branching Stage",
+                "fertilizer": "Apply basal DAP (40 kg/acre) + MOP (25 kg/acre). Spray NPK 19:19:19 @ 4 g/L + Micronutrient complex (Zinc, Iron) @ 1.5 g/L.",
+                "action": "Pinch apical terminal shoots at 30 days after transplanting to encourage bushy lateral branching.",
+                "warning": "Monitor undersides of tender leaves with 10x lens for thrips and mites."
+            },
+            "flowering": {
+                "name": "Flowering & Budding Stage",
+                "fertilizer": "Spray NPK 13:0:45 (Potassium Nitrate) @ 4 g/L + Boron 20% @ 1 g/L + Planofix (NAA) @ 0.25 ml/4.5 L water to prevent flower drop.",
+                "action": "Ensure light, frequent irrigation. Avoid dry spells followed by flooding which triggers flower drop.",
+                "warning": "High temperatures (>35°C) combined with dry winds cause severe blossom abscission."
+            },
+            "fruiting": {
+                "name": "Fruit Development & Ripening",
+                "fertilizer": "Spray Calcium Nitrate @ 4 g/L + SOP 0:0:50 @ 4 g/L for fruit elongation, pungency, and shiny skin.",
+                "action": "Pick green chillies at 10-day intervals or allow full ripening for red dry chilli harvest.",
+                "warning": "Over-fertilization of nitrogen during fruiting causes fruit rot (anthracnose) and delayed ripening."
+            }
+        },
         "common_diseases": {
             "curl": {
                 "name": "Chilli Leaf Curl & Thrips/Mite Complex",
@@ -93,6 +162,27 @@ CROP_DATABASE = {
     },
     "rice": {
         "name": "Rice / Paddy",
+        "synonyms": ["rice", "paddy", "dhan", "ಭತ್ತ", "धान", "వరి", "அரிசி"],
+        "stages": {
+            "seedling": {
+                "name": "Nursery & Tillering Stage",
+                "fertilizer": "Apply basal DAP (50 kg/acre) + MOP (20 kg/acre) + Zinc Sulphate 21% (10 kg/acre) at puddling.",
+                "action": "Maintain 2 cm standing water during transplanting. Top-dress first split of Urea (25 kg/acre) at active tillering (21 DAT).",
+                "warning": "Do not apply Zinc Sulphate mixed together with DAP/SSP; they precipitate into insoluble zinc phosphate."
+            },
+            "flowering": {
+                "name": "Panicle Initiation & Booting Stage",
+                "fertilizer": "Top dress final split of Urea (25 kg/acre) + MOP (15 kg/acre). Foliar spray NPK 13:0:45 @ 5 g/L to boost spikelet fertility.",
+                "action": "Maintain 5 cm standing water layer continuously during panicle initiation through flowering.",
+                "warning": "Water stress during flowering stage causes empty/chaffy grains (blind panicles)."
+            },
+            "fruiting": {
+                "name": "Grain Filling & Milk Stage",
+                "fertilizer": "Spray 1% Potassium Nitrate (10 g/L) or 0:0:50 (5 g/L) for heavy grain weight and luster.",
+                "action": "Drain water from the field 10-15 days before expected harvest for uniform ripening and easy mechanical harvesting.",
+                "warning": "Avoid late nitrogen application which causes lodging and invites sheath blight / blast."
+            }
+        },
         "common_diseases": {
             "blast": {
                 "name": "Paddy Blast (Magnaporthe oryzae)",
@@ -120,6 +210,27 @@ CROP_DATABASE = {
     },
     "wheat": {
         "name": "Wheat",
+        "synonyms": ["wheat", "gehun", "ಗೋಧಿ", "गेहूं", "గోధుమ", "கோதுமை"],
+        "stages": {
+            "seedling": {
+                "name": "Crown Root Initiation (CRI) Stage (20-25 DAS)",
+                "fertilizer": "Basal: 50 kg DAP + 20 kg MOP at sowing. First top dress: 30 kg Urea per acre at CRI accompanied by first critical irrigation.",
+                "action": "Ensure first irrigation at exactly 21 days (CRI stage) for strong root anchoring.",
+                "warning": "Delaying the first irrigation beyond 25 days permanently reduces tiller count and yield."
+            },
+            "flowering": {
+                "name": "Booting & Heading / Flowering Stage",
+                "fertilizer": "Top dress second split of Urea (25 kg/acre) before heading. Spray 0:52:34 @ 4 g/L + Boron 20% @ 1 g/L to improve earhead spikelet fertility.",
+                "action": "Irrigate at booting/heading stage, ensuring calm wind conditions to prevent lodging.",
+                "warning": "Never irrigate wheat during high wind speeds (>15 km/h) to prevent crop flattening (lodging)."
+            },
+            "fruiting": {
+                "name": "Milking & Dough Stage",
+                "fertilizer": "Spray 1% Potassium Nitrate (13:0:45) @ 10 g/L or 2% Urea foliar spray to mitigate terminal heat stress.",
+                "action": "Provide light irrigation at grain filling stage if daytime temperatures spike unseasonably.",
+                "warning": "Terminal heat (>32°C in March) causes premature grain shriveling."
+            }
+        },
         "common_diseases": {
             "rust": {
                 "name": "Stripe / Yellow Rust or Brown Leaf Rust",
@@ -136,6 +247,27 @@ CROP_DATABASE = {
     },
     "maize": {
         "name": "Maize / Corn",
+        "synonyms": ["maize", "corn", "makka", "ಜೋಳ", "मक्का", "మొక్కజొన్న", "மக்காச்சோளம்"],
+        "stages": {
+            "vegetative": {
+                "name": "Knee-High Stage (V6 - V8)",
+                "fertilizer": "Apply basal DAP (50 kg/acre) + Potash (20 kg/acre) + Zinc Sulphate (10 kg/acre). Top-dress Urea (35 kg/acre) at knee-high stage alongside earthing-up.",
+                "action": "Scout the central leaf whorl for Fall Armyworm windowing and sawdust frass.",
+                "warning": "Avoid broadcast fertilizer on wet foliage; granules falling into the whorl scorch young growing leaves."
+            },
+            "flowering": {
+                "name": "Tasseling & Silking Stage",
+                "fertilizer": "Top dress second split of Urea (30 kg/acre) + Potash (15 kg/acre) at tasseling. Foliar spray 13:0:45 @ 4 g/L + Boron 20% @ 1 g/L.",
+                "action": "This is the most critical moisture-sensitive period; drought during silking leads to poor cob grain setting.",
+                "warning": "Water stress for just 2 days during pollination reduces cob grain filling by up to 40%."
+            },
+            "fruiting": {
+                "name": "Grain Filling & Dough Stage",
+                "fertilizer": "Spray Sulphate of Potash (0:0:50) @ 5 g/L to increase grain density and cob weight.",
+                "action": "Keep field free of late weeds. Monitor for cob borer or rodent damage.",
+                "warning": "Withhold irrigation when black layer forms at the grain base (physiological maturity)."
+            }
+        },
         "common_diseases": {
             "armyworm": {
                 "name": "Fall Armyworm (Spodoptera frugiperda)",
@@ -153,6 +285,27 @@ CROP_DATABASE = {
     },
     "cotton": {
         "name": "Cotton",
+        "synonyms": ["cotton", "kapas", "ಹತ್ತಿ", "कपास", "ప్రత్తి", "பருத்தி"],
+        "stages": {
+            "vegetative": {
+                "name": "Squaring & Vegetative Stage",
+                "fertilizer": "Apply basal DAP (40 kg/acre) + MOP (20 kg/acre). Top dress Urea (30 kg/acre) at square formation (45 DAS). Spray 19:19:19 @ 4 g/L.",
+                "action": "Install yellow and blue sticky traps for whitefly, jassids, and thrips.",
+                "warning": "Do not over-apply nitrogen, which causes rank vegetative growth and delays boll setting."
+            },
+            "flowering": {
+                "name": "Peak Flowering & Early Boll Formation",
+                "fertilizer": "Spray 2% DAP or Potassium Nitrate (13:0:45) @ 10 g/L + Boron 20% @ 1 g/L at 75 and 90 DAS to prevent square and boll dropping.",
+                "action": "Nip apical buds at 85-90 days (terminal topping) to divert photosynthates to sympodial fruiting branches.",
+                "warning": "Magnesium deficiency ('reddening of cotton leaves') commonly appears now; spray Magnesium Sulphate @ 10 g/L."
+            },
+            "fruiting": {
+                "name": "Boll Maturation & Bursting",
+                "fertilizer": "Foliar spray 1% Potassium Sulphate (SOP) @ 10 g/L to assist uniform boll opening.",
+                "action": "Harvest clean, fully opened bolls during midday when dew has dried off completely.",
+                "warning": "Do not pick bolls while wet with morning dew to prevent lint staining and mold."
+            }
+        },
         "common_diseases": {
             "bollworm": {
                 "name": "Pink Bollworm (Pectinophora gossypiella)",
@@ -170,6 +323,27 @@ CROP_DATABASE = {
     },
     "onion": {
         "name": "Onion",
+        "synonyms": ["onion", "onions", "pyaz", "ಈರುಳ್ಳಿ", "प्याज", "ఉల్లిపాయ", "வெங்காயம்"],
+        "stages": {
+            "vegetative": {
+                "name": "Vegetative & Early Growth Stage",
+                "fertilizer": "Apply basal DAP (40 kg/acre) + MOP (30 kg/acre) + Sulphur 90% WDG (10 kg/acre). Top dress Urea (25 kg/acre) at 30 days after transplanting.",
+                "action": "Keep beds free of broadleaf weeds using selective post-emergence weed control.",
+                "warning": "Sulphur is mandatory for onion pungency, bulb firmness, and storage quality."
+            },
+            "flowering": {
+                "name": "Bulb Initiation & Development",
+                "fertilizer": "Top dress second split of Potash (MOP 20 kg/acre). Foliar spray 0:52:34 @ 4 g/L + Micronutrient mixture with Zinc and Boron.",
+                "action": "Maintain shallow, regular irrigations. Onion roots are shallow (<15 cm deep).",
+                "warning": "Avoid nitrogen application past 60 days after transplanting; excess late nitrogen causes thick necks and rotting in storage."
+            },
+            "fruiting": {
+                "name": "Bulb Maturity & Harvest",
+                "fertilizer": "Spray Sulphate of Potash (0:0:50) @ 5 g/L 20 days before harvest to strengthen tunic layers.",
+                "action": "Roll or bend onion tops when 50% of the field shows neck-fall to facilitate uniform bulb curing.",
+                "warning": "Stop irrigation completely 10-15 days before harvest to prevent bulb rot."
+            }
+        },
         "common_diseases": {
             "thrips": {
                 "name": "Onion Thrips & Purple Blotch (Alternaria porri)",
@@ -187,22 +361,24 @@ CROP_DATABASE = {
     }
 }
 
-
 EDUCATIONAL_TOPICS = {
     "crop": {
         "keywords": [
             "what is crops", "what is a crop", "what are crops", "define crop", "definition of crop", 
             "crops meaning", "what crops", "what is crop", "ಬೆಳೆ ಅಂದರೆ ಏನು", "ಬೆಳೆ ಎಂದರೇನು", "ಫಸಲು ಎಂದರೇನು", 
-            "फसल क्या है", "फसल किसे कहते हैं", "फसल क्या होती है"
+            "फसल क्या है", "फसल किसे कहते हैं", "फसल क्या होती है", "పంట అంటే ఏమిటి", "பயிர் என்றால் என்ன"
         ],
         "en": (
-            "A **crop** is a cultivated plant grown intentionally on a large scale for food, fodder, fiber, fuel, or other commercial purposes.\n\n"
-            "**Major Classifications:**\n"
+            "A **crop** is a cultivated plant grown intentionally on a large scale for food, fodder, fiber, fuel, or commercial purposes.\n\n"
+            "**Major Agricultural Classifications:**\n"
             "• **Food Crops:** Cereals (Wheat, Rice, Maize, Millets) and Pulses (Chickpea, Pigeon pea, Lentil).\n"
             "• **Cash / Commercial Crops:** Cotton, Sugarcane, Jute, Oilseeds (Mustard, Groundnut, Soybean).\n"
             "• **Horticultural Crops:** Vegetables (Tomato, Chilli, Potato, Onion), Fruits, and Spices.\n"
-            "• **Seasonal Crops (India):** Kharif (monsoon: Rice, Maize, Cotton), Rabi (winter: Wheat, Mustard), and Zaid (summer: Watermelon, Cucumber).\n\n"
-            "If you are growing a specific crop, let me know its name and current stage for tailored fertilizer, irrigation, and pest management advice!"
+            "• **Seasonal Classifications (India):**\n"
+            "  - **Kharif (Monsoon):** Sown in June/July (e.g., Rice, Maize, Cotton).\n"
+            "  - **Rabi (Winter):** Sown in Oct/Nov (e.g., Wheat, Mustard, Chickpea).\n"
+            "  - **Zaid (Summer):** Sown in March/April (e.g., Watermelon, Cucumber).\n\n"
+            "If you are cultivating a specific crop, let me know its name and growth stage for tailored fertilizer, irrigation, and pest advice!"
         ),
         "hi": (
             "**फसल (Crop)** उस पौधे को कहा जाता है जिसे मनुष्य अपने भोजन, पशुओं के चारे, वस्त्र (फाइबर), या व्यावसायिक लाभ के लिए बड़े पैमाने पर एक निश्चित क्षेत्र में उगाता है।\n\n"
@@ -221,11 +397,27 @@ EDUCATIONAL_TOPICS = {
             "• **ತೋಟಗಾರಿಕಾ ಬೆಳೆಗಳು:** ತರಕಾರಿಗಳು (ಟೊಮೆಟೊ, ಮೆಣಸಿನಕಾಯಿ, ಈರುಳ್ಳಿ, ಆಲೂಗಡ್ಡೆ), ಹಣ್ಣುಗಳು ಮತ್ತು ಸಾಂಬಾರ ಪದಾರ್ಥಗಳು.\n"
             "• **ಋತುಮಾನಗಳು:** ಮುಂಗಾರು (ಖಾರೀಫ್), ಹಿಂಗಾರು (ರಬಿ) ಮತ್ತು ಬೇಸಿಗೆ (ಜಾಯಿದ್) ಬೆಳೆಗಳು.\n\n"
             "ನೀವು ಯಾವುದೇ ನಿರ್ದಿಷ್ಟ ಬೆಳೆಯನ್ನು ಬೆಳೆಯುತ್ತಿದ್ದರೆ, ಅದರ ಹೆಸರು ತಿಳಿಸಿ ಸೂಕ್ತ ಕೃಷಿ ಸಲಹೆ ಪಡೆಯಿರಿ!"
+        ),
+        "te": (
+            "**పంట (Crop)** అంటే మానవుడు తన ఆహారం, పశువుల మేత, నార లేదా వాణిజ్య ప్రయోజనాల కోసం ఒక నిర్దిష్ట భూమిలో విస్తృతంగా సాగు చేసే మొక్క.\n\n"
+            "**పంటల ప్రధాన వర్గీకరణ:**\n"
+            "• **ఆహార పంటలు:** ధాన్యాలు (వరి, గోధుమ, మొక్కజొన్న), పప్పుధాన్యాలు (కందులు, శనగలు).\n"
+            "• **వాణిజ్య పంటలు:** పత్తి, చెరకు, వేరుశనగ.\n"
+            "• **ఉద్యానవన పంటలు:** టమోటా, మిరప, ఉల్లి, బంగాళాదుంప.\n\n"
+            "మీరు సాగు చేస్తున్న పంట పేరు మరియు దశను తెలియజేస్తే సరియైన ఎరువుల మరియు సస్యరక్షణ సలహాలు ఇవ్వగలను!"
+        ),
+        "ta": (
+            "**பயிர் (Crop)** என்பது மனிதர்கள் உணவு, தீவனம், நார் அல்லது வணிக நோக்கங்களுக்காக பெரிய அளவில் நிலத்தில் பயிரிடும் தாவரமாகும்.\n\n"
+            "**பயிர்களின் முக்கிய வகைகள்:**\n"
+            "• **உணவுப் பயிர்கள்:** நெல், கோதுமை, சோளம், பருப்பு வகைகள்.\n"
+            "• **வணிகப் பயிர்கள்:** பருத்தி, கரும்பு, நிலக்கடலை.\n"
+            "• **தோட்டக்கலைப் பயிர்கள்:** தக்காளி, மிளகாய், வெங்காயம், உருளைக்கிழங்கு.\n\n"
+            "நீங்கள் பயிரிடும் பயிர் மற்றும் அதன் வளர்ச்சி நிலையைத் தெரிவித்தால் துல்லியமான உர பரிந்துரைகளை வழங்க முடியும்!"
         )
     },
     "photosynthesis": {
         "keywords": [
-            "photosynthesis", "photo synthesis", "how plants make food", "प्रकाश संश्लेषण", "ದ್ಯುತಿಸಂಶ್ಲೇಷಣೆ"
+            "photosynthesis", "photo synthesis", "how plants make food", "प्रकाश संश्लेषण", "ದ್ಯುತಿಸಂಶ್ಲೇಷಣೆ", "కిరణజన్య సంయోగక్రియ", "ஒளிச்சேர்க்கை"
         ],
         "en": (
             "**Photosynthesis** is the biochemical process by which green plants synthesize glucose (energy) from carbon dioxide (CO₂) and water (H₂O) using sunlight trapped by chlorophyll pigments.\n\n"
@@ -239,75 +431,37 @@ EDUCATIONAL_TOPICS = {
         "kn": (
             "**ದ್ಯುತಿಸಂಶ್ಲೇಷಣೆ (Photosynthesis)** ಎಂದರೆ ಹಸಿರು ಸಸ್ಯಗಳು ಸೂರ್ಯನ ಬೆಳಕಿನ ಶಕ್ತಿಯನ್ನು ಬಳಸಿ ನೀರು ಮತ್ತು ಇಂಗಾಲದ ಡೈಆಕ್ಸೈಡ್‌ನಿಂದ ಆಹಾರವನ್ನು (ಗ್ಲೂಕೋಸ್) ತಯಾರಿಸಿ ಆಮ್ಲಜನಕವನ್ನು ಬಿಡುಗಡೆ ಮಾಡುವ ಪ್ರಕ್ರಿಯೆ.\n\n"
             "• ಎಲೆಗಳು ಆರೋಗ್ಯವಾಗಿದ್ದರೆ ದ್ಯುತಿಸಂಶ್ಲೇಷಣೆ ಹೆಚ್ಚಾಗಿ ಉತ್ತಮ ಇಳುವರಿ ದೊರೆಯುತ್ತದೆ."
+        ),
+        "te": (
+            "**కిరణజన్య సంయోగక్రియ (Photosynthesis)** అనేది ఆకుపచ్చని మొక్కలు సూర్యరశ్మి మరియు క్లోరోఫిల్ సహాయంతో కార్బన్ డయాక్సైడ్ మరియు నీటిని ఉపయోగించి గ్లూకోజ్ (ఆహారం) మరియు ఆక్సిజన్‌ను తయారుచేసే ప్రక్రియ."
+        ),
+        "ta": (
+            "**ஒளிச்சேர்க்கை (Photosynthesis)** என்பது பச்சை தாவரங்கள் சூரிய ஒளி மற்றும் பச்சையம் உதவியுடன் கார்பன் டை ஆக்சைடு மற்றும் நீரிலிருந்து குளுக்கோஸ் (உணவு) தயாரித்து ஆக்ஸிஜனை வெளியிடும் செயல்முறையாகும்."
         )
     },
     "agriculture": {
         "keywords": [
-            "what is agriculture", "define agriculture", "meaning of agriculture", "कृषि क्या है", "कೃಷಿ ಅಂದರೆ ಏನು"
+            "what is agriculture", "define agriculture", "meaning of agriculture", "कृषि क्या है", "ಕೃಷಿ ಅಂದರೆ ಏನು", "వ్యవసాయం అంటే ఏమిటి", "விவசாயம் என்றால் என்ன"
         ],
         "en": (
-            "**Agriculture** is the science, art, and business of cultivating soil, growing crops, and raising livestock to provide food, fiber, and other essential products for society."
+            "**Agriculture** is the science, art, and practice of cultivating soil, growing crops, and raising livestock to provide food, fiber, and other essential products for society."
         ),
         "hi": (
             "**कृषि (Agriculture)** मिट्टी की जुताई, फसल उत्पादन और पशुपालन का विज्ञान और कला है, जिससे भोजन, वस्त्र और आवश्यक संसाधन प्राप्त होते हैं।"
         ),
         "kn": (
             "**ಕೃಷಿ (Agriculture)** ಎಂದರೆ ಮಣ್ಣನ್ನು ಹದಗೊಳಿಸಿ ಬೆಳೆ ಬೆಳೆಯುವ ಮತ್ತು ಜಾನುವಾರುಗಳನ್ನು ಸಾಕುವ ಮೂಲಕ ಮಾನವನಿಗೆ ಅಗತ್ಯವಾದ ಆಹಾರ ಮತ್ತು ಕಚ್ಚಾ ವಸ್ತುಗಳನ್ನು ಉತ್ಪಾದಿಸುವ ವಿಜ್ಞಾನ ಮತ್ತು ಕಲೆಯಾಗಿದೆ."
+        ),
+        "te": (
+            "**వ్యవసాయం (Agriculture)** అనేది నేలను దున్ని పంటలు పండించడం మరియు పశువులను పోషించడం ద్వారా సమాజానికి అవసరమైన ఆహారం మరియు వనరులను అందించే శాస్త్రం."
+        ),
+        "ta": (
+            "**விவசாயம் (Agriculture)** என்பது உணவு மற்றும் பிற தேவைகளுக்காக நிலத்தை பண்படுத்தி பயிர்களை வளர்ப்பதும் கால்நடைகளை வளர்ப்பதும் ஆகும்."
         )
     }
 }
 
-NO_CROP_FERTILIZER_GUIDE = {
-    "en": (
-        "🌱 **Fertilizer Selection Requires Your Crop & Growth Stage**\n\n"
-        "Fertilizer cannot be safely prescribed without knowing the specific crop and its development stage. A blanket recommendation (such as applying NPK 19:19:19 blindly) can lead to nutrient burn, excessive leafy growth without fruiting, or wasted expense.\n\n"
-        "**To give you the exact dosage, please tell me:**\n"
-        "1. **Which crop are you growing?** (e.g., Tomato, Paddy/Rice, Wheat, Chilli, Cotton, Maize, Onion)\n"
-        "2. **What is its current growth stage?** (e.g., Nursery/Seedling, Vegetative, Flowering, or Fruit/Grain filling)\n"
-        "3. **What is your soil type?** (e.g., Black soil, Red loamy, Sandy, Clay)\n\n"
-        "**General Scientific Guidelines:**\n"
-        "• **Early / Vegetative Stage:** Requires higher Nitrogen (N) and Phosphorus (P) for root system and canopy frame establishment.\n"
-        "• **Flowering & Fruiting Stage:** Requires higher Potassium (K) and micronutrients (Boron, Calcium) for flower retention, fruit size, and disease resistance.\n"
-        "• **Soil Testing:** A soil health test helps avoid unnecessary excess fertilizer expenses."
-    ),
-    "hi": (
-        "🌱 **उर्वरक की सही मात्रा के लिए फसल और अवस्था आवश्यक है**\n\n"
-        "बिना फसल और उसकी वृद्धि अवस्था जाने कोई भी उर्वरक सीधे इस्तेमाल नहीं करना चाहिए। किसी भी फसल पर बिना सोचे-समझे NPK या DAP डालने से फसल को नुकसान हो सकता है।\n\n"
-        "**सटीक मात्रा जानने के लिए कृपया बताएं:**\n"
-        "1. **आप कौन सी फसल उगा रहे हैं?** (जैसे टमाटर, धान, गेहूं, मिर्च, कपास, मक्का)\n"
-        "2. **फसल की वर्तमान अवस्था क्या है?** (जैसे बुवाई/रोपाई, वानस्पतिक बढ़वार, फूल आने का समय, या फल/दाना भरने का समय)\n\n"
-        "**सामान्य नियम:**\n"
-        "• शुरुआती अवस्था में नाइट्रोजन और फास्फोरस (जड़ों के विकास के लिए) जरूरी होता है।\n"
-        "• फूल और फल बनते समय पोटाश (K) और बोरॉन की अधिक आवश्यकता होती है।"
-    ),
-    "kn": (
-        "🌱 **ಸೂಕ್ತ ಗೊಬ್ಬರ ಶಿಫಾರಸಿಗೆ ಬೆಳೆಯ ಹೆಸರು ಮತ್ತು ಹಂತ ಅಗತ್ಯವಾಗಿದೆ**\n\n"
-        "ಬೆಳೆಯ ಹೆಸರು ಮತ್ತು ಬೆಳವಣಿಗೆಯ ಹಂತ ತಿಳಿಯದೆ ಯಾವುದೇ ರಸಗೊಬ್ಬರವನ್ನು ಅಂಧವಾಗಿ ಶಿಫಾರಸು ಮಾಡುವುದು ಸರಿಯಲ್ಲ. ಎಲ್ಲಾ ಬೆಳೆಗಳಿಗೂ ಒಂದೇ ರೀತಿಯ ಗೊಬ್ಬರ (ಉದಾ. 19:19:19) ಸೂಕ್ತವಲ್ಲ.\n\n"
-        "**ನಿಖರವಾದ ಪ್ರಮಾಣ ತಿಳಿಯಲು ದಯವಿಟ್ಟು ತಿಳಿಸಿ:**\n"
-        "1. **ನೀವು ಯಾವ ಬೆಳೆ ಬೆಳೆಯುತ್ತಿದ್ದೀರಿ?** (ಉದಾ. ಟೊಮೆಟೊ, ಭತ್ತ, ಗೋಧಿ, ಮೆಣಸಿನಕಾಯಿ, ಹತ್ತಿ, ಜೋಳ)\n"
-        "2. **ಬೆಳೆ ಯಾವ ಹಂತದಲ್ಲಿದೆ?** (ಉದಾ. ಸಸಿ ಹಂತ, ಬೆಳವಣಿಗೆಯ ಹಂತ, ಹೂವಾಡುವ ಹಂತ, ಅಥವಾ ಕಾಯಿ/ಕಾಳು ಕಟ್ಟುವ ಹಂತ)\n\n"
-        "**ಸಾಮಾನ್ಯ ನಿಯಮ:**\n"
-        "• ಆರಂಭಿಕ ಹಂತದಲ್ಲಿ ಸಾರಜನಕ ಮತ್ತು ರಂಜಕ (ಬೇರು ಮತ್ತು ರೆಂಬೆಗಳ ಬೆಳವಣಿಗೆಗೆ) ಅಗತ್ಯ.\n"
-        "• ಹೂ ಮತ್ತು ಕಾಯಿ ಕಟ್ಟುವ ಹಂತದಲ್ಲಿ ಪೊಟ್ಯಾಷ್ (K) ಮತ್ತು ಬೋರಾನ್ ಅತ್ಯಗತ್ಯ."
-    )
-}
-
 GENERAL_TOPICS = {
-    "fertilizer": {
-        "title": "Comprehensive Plant Nutrition & Soil Fertility",
-        "advice": (
-            "🌱 **Quick Recommendation**\n"
-            "Balanced crop nutrition requires a baseline NPK ratio supplemented with secondary nutrients (Sulphur, Calcium, Magnesium) and micronutrients (Zinc, Boron).\n\n"
-            "**What to do now**\n"
-            "• Vegetative stage: Focus on Nitrogen and Phosphorus (DAP / 19:19:19) for root and canopy development.\n"
-            "• Flowering & Fruiting: Switch to High-Potassium foliar nutrition (NPK 13:0:45 or 0:0:50 @ 5 g/L) + Boron (1 g/L) to prevent fruit drop and boost size.\n"
-            "• Soil Health: Incorporate well-decomposed FYM or vermicompost (2 tons/acre) with Trichoderma.\n\n"
-            "**Watch for**\n"
-            "• Interveinal yellowing indicates Iron or Magnesium deficiency, while yellowing of older lower leaves indicates Nitrogen deficiency.\n\n"
-            "**Next step**\n"
-            "Conduct a soil test every 2 years to avoid unnecessary excess fertilizer expenses."
-        )
-    },
     "weather": {
         "title": "Microclimate & Spray Advisory",
         "advice": (
@@ -326,15 +480,13 @@ GENERAL_TOPICS = {
         "title": "Safe Pesticide & Integrated Pest Management (IPM)",
         "advice": (
             "🌱 **Quick Recommendation**\n"
-            "Follow the CIBRC safety guidelines: rotate chemical mode of action (IRAC/FRAC groups) to prevent pest resistance.\n\n"
+            "Follow CIBRC safety guidelines: rotate chemical modes of action (IRAC/FRAC groups) to prevent pest resistance.\n\n"
             "**What to do now**\n"
-            "• First line of defense: Neem Oil (1500-3000 ppm @ 3-5 ml/L) or biological agents (Beauveria bassiana for caterpillars, Verticillium for sucking pests).\n"
+            "• First line of defense: Neem Oil (1500-3000 ppm @ 3-5 ml/L) or biological agents (Trichoderma, Beauveria bassiana).\n"
             "• Chemical spray: Apply verified active ingredients at recommended dosages. Never mix incompatible organophosphates with alkaline sprays.\n"
             "• Safety Gear (PPE): Always wear gloves, eye goggles, and a respiratory mask while mixing and spraying.\n\n"
             "**Watch for**\n"
-            "• Respect Pre-Harvest Interval (PHI): Do not harvest crops before the stipulated waiting period (e.g. 3-7 days for vegetables).\n\n"
-            "**Next step**\n"
-            "Calibrate your sprayer nozzle before application to ensure uniform droplet spectrum."
+            "• Respect Pre-Harvest Interval (PHI): Do not harvest crops before the stipulated waiting period (e.g. 3-7 days for vegetables)."
         )
     },
     "irrigation": {
@@ -347,12 +499,46 @@ GENERAL_TOPICS = {
             "• Adopt drip irrigation: saves 40-50% water while delivering soluble fertilizers directly to the active root zone.\n"
             "• Critical watering stages: Seedling emergence, flowering initiation, and fruit/grain filling.\n\n"
             "**Watch for**\n"
-            "• Prolonged water stagnation leads to root hypoxia, yellowing, and vascular wilting.\n\n"
-            "**Next step**\n"
-            "Check soil moisture at 4-inch depth with a soil probe before scheduling your next irrigation cycle."
+            "• Prolonged water stagnation leads to root hypoxia, yellowing, and vascular wilting."
         )
     }
 }
+
+
+def detect_crop_in_text(text: str) -> Optional[str]:
+    """Detects if any crop or synonym is present in text."""
+    if not text:
+        return None
+    t_low = text.lower()
+    for crop_key, crop_info in CROP_DATABASE.items():
+        # Check direct key
+        if crop_key in t_low:
+            return crop_key
+        # Check synonyms
+        for syn in crop_info.get("synonyms", []):
+            if syn.lower() in t_low:
+                return crop_key
+    return None
+
+
+def detect_stage_in_text(text: str) -> Optional[str]:
+    """Detects growth stage from text."""
+    if not text:
+        return None
+    t_low = text.lower()
+    
+    stage_keywords = {
+        "flowering": ["flower", "flowering", "bloom", "blooming", "blossom", "फूल", "ಹೂವು", "ಹೂ", "పూత", "பூ"],
+        "fruiting": ["fruiting", "fruit", "pod", "grain", "boll", "milking", "dough", "फल", "ಕಾಯಿ", "ಕಾಳು", "కాయ", "காய்"],
+        "vegetative": ["vegetative", "growing", "branching", "canopy", "knee high", "tillering", "sqaure", "बढ़वार", "ಬೆಳವಣಿಗೆ", "ఎదుగుదల", "வளர்ச்சி"],
+        "seedling": ["seedling", "nursery", "sowing", "transplanting", "germination", "cri", "ससी", "ಸಸಿ", "ನಾಟಿ", "மொட்டு", "నారు"]
+    }
+
+    for stage_key, keywords in stage_keywords.items():
+        for kw in keywords:
+            if kw in t_low:
+                return stage_key
+    return None
 
 
 def build_agronomy_expert_response(
@@ -363,229 +549,486 @@ def build_agronomy_expert_response(
     history: Optional[List[Any]] = None
 ) -> str:
     """
-    Generates a high-quality, structured agronomy answer based on agricultural science rules,
-    context parsing, multi-turn history, and language localization.
+    ChatGPT-like multi-turn autonomous agronomy consultation engine.
+    - Resolves conversational context across dialogue turns.
+    - Handles follow-ups like 'Tomato' or 'Flowering' without losing conversational state.
+    - Never blindly assumes crops without confirmation.
+    - Acknowledges saved farm profile when relevant.
+    - Fully multilingual (en, hi, kn, te, ta).
     """
     q_low = query.lower().strip()
-    lang_code = language[:2].lower()
+    lang_code = language[:2].lower() if language else "en"
+    if lang_code not in ("en", "hi", "kn", "te", "ta"):
+        lang_code = "en"
 
     # 0. Check for Educational / Definition Queries (e.g. "what is crops", "photosynthesis")
     for topic_id, topic_data in EDUCATIONAL_TOPICS.items():
         if any(kw in q_low for kw in topic_data["keywords"]):
-            if lang_code == "hi":
-                return topic_data.get("hi", topic_data["en"])
-            elif lang_code == "kn":
-                return topic_data.get("kn", topic_data["en"])
-            return topic_data["en"]
+            return topic_data.get(lang_code, topic_data["en"])
 
-    # Detect crop in current query
-    detected_crop_key = None
-    for crop_key in CROP_DATABASE.keys():
-        if crop_key in q_low or (crop_key == "rice" and "paddy" in q_low) or (crop_key == "maize" and "corn" in q_low) or (crop_key == "chilli" and ("chili" in q_low or "pepper" in q_low)):
-            detected_crop_key = crop_key
-            break
-
-    # If crop is not in current query, search in multi-turn conversation history
-    if not detected_crop_key and history:
-        for item in reversed(history):
+    # 1. Multi-Turn Dialogue Analysis
+    history_items = []
+    if history:
+        for item in history:
+            role = getattr(item, "role", None) or (item.get("role") if isinstance(item, dict) else "")
             text = getattr(item, "content", None) or (item.get("content") if isinstance(item, dict) else (item.get("text") if isinstance(item, dict) else str(item)))
             if text:
-                t_low = text.lower()
-                for crop_key in CROP_DATABASE.keys():
-                    if crop_key in t_low or (crop_key == "rice" and "paddy" in t_low) or (crop_key == "maize" and "corn" in t_low) or (crop_key == "chilli" and ("chili" in t_low or "pepper" in t_low)):
-                        detected_crop_key = crop_key
-                        break
-            if detected_crop_key:
-                break
+                history_items.append({"role": role.lower() if role else "user", "text": text})
 
-    # If still not found, check if a crop is mentioned in user profile context
-    if not detected_crop_key and user_context:
-        u_low = user_context.lower()
-        for crop_key in CROP_DATABASE.keys():
-            if crop_key in u_low or (crop_key == "rice" and "paddy" in u_low) or (crop_key == "maize" and "corn" in u_low) or (crop_key == "chilli" and ("chili" in u_low or "pepper" in u_low)):
-                detected_crop_key = crop_key
-                break
+    # Analyze dialogue history
+    last_bot_text = ""
+    last_user_text = ""
+    history_crop = None
+    history_stage = None
+    is_ongoing_fertilizer_dialogue = False
+    is_ongoing_disease_dialogue = False
 
-    # Intent flags
-    is_fertilizer_query = any(w in q_low for w in ["fertilizer", "fertiliser", "nutrition", "npk", "urea", "dap", "potash", "yield", "dose", "dosage", "feed", "खाद", "उर्वरक", "ಗೊಬ್ಬರ"])
+    for item in reversed(history_items):
+        if not last_bot_text and item["role"] in ("model", "assistant", "ai"):
+            last_bot_text = item["text"].lower()
+        if not last_user_text and item["role"] == "user":
+            last_user_text = item["text"].lower()
+
+        # Extract crops mentioned in conversation history
+        if not history_crop:
+            history_crop = detect_crop_in_text(item["text"])
+        if not history_stage:
+            history_stage = detect_stage_in_text(item["text"])
+
+        # Check dialogue intent in history
+        txt_low = item["text"].lower()
+        if any(w in txt_low for w in ["fertilizer", "fertiliser", "nutrition", "npk", "urea", "dap", "potash", "खाद", "उर्वरक", "ಗೊಬ್ಬರ", "ఎరువు", "உரம்"]):
+            is_ongoing_fertilizer_dialogue = True
+        if any(w in txt_low for w in ["disease", "fungus", "leaf curl", "blight", "wilt", "spots", "कीट", "रोग", "ರೋಗ", "తెగులు", "நோய்"]):
+            is_ongoing_disease_dialogue = True
+
+    # Check bot's last prompt
+    bot_was_asking_crop = bool(last_bot_text and ("which crop" in last_bot_text or "crop are you growing" in last_bot_text or "ಯಾವ ಬೆಳೆ" in last_bot_text or "कौन सी फसल" in last_bot_text or "ఏ పంట" in last_bot_text))
+    bot_was_asking_stage = bool(last_bot_text and ("what stage" in last_bot_text or "growth stage" in last_bot_text or "ಯಾವ ಹಂತ" in last_bot_text or "विकास अवस्था" in last_bot_text or "దశ" in last_bot_text or "நிலை" in last_bot_text))
+
+    # Detect crop in current user query
+    current_crop = detect_crop_in_text(query)
+    current_stage = detect_stage_in_text(query)
+
+    # Intent flags in current query
+    is_current_fertilizer_query = any(w in q_low for w in ["fertilizer", "fertiliser", "nutrition", "npk", "urea", "dap", "potash", "yield", "dose", "dosage", "feed", "खाद", "उर्वरक", "ಗೊಬ್ಬರ", "ఎరువు", "உரம்"])
+    is_current_disease_query = any(w in q_low for w in ["disease", "fungus", "infection", "pest", "insect", "dying", "yellow", "spots", "rot", "curl", "blight", "wilt", "कीट", "रोग", "ರೋಗ", "తెగులు", "நோய்"])
     is_spray_weather_query = any(w in q_low for w in ["spray today", "spray now", "weather spray", "wind spray", "can i spray", "should i spray", "rain spray"])
-    
+
+    # Effective intent & crop
+    effective_fertilizer = is_current_fertilizer_query or is_ongoing_fertilizer_dialogue
+    effective_disease = is_current_disease_query or is_ongoing_disease_dialogue
+    effective_crop = current_crop or history_crop
+    effective_stage = current_stage or history_stage
+
+    # 2. Weather Spray Advisory
     if is_spray_weather_query:
-        return localize_text(GENERAL_TOPICS["weather"]["advice"], lang_code)
+        return format_weather_spray_response(weather_info, lang_code)
 
-    # 1. When crop is detected
-    if detected_crop_key:
-        crop_data = CROP_DATABASE[detected_crop_key]
-        
-        # If user explicitly asked about fertilizer/nutrition for this crop
-        if is_fertilizer_query:
-            return format_fertilizer_response(crop_data["name"], crop_data.get("fertilizer_guide", ""), lang_code)
+    # 3. Handle Saved Farm Profile Context
+    saved_profile_crop = None
+    if user_context:
+        # Check if user context mentions a growing crop
+        crop_match = re.search(r"Currently Growing Crops:\s*\n-\s*([A-Za-z]+)", user_context)
+        if crop_match:
+            saved_crop_raw = crop_match.group(1).lower()
+            saved_profile_crop = detect_crop_in_text(saved_crop_raw)
 
-        # Check for specific diseases of this crop
+    # 4. Scenario: User asks "What fertilizer is best for my crops?" (Broad inquiry)
+    if is_current_fertilizer_query and not current_crop and not history_crop:
+        if saved_profile_crop and saved_profile_crop in CROP_DATABASE:
+            crop_name = CROP_DATABASE[saved_profile_crop]["name"]
+            return format_saved_crop_clarification(crop_name, lang_code)
+        else:
+            return format_no_crop_fertilizer_request(lang_code)
+
+    # 5. Scenario: User gave a crop name ("Tomato" or "Tomato crop") in response to a fertilizer query
+    if current_crop and (bot_was_asking_crop or (effective_fertilizer and not current_stage and not history_stage)):
+        crop_data = CROP_DATABASE[current_crop]
+        return format_ask_growth_stage(crop_data["name"], lang_code, crop_data.get("fertilizer_guide", ""))
+
+    # 6. Scenario: User provides growth stage ("Flowering", "Vegetative", etc.)
+    if current_stage and effective_crop:
+        crop_data = CROP_DATABASE[effective_crop]
+        stage_info = crop_data.get("stages", {}).get(current_stage)
+        if stage_info:
+            return format_stage_specific_advice(crop_data["name"], current_stage, stage_info, lang_code, weather_info)
+
+    # 7. Scenario: Crop is known and specific disease or symptoms mentioned
+    if effective_crop and (effective_disease or any(d in q_low for d in ["curl", "blight", "wilt", "spots", "rot", "armyworm", "thrips", "rust", "borer"])):
+        crop_data = CROP_DATABASE[effective_crop]
         for d_key, d_info in crop_data.get("common_diseases", {}).items():
-            # Match disease key or key terms from disease name (excluding crop name)
             d_name_words = [w for w in re.findall(r'\b\w+\b', d_info["name"].lower()) if len(w) > 3 and w not in ["tomato", "potato", "chilli", "rice", "wheat", "maize", "cotton", "onion", "early", "late"]]
-            if d_key in q_low or any(w in q_low for w in d_name_words):
+            if d_key in q_low or any(w in q_low for w in d_name_words) or d_key in last_user_text:
                 return format_disease_response(crop_data["name"], d_info, lang_code, weather_info)
+        
+        # If symptoms described without matching key
+        first_disease = list(crop_data.get("common_diseases", {}).values())[0]
+        return format_disease_response(crop_data["name"], first_disease, lang_code, weather_info)
 
-        # If user mentioned general disease/pest words without naming a specific disease
-        if any(w in q_low for w in ["disease", "fungus", "infection", "pest", "insect", "dying", "yellow", "spots", "rot", "कीट", "रोग", "ರೋಗ"]):
-            first_disease = list(crop_data.get("common_diseases", {}).values())[0]
-            return format_disease_response(crop_data["name"], first_disease, lang_code, weather_info)
+    # 8. Scenario: Crop is known and fertilizer is inquired with no stage specified
+    if effective_crop and effective_fertilizer:
+        crop_data = CROP_DATABASE[effective_crop]
+        # Ask for growth stage to provide precise dosage, including baseline guidance
+        return format_ask_growth_stage(crop_data["name"], lang_code, crop_data.get("fertilizer_guide", ""))
 
-        # General inquiry about this crop
+    # 9. Scenario: Crop is mentioned alone without specific question
+    if current_crop:
+        crop_data = CROP_DATABASE[current_crop]
         return format_crop_general_response(crop_data, lang_code, weather_info)
 
-    # 2. Fertilizer Query WITHOUT any crop details:
-    # Explicitly explain that fertilizer depends on crop & stage and ask for the crop
-    if is_fertilizer_query:
-        if lang_code == "hi":
-            return NO_CROP_FERTILIZER_GUIDE["hi"]
-        elif lang_code == "kn":
-            return NO_CROP_FERTILIZER_GUIDE["kn"]
-        return NO_CROP_FERTILIZER_GUIDE["en"]
-
-    # General Topic Detection
+    # 10. General Topics (pesticide, irrigation, weather)
     for topic_key, topic_data in GENERAL_TOPICS.items():
-        if topic_key in q_low or (topic_key == "pesticide" and any(w in q_low for w in ["spray", "fungicide", "insecticide", "pest", "chemical", "कीटनाशक", "ಔಷಧಿ"])) or (topic_key == "weather" and any(w in q_low for w in ["weather", "rain", "wind", "temp", "मौसम", "ಮಳೆ", "ಹವಾಮಾನ"])) or (topic_key == "irrigation" and any(w in q_low for w in ["water", "irrigation", "drip", "सिंचाई", "ನೀರು"])):
-            return localize_text(topic_data["advice"], lang_code)
+        if topic_key in q_low or (topic_key == "pesticide" and any(w in q_low for w in ["spray", "fungicide", "insecticide", "chemical", "कीटनाशक", "ಔಷಧಿ"])) or (topic_key == "irrigation" and any(w in q_low for w in ["water", "irrigation", "drip", "सिंचाई", "ನೀರು"])):
+            return topic_data["advice"]
 
-    # Fallback to smart diagnostic inquiry
+    # 11. Conversational Default Fallback
+    return format_conversational_intro(lang_code)
+
+
+# ─── FORMATTERS & MULTILINGUAL LOCALIZERS ─────────────────────────
+
+def format_saved_crop_clarification(crop_name: str, lang_code: str) -> str:
     if lang_code == "hi":
         return (
-            "🌱 **त्वरित कृषि मार्गदर्शन**\n"
-            "मैं आपका डॉ एग्री एआई (Dr Agri AI) विशेषज्ञ हूँ। मैं आपकी फसल, रोग पहचान, मौसम और उर्वरक प्रबंधन में मदद कर सकता हूँ।\n\n"
-            "**अब क्या करें**\n"
-            "• अपनी विशिष्ट फसल का नाम बताएं (उदा. टमाटर, धान, मिर्च, कपास, गेहूं, मक्का)।\n"
-            "• पौधे में दिखाई देने वाले लक्षण बताएं (जैसे पत्तियों का पीला पड़ना, काले धब्बे, या मुड़ना)।\n\n"
-            "**निगरानी**\n"
-            "• बीमारी की प्रारंभिक अवस्था में उपचार करने से 80% तक फसल का नुकसान रुक जाता है।\n\n"
-            "**अगला कदम**\n"
-            "फसल की स्पष्ट फोटो 'क्रॉप स्कैन' (Crop Scan) में अपलोड करें या अपनी समस्या का विवरण टाइप करें।"
+            f"🌱 **आपकी फार्म प्रोफाइल के आधार पर परामर्श**\n\n"
+            f"मैंने आपकी सहेजी गई फार्म प्रोफाइल देखी है, जिसमें आपकी **{crop_name}** की फसल दर्ज है।\n\n"
+            f"• क्या आप अपनी **{crop_name}** फसल के लिए उर्वरक पूछना चाहते हैं, या किसी अन्य फसल के लिए?\n"
+            f"• यदि **{crop_name}** है, तो कृपया बताएं कि यह वर्तमान में किस विकास अवस्था में है (जैसे वानस्पतिक बढ़वार, फूल आने का समय, या फल/दाना भरने का समय)?\n\n"
+            f"आपके उत्तर के आधार पर मैं आपको सटीक बेसल और पर्णीय छिड़काव की खुराक बताऊंगा।"
         )
     elif lang_code == "kn":
         return (
-            "🌱 **ತ್ವರಿತ ಕೃಷಿ ಸಲಹೆ**\n"
-            "ನಾನು ನಿಮ್ಮ ಡಾ ಅಗ್ರಿ ಎಐ (Dr Agri AI) ತಜ್ಞ. ನಿಮ್ಮ ಬೆಳೆ ರೋಗ, ರಸಗೊಬ್ಬರ ಮತ್ತು ಹವಾಮಾನ ನಿರ್ವಹಣೆಗೆ ನಾನು ಸದಾ ಸಿದ್ಧ.\n\n"
-            "**ಈಗ ಏನು ಮಾಡಬೇಕು**\n"
-            "• ನಿಮ್ಮ ಬೆಳೆಯ ಹೆಸರನ್ನು ತಿಳಿಸಿ (ಉದಾ. ಟೊಮೆಟೊ, ಭತ್ತ, ಮೆಣಸಿನಕಾಯಿ, ಹತ್ತಿ, ಗೋಧಿ, ಜೋಳ).\n"
-            "• ಎಲೆಗಳಲ್ಲಿ ಕಾಣುವ ಲಕ್ಷಣಗಳನ್ನು ತಿಳಿಸಿ (ಉದಾ. ಎಲೆ ಹಳದಿ ಬಣ್ಣಕ್ಕೆ ತಿರುಗುವುದು, ಕಪ್ಪು ಚುಕ್ಕೆಗಳು, ಅಥವಾ ಎಲೆ ಮುದುಡುವಿಕೆ).\n\n"
-            "**ಗಮನಿಸಿ**\n"
-            "• ರೋಗ ಪ್ರಾರಂಭವಾದ ತಕ್ಷಣ ಕ್ರಮ ಕೈಗೊಂಡರೆ 80% ನಷ್ಟು ಬೆಳೆ ನಷ್ಟವನ್ನು ತಡೆಯಬಹುದು.\n\n"
-            "**ಮುಂದಿನ ಹೆಜ್ಜೆ**\n"
-            "ನಿಮ್ಮ ಬೆಳೆಯ ಫೋಟೋವನ್ನು 'ಕ್ರಾಪ್ ಸ್ಕ್ಯಾನ್' (Crop Scan) ನಲ್ಲಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ ಅಥವಾ ಪ್ರಶ್ನೆಯನ್ನು ವಿವರವಾಗಿ ಟೈಪ್ ಮಾಡಿ."
+            f"🌱 **ನಿಮ್ಮ ಜಮೀನಿನ ಪ್ರೊಫೈಲ್ ಆಧಾರಿತ ಸಲಹೆ**\n\n"
+            f"ನಿಮ್ಮ ಪ್ರೊಫೈಲ್ ಪ್ರಕಾರ ನೀವು **{crop_name}** ಬೆಳೆ ಬೆಳೆಯುತ್ತಿರುವುದು ಕಂಡುಬಂದಿದೆ.\n\n"
+            f"• ನೀವು ಈ **{crop_name}** ಬೆಳೆಗಾಗಿ ರಸಗೊಬ್ಬರ ಶಿಫಾರಸು ಬಯಸುತ್ತೀರಾ, ಅಥವಾ ಬೇರೆ ಬೆಳೆಯ ಕುರಿತಾಗಿಯೇ?\n"
+            f"• **{crop_name}** ಆಗಿದ್ದರೆ, ಬೆಳೆ ಪ್ರಸ್ತುತ ಯಾವ ಹಂತದಲ್ಲಿದೆ (ಉದಾ. ಸಸಿ ಹಂತ, ಸಸ್ಯ ಬೆಳವಣಿಗೆ ಹಂತ, ಹೂವಾಡುವ ಹಂತ, ಅಥವಾ ಕಾಯಿ/ಕಾಳು ಕಟ್ಟುವ ಹಂತ)?\n\n"
+            f"ನಿಮ್ಮ ಹಂತವನ್ನು ತಿಳಿಸಿದ ತಕ್ಷಣ ನಿಖರವಾದ ಪ್ರಮಾಣ ಮತ್ತು ವೇಳಾಪಟ್ಟಿಯನ್ನು ನೀಡುತ್ತೇನೆ."
+        )
+    elif lang_code == "te":
+        return (
+            f"🌱 **మీ వ్యవసాయ ప్రొఫైల్ ఆధారంగా సలహా**\n\n"
+            f"మీరు **{crop_name}** పంటను సాగు చేస్తున్నట్లు మీ ప్రొఫైల్‌లో ఉంది.\n\n"
+            f"• మీరు ఈ **{crop_name}** పంట కోసమే ఎరువుల సలహా అడుగుతున్నారా, లేదా వేరే పంట కోసమా?\n"
+            f"• **{crop_name}** అయితే, అది ఇప్పుడు ఏ దశలో ఉంది (ఎదుగుదల దశ, పూత దశ, లేదా కాయ/గింజ దశ)?\n\n"
+            f"దశను బట్టి సరైన మోతాదు వివరాలను తెలియజేస్తాను."
+        )
+    elif lang_code == "ta":
+        return (
+            f"🌱 **உங்கள் பண்ணை விவரக்குறிப்பு அடிப்படையிலான ஆலோசனை**\n\n"
+            f"உங்கள் விவரக்குறிப்பில் நீங்கள் **{crop_name}** பயிரிட்டுள்ளதாகக் குறிப்பிடப்பட்டுள்ளது.\n\n"
+            f"• நீங்கள் இந்த **{crop_name}** பயிருக்கான உரப் பரிந்துரையை விரும்புகிறீர்களா, அல்லது வேறு பயிருக்கா?\n"
+            f"• **{crop_name}** எனில், தற்போது பயிர் எந்த வளர்ச்சி நிலையில் உள்ளது (வளர்ச்சி நிலை, பூக்கும் நிலை, அல்லது காய் பிடிக்கும் நிலை)?\n\n"
+            f"உங்கள் பதிலை அடிப்படையாகக் கொண்டு துல்லியமான உர அட்டவணையை வழங்குகிறேன்."
         )
 
     return (
-        "🌱 **Quick Recommendation**\n"
-        "I am Dr Agri AI, your agronomic intelligence specialist. I can assist you with disease diagnosis, spray windows, dosage calculations, and nutrient management.\n\n"
-        "**What to do now**\n"
-        "• Specify the exact crop you are inquiring about (e.g., Tomato, Paddy/Rice, Chilli, Cotton, Wheat, Maize, Onion).\n"
-        "• Describe visible foliar signs (e.g., brown spots, leaf curl, wilting, or yellow margins).\n\n"
-        "**Watch for**\n"
-        "• Early pathogen detection prevents up to 80% of canopy losses.\n\n"
-        "**Next step**\n"
-        "You can also upload a close-up leaf photo via 'Crop Scan' for automated biomarker pathology analysis."
+        f"🌱 **Advisory Based on Your Saved Farm Profile**\n\n"
+        f"I see from your farm records that you are currently cultivating **{crop_name}**.\n\n"
+        f"• Are you inquiring about your **{crop_name}** crop, or a different crop?\n"
+        f"• If **{crop_name}**, what development stage is it in right now — **vegetative growth**, **flowering**, or **fruiting / grain filling**?\n\n"
+        f"Let me know your crop and growth stage so I can provide the exact dosage and foliar spray schedule!"
+    )
+
+
+def format_no_crop_fertilizer_request(lang_code: str) -> str:
+    if lang_code == "hi":
+        return (
+            "🌱 **उर्वरक की सही खुराक के लिए फसल और विकास अवस्था आवश्यक है**\n\n"
+            "बिना फसल और उसकी वर्तमान अवस्था जाने कोई भी उर्वरक सीधे प्रयोग नहीं करना चाहिए। उदाहरण के लिए, फूल आने के समय अधिक यूरिया डालने से फूल झड़ने लगते हैं।\n\n"
+            "**सटीक सिफारिश के लिए कृपया बताएं:**\n"
+            "1. **आप कौन सी फसल उगा रहे हैं?** (जैसे टमाटर, धान, गेहूं, मिर्च, कपास, मक्का, आलू)\n"
+            "2. **फसल वर्तमान में किस अवस्था में है?** (जैसे बुवाई/रोपाई, वानस्पतिक बढ़वार, फूल आने का समय, या फल/दाना बनने की अवस्था)\n"
+            "3. **मिट्टी का प्रकार क्या है?** (जैसे काली मिट्टी, लाल दोमट, बलुई मिट्टी)"
+        )
+    elif lang_code == "kn":
+        return (
+            "🌱 **ಸೂಕ್ತ ರಸಗೊಬ್ಬರ ಶಿಫಾರಸಿಗೆ ಬೆಳೆಯ ಹೆಸರು ಮತ್ತು ಹಂತ ಅಗತ್ಯವಾಗಿದೆ**\n\n"
+            "ಬೆಳೆಯ ಹೆಸರು ಮತ್ತು ಬೆಳವಣಿಗೆಯ ಹಂತ ತಿಳಿಯದೆ ರಸಗೊಬ್ಬರವನ್ನು ಅಂಧವಾಗಿ ಶಿಫಾರಸು ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ. ಹೂವಾಡುವ ಹಂತದಲ್ಲಿ ಅತಿಯಾದ ಯೂರಿಯಾ ಹಾಕಿದರೆ ಹೂವು ಉದುರಿ ಇಳುವರಿ ಕಡಿಮೆಯಾಗುತ್ತದೆ.\n\n"
+            "**ನಿಖರ ಪ್ರಮಾಣ ತಿಳಿಯಲು ದಯವಿಟ್ಟು ತಿಳಿಸಿ:**\n"
+            "1. **ನೀವು ಯಾವ ಬೆಳೆ ಬೆಳೆಯುತ್ತಿದ್ದೀರಿ?** (ಉದಾ. ಟೊಮೆಟೊ, ಭತ್ತ, ಗೋಧಿ, ಮೆಣಸಿನಕಾಯಿ, ಹತ್ತಿ, ಜೋಳ, ಆಲೂಗಡ್ಡೆ)\n"
+            "2. **ಬೆಳೆ ಯಾವ ಹಂತದಲ್ಲಿದೆ?** (ಉದಾ. ಸಸಿ ಹಂತ, ಎಲೆ/ರೆಂಬೆ ಬೆಳವಣಿಗೆ, ಹೂವಾಡುವ ಹಂತ, ಅಥವಾ ಕಾಯಿ ಕಟ್ಟುವ ಹಂತ)\n"
+            "3. **ಜಮೀನಿನ ಮಣ್ಣಿನ ವಿಧ ಯಾವುದು?** (ಉದಾ. ಕೆಂಪು ಮಣ್ಣು, ಕಪ್ಪು ಮಣ್ಣು, ಮರಳು ಮಿಶ್ರಿತ ಮಣ್ಣು)"
+        )
+    elif lang_code == "te":
+        return (
+            "🌱 **సరైన ఎరువుల సిఫార్సు కోసం పంట మరియు దశ అవసరం**\n\n"
+            "పంట పేరు మరియు ఎదుగుదల దశ తెలియకుండా ఏ ఎరువునూ వాడకూడదు.\n\n"
+            "**దయచేసి తెలియజేయండి:**\n"
+            "1. **మీరు ఏ పంట సాగు చేస్తున్నారు?** (టమోటా, వరి, గోధుమ, మిరప, పత్తి, మొక్కజొన్న)\n"
+            "2. **పంట ఏ దశలో ఉంది?** (నారు దశ, ఎదుగుదల దశ, పూత దశ, లేదా కాయ దశ)\n"
+            "3. **నేల రకం ఏమిటి?** (నల్లరేగడి, ఎర్ర నేల)"
+        )
+    elif lang_code == "ta":
+        return (
+            "🌱 **சரியான உர பரிந்துரைக்கு பயிர் மற்றும் வளர்ச்சி நிலை தேவை**\n\n"
+            "பயிரின் பெயர் மற்றும் அதன் நிலையை அறியாமல் எந்த உரத்தையும் பரிந்துரைக்க முடியாது.\n\n"
+            "**தயவுசெய்து குறிப்பிடவும்:**\n"
+            "1. **நீங்கள் எந்த பயிரை பயிரிடுகிறீர்கள்?** (தக்காளி, நெல், மிளகாய், பருத்தி, சோளம்)\n"
+            "2. **பயிர் எந்த நிலையில் உள்ளது?** (வளர்ச்சி நிலை, பூக்கும் நிலை, அல்லது காய் பிடிக்கும் நிலை)\n"
+            "3. **மண் வகை என்ன?** (செம்மண், கரிசல் மண்)"
+        )
+
+    return (
+        "🌱 **Fertilizer Selection Requires Your Crop & Growth Stage**\n\n"
+        "Fertilizer cannot be safely prescribed without knowing the specific crop and development stage. A blanket recommendation can cause fertilizer burn, excessive leaf foliage without fruit, or wasted expense.\n\n"
+        "**To give you the exact dosage, please tell me:**\n"
+        "1. **Which crop are you growing?** (e.g., Tomato, Paddy/Rice, Wheat, Chilli, Cotton, Maize, Potato)\n"
+        "2. **What is its current growth stage?** (e.g., Seedling/Nursery, Vegetative growth, Flowering, or Fruiting/Grain filling)\n"
+        "3. **What is your soil type?** (e.g., Red loamy, Black clay, Sandy loam)"
+    )
+
+
+def format_ask_growth_stage(crop_name: str, lang_code: str, baseline_guide: str = "") -> str:
+    guide_block = f"**Baseline Nutrition:**\n• {baseline_guide}\n\n" if baseline_guide else ""
+
+    if lang_code == "hi":
+        guide_hi = f"**मूल पोषण दिशा-निर्देश:**\n• {baseline_guide}\n\n" if baseline_guide else ""
+        return (
+            f"बहुत बढ़िया! **{crop_name}** के लिए पोषण और उर्वरक की जरूरतें हर अवस्था में बदलती हैं।\n\n"
+            f"{guide_hi}"
+            f"**आपकी {crop_name} की फसल वर्तमान में किस अवस्था में है?**\n"
+            f"• **वानस्पतिक बढ़वार (Vegetative growth)** — पौधे और शाखाओं का विकास\n"
+            f"• **फूल आने की अवस्था (Flowering)** — कलियां और फूल खिल रहे हैं\n"
+            f"• **फल/दाना बनने की अवस्था (Fruiting / Grain filling)** — फल या दाने विकसित हो रहे हैं\n\n"
+            f"कृपया अवस्था बताएं ताकि मैं आपको बेसल खाद, पानी में घुलनशील NPK और सूक्ष्म पोषक तत्वों की सटीक मात्रा बता सकूं।"
+        )
+    elif lang_code == "kn":
+        guide_kn = f"**ಆರಂಭಿಕ ಪೋಷಕಾಂಶ ಮಾರ್ಗಸೂಚಿ:**\n• {baseline_guide}\n\n" if baseline_guide else ""
+        return (
+            f"ಉತ್ತಮ! **{crop_name}** ಬೆಳೆಗೆ ಪ್ರತಿ ಹಂತದಲ್ಲೂ ಪೋಷಕಾಂಶಗಳ ಅವಶ್ಯಕತೆ ಭಿನ್ನವಾಗಿರುತ್ತದೆ.\n\n"
+            f"{guide_kn}"
+            f"**ನಿಮ್ಮ {crop_name} ಬೆಳೆ ಪ್ರಸ್ತುತ ಯಾವ ಹಂತದಲ್ಲಿದೆ?**\n"
+            f"• **ಸಸ್ಯ ಬೆಳವಣಿಗೆ ಹಂತ (Vegetative stage)** — ಎಲೆ ಮತ್ತು ರೆಂಬೆಗಳ ಬಿರುಸಿನ ಬೆಳವಣಿಗೆ\n"
+            f"• **ಹೂವಾಡುವ ಹಂತ (Flowering stage)** — ಹೂ ಮೊಗ್ಗುಗಳು ಅರಳುತ್ತಿರುವ ಸಮಯ\n"
+            f"• **ಕಾಯಿ/ಕಾಳು ಕಟ್ಟುವ ಹಂತ (Fruiting / Grain filling)** — ಕಾಯಿ ಅಥವಾ ಕಾಳು ಬೆಳೆಯುತ್ತಿರುವ ಸಮಯ\n\n"
+            f"ಬೆಳೆಯ ಹಂತ ತಿಳಿಸಿದರೆ ನಾನು ನಿಖರವಾದ ಗೊಬ್ಬರದ ವೇಳಾಪಟ್ಟಿ ಮತ್ತು ಸಿಂಪಡಣೆ ಪ್ರಮಾಣವನ್ನು ನೀಡುತ್ತೇನೆ."
+        )
+    elif lang_code == "te":
+        return (
+            f"చాలా మంచిది! **{crop_name}** పంటకు వివిధ దశల్లో వేర్వేరు ఎరువుల అవసరం ఉంటుంది.\n\n"
+            f"{guide_block}"
+            f"**మీ {crop_name} పంట ప్రస్తుతం ఏ దశలో ఉంది?**\n"
+            f"• **ఎదుగుదల దశ (Vegetative)**\n"
+            f"• **పూత దశ (Flowering)**\n"
+            f"• **కాయ/గింజ దశ (Fruiting)**\n\n"
+            f"దశను తెలియజేస్తే ఖచ్చితమైన ఎరువుల మోతాదును తెలియజేస్తాను."
+        )
+    elif lang_code == "ta":
+        return (
+            f"மிக நன்று! **{crop_name}** பயிரின் வளர்ச்சி நிலைக்கு ஏற்ப உரத் தேவைகள் மாறுபடும்.\n\n"
+            f"{guide_block}"
+            f"**உங்கள் {crop_name} பயிர் தற்போது எந்த நிலையில் உள்ளது?**\n"
+            f"• **வளர்ச்சி நிலை (Vegetative)**\n"
+            f"• **பூக்கும் நிலை (Flowering)**\n"
+            f"• **காய் பிடிக்கும் நிலை (Fruiting)**\n\n"
+            f"நிலையைக் குறிப்பிட்டால் துல்லியமான உர அட்டவணையை வழங்குகிறேன்."
+        )
+
+    return (
+        f"Great! For **{crop_name}**, nutrient requirements change significantly across growth stages.\n\n"
+        f"{guide_block}"
+        f"**What stage is your {crop_name} crop in right now?**\n"
+        f"• **Vegetative growth** (active leaf, stem, and root expansion)\n"
+        f"• **Flowering stage** (flower clusters and buds opening)\n"
+        f"• **Fruiting / Grain filling** (fruits sizing or grains filling)\n\n"
+        f"Tell me the current stage, and I will provide the exact fertilizer dosage (basal NPK, water-soluble foliar sprays, and micronutrients)."
+    )
+
+
+def format_stage_specific_advice(crop_name: str, stage_key: str, stage_info: Dict[str, Any], lang_code: str, weather_info: Optional[Dict[str, Any]]) -> str:
+    stage_title = stage_info.get("name", stage_key.title())
+    fert = stage_info.get("fertilizer", "")
+    action = stage_info.get("action", "")
+    warning = stage_info.get("warning", "")
+
+    weather_note = ""
+    if weather_info and stage_key == "flowering":
+        rain_prob = weather_info.get("rain_probability", 0)
+        temp = weather_info.get("temperature", "")
+        if int(rain_prob or 0) > 30:
+            weather_note = f"\n• ⚠️ **Weather alert:** Rain probability is {rain_prob}%. Delay foliar nutrient spraying until sunny canopy conditions."
+        elif temp and float(temp) > 33:
+            weather_note = f"\n• ⚠️ **Heat advisory:** High temperature ({temp}°C) accelerates flower drop. Spray early morning before 9 AM."
+
+    if lang_code == "hi":
+        return (
+            f"🌱 **{crop_name} के लिए उर्वरक और प्रबंधन — {stage_title}**\n\n"
+            f"**उर्वरक और पोषण अनुसूची:**\n"
+            f"{fert}\n\n"
+            f"**महत्वपूर्ण कार्य:**\n"
+            f"• {action}{weather_note}\n\n"
+            f"**सावधानी:**\n"
+            f"• {warning}"
+        )
+    elif lang_code == "kn":
+        return (
+            f"🌱 **{crop_name} ಬೆಳೆ ಪೋಷಕಾಂಶ ಮತ್ತು ನಿರ್ವಹಣೆ — {stage_title}**\n\n"
+            f"**ರಸಗೊಬ್ಬರ ಮತ್ತು ಪೋಷಕಾಂಶಗಳ ವೇಳಾಪಟ್ಟಿ:**\n"
+            f"{fert}\n\n"
+            f"**ಮುಖ್ಯ ಕ್ರಮಗಳು:**\n"
+            f"• {action}{weather_note}\n\n"
+            f"**ಎಚ್ಚರಿಕೆ:**\n"
+            f"• {warning}"
+        )
+    elif lang_code == "te":
+        return (
+            f"🌱 **{crop_name} ఎరువులు మరియు యాజమాన్యం — {stage_title}**\n\n"
+            f"**ఎరువుల సిఫార్సు:**\n"
+            f"{fert}\n\n"
+            f"**చేయవలసిన పనులు:**\n"
+            f"• {action}\n\n"
+            f"**జాగ్రత్త:**\n"
+            f"• {warning}"
+        )
+    elif lang_code == "ta":
+        return (
+            f"🌱 **{crop_name} உர மேலாண்மை — {stage_title}**\n\n"
+            f"**உர அட்டவணை:**\n"
+            f"{fert}\n\n"
+            f"**முக்கிய நடவடிக்கைகள்:**\n"
+            f"• {action}\n\n"
+            f"**எச்சரிக்கை:**\n"
+            f"• {warning}"
+        )
+
+    return (
+        f"🌱 **{crop_name} Fertilizer & Field Management — {stage_title}**\n\n"
+        f"**Recommended Fertilizer Schedule:**\n"
+        f"{fert}\n\n"
+        f"**Field Action Steps:**\n"
+        f"• {action}{weather_note}\n\n"
+        f"**Watch out for:**\n"
+        f"• {warning}"
     )
 
 
 def format_disease_response(crop_name: str, d_info: Dict[str, Any], lang_code: str, weather_info: Optional[Dict[str, Any]]) -> str:
     weather_note = ""
     if weather_info:
-        temp = weather_info.get("temperature", "")
         rain = weather_info.get("rain_probability", 0)
         if rain and int(rain) > 30:
-            weather_note = f"\n• ⚠️ Rain forecast risk is {rain}%. Delay foliar chemical spraying until canopy dries.\n"
+            weather_note = f"\n• ⚠️ Rain forecast risk is {rain}%. Delay foliar spraying until dry foliage."
 
     actions = "\n".join([f"• {act}" for act in d_info.get("action", [])])
     
     if lang_code == "hi":
         return (
-            f"🌱 **त्वरित निदान: {crop_name} — {d_info['name']}**\n"
-            f"लक्षण: {d_info.get('symptoms')}\n\n"
-            f"**अब क्या करें**\n"
-            f"{actions}\n{weather_note}\n"
-            f"**सावधानी**\n"
+            f"🌱 **त्वरित निदान: {crop_name} — {d_info['name']}**\n\n"
+            f"**प्रमुख लक्षण:** {d_info.get('symptoms')}\n\n"
+            f"**उपचार और कार्रवाई:**\n"
+            f"{actions}\n{weather_note}\n\n"
+            f"**सावधानी:**\n"
             f"• {d_info.get('warning')}\n\n"
-            f"**अगला कदम**\n"
+            f"**अगला कदम:**\n"
             f"{d_info.get('next_step')}"
         )
     elif lang_code == "kn":
         return (
-            f"🌱 **ತ್ವರಿತ ರೋಗ ನಿರ್ಣಯ: {crop_name} — {d_info['name']}**\n"
-            f"ಲಕ್ಷಣಗಳು: {d_info.get('symptoms')}\n\n"
-            f"**ಈಗ ಏನು ಮಾಡಬೇಕು**\n"
-            f"{actions}\n{weather_note}\n"
-            f"**ಎಚ್ಚರಿಕೆ**\n"
+            f"🌱 **ತ್ವರಿತ ರೋಗ ನಿರ್ಣಯ: {crop_name} — {d_info['name']}**\n\n"
+            f"**ಪ್ರಮುಖ ಲಕ್ಷಣಗಳು:** {d_info.get('symptoms')}\n\n"
+            f"**ನಿರ್ವಹಣೆ ಮತ್ತು ಉಪಕ್ರಮಗಳು:**\n"
+            f"{actions}\n{weather_note}\n\n"
+            f"**ಎಚ್ಚರಿಕೆ:**\n"
             f"• {d_info.get('warning')}\n\n"
-            f"**ಮುಂದಿನ ಹೆಜ್ಜೆ**\n"
+            f"**ಮುಂದಿನ ಹೆಜ್ಜೆ:**\n"
             f"{d_info.get('next_step')}"
         )
 
     return (
-        f"🌱 **Quick Diagnosis: {crop_name} — {d_info['name']}**\n"
-        f"Key Symptoms: {d_info.get('symptoms')}\n\n"
-        f"**What to do now**\n"
-        f"{actions}\n{weather_note}\n"
-        f"**Watch for**\n"
+        f"🌱 **Quick Diagnosis: {crop_name} — {d_info['name']}**\n\n"
+        f"**Key Symptoms:** {d_info.get('symptoms')}\n\n"
+        f"**Recommended Actions:**\n"
+        f"{actions}\n{weather_note}\n\n"
+        f"**Watch for:**\n"
         f"• {d_info.get('warning')}\n\n"
-        f"**Next step**\n"
+        f"**Next step:**\n"
         f"{d_info.get('next_step')}"
-    )
-
-
-def format_fertilizer_response(crop_name: str, guide: str, lang_code: str) -> str:
-    if lang_code == "hi":
-        return (
-            f"🌱 **{crop_name} के लिए उर्वरक और पोषण अनुशंसा**\n"
-            f"{guide}\n\n"
-            f"**अब क्या करें**\n"
-            f"• बेसल खुराक हमेशा बुवाई या रोपाई के समय दें।\n"
-            f"• फूल और फल लगने की अवस्था में NPK 19:19:19 या 13:0:45 (4-5 ग्राम/लीटर) का पर्णीय छिड़काव करें।\n\n"
-            f"**सावधानी**\n"
-            f"• सूखी मिट्टी में कभी भी यूरिया का छिड़काव या प्रयोग न करें; प्रयोग से पहले हल्की सिंचाई सुनिश्चित करें।"
-        )
-    elif lang_code == "kn":
-        return (
-            f"🌱 **{crop_name} ಬೆಳೆಗಾಗಿ ರಸಗೊಬ್ಬರ ಮತ್ತು ಪೋಷಕಾಂಶಗಳ ಶಿಫಾರಸು**\n"
-            f"{guide}\n\n"
-            f"**ಈಗ ಏನು ಮಾಡಬೇಕು**\n"
-            f"• ಬಿತ್ತನೆ ಅಥವಾ ನಾಟಿ ಸಮಯದಲ್ಲಿ ಶಿಫಾರಸು ಮಾಡಿದ ಆರಂಭಿಕ ರಸಗೊಬ್ಬರ ನೀಡಿ.\n"
-            f"• ಹೂವು ಮತ್ತು ಕಾಯಿ ಕಟ್ಟುವ ಹಂತದಲ್ಲಿ NPK 19:19:19 ಅಥವಾ 13:0:45 (4-5 ಗ್ರಾಂ/ಲೀಟರ್) ಸಿಂಪಡಿಸಿ.\n\n"
-            f"**ಎಚ್ಚರಿಕೆ**\n"
-            f"• ಒಣ ಮಣ್ಣಿನಲ್ಲಿ ಎಂದಿಗೂ ಯೂರಿಯಾ ಹಾಕಬೇಡಿ; ಗೊಬ್ಬರ ಹಾಕುವ ಮೊದಲು ಲಘು ನೀರಾವರಿ ಒದಗಿಸಿ."
-        )
-
-    return (
-        f"🌱 **Nutrient & Fertilizer Advisory for {crop_name}**\n"
-        f"{guide}\n\n"
-        f"**What to do now**\n"
-        f"• Apply basal phosphorus and potassium at transplanting/sowing for deep root establishment.\n"
-        f"• Apply water-soluble foliar nutrition (NPK 19:19:19 @ 4-5 g/L) during rapid canopy expansion.\n\n"
-        f"**Watch for**\n"
-        f"• Avoid applying dry granular nitrogen to drought-stressed soil without prior irrigation."
     )
 
 
 def format_crop_general_response(crop_data: Dict[str, Any], lang_code: str, weather_info: Optional[Dict[str, Any]]) -> str:
     name = crop_data["name"]
-    diseases = list(crop_data.get("common_diseases", {}).keys())
-    dis_str = ", ".join([d.title() for d in diseases])
+    stages_list = [s["name"] for s in crop_data.get("stages", {}).values()]
+    stages_str = ", ".join(stages_list) if stages_list else "Seedling, Vegetative, Flowering, Fruiting"
     guide = crop_data.get("fertilizer_guide", "")
 
+    if lang_code == "hi":
+        return (
+            f"🌱 **{name} फसल अवलोकन और मार्गदर्शन**\n\n"
+            f"**प्रमुख अवस्थाएं:** {stages_str}\n\n"
+            f"**उर्वरक अवलोकन:**\n"
+            f"• {guide}\n\n"
+            f"**मैं आपकी क्या मदद कर सकता हूँ?**\n"
+            f"• अपनी फसल की वर्तमान विकास अवस्था बताएं (वानस्पतिक, फूल, या फल)।\n"
+            f"• या यदि पत्तियों पर कोई धब्बे या बीमारी दिख रही है, तो उसके लक्षण बताएं!"
+        )
+    elif lang_code == "kn":
+        return (
+            f"🌱 **{name} ಬೆಳೆ ಅವಲೋಕನ ಮತ್ತು ಮಾರ್ಗದರ್ಶನ**\n\n"
+            f"**ಪ್ರಮುಖ ಹಂತಗಳು:** {stages_str}\n\n"
+            f"**ಪೋಷಕಾಂಶಗಳ ಅವಲೋಕನ:**\n"
+            f"• {guide}\n\n"
+            f"**ನಾನು ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?**\n"
+            f"• ನಿಮ್ಮ ಬೆಳೆಯ ಪ್ರಸ್ತುತ ಹಂತವನ್ನು ತಿಳಿಸಿ (ಬೆಳವಣಿಗೆ, ಹೂವಾಡುವಿಕೆ, ಅಥವಾ ಕಾಯಿ ಕಟ್ಟುವಿಕೆ).\n"
+            f"• ಅಥವಾ ಎಲೆಗಳಲ್ಲಿ ಯಾವುದೇ ರೋಗದ ಲಕ್ಷಣಗಳಿದ್ದರೆ ವಿವರ ನೀಡಿ!"
+        )
+
     return (
-        f"🌱 **Quick Guide: {name} Management**\n"
-        f"Common production challenges include: {dis_str}.\n\n"
-        f"**Nutrition Overview**\n"
+        f"🌱 **Overview: {name} Management**\n\n"
+        f"**Key Growth Stages:** {stages_str}\n\n"
+        f"**Nutritional Overview:**\n"
         f"• {guide}\n\n"
-        f"**What to do now**\n"
-        f"• Regularly scout lower leaf surfaces for early fungal spots or sap-sucking nymphs.\n"
-        f"• Maintain optimal plant spacing for healthy airflow and disease prevention.\n\n"
-        f"**Next step**\n"
-        f"Let me know if you are observing specific symptoms like spots, yellowing, or leaf curl on your {name}."
+        f"**How can I help you today?**\n"
+        f"• Let me know your crop's current growth stage for custom fertilizer dosing.\n"
+        f"• Or describe any foliar symptoms (spots, curl, yellowing) for pest and disease management!"
     )
 
 
-def localize_text(text: str, lang_code: str) -> str:
-    # Text is already structured with standard formatting
-    return text
+def format_weather_spray_response(weather_info: Optional[Dict[str, Any]], lang_code: str) -> str:
+    if weather_info:
+        temp = weather_info.get("temperature", "--")
+        rain_prob = weather_info.get("rain_probability", 0)
+        wind = weather_info.get("wind_speed", "--")
+        cond = weather_info.get("weather_condition", "Fair")
+
+        is_safe = (int(rain_prob or 0) < 30) and (float(wind or 0) < 14) and (float(temp or 25) < 32)
+        status_text = "✅ **Favorable spray conditions**" if is_safe else "⚠️ **Caution: High spray risk**"
+
+        return (
+            f"🌦️ **Live Weather Spray Advisory**\n\n"
+            f"**Current Conditions:** {cond} | Temp: {temp}°C | Wind: {wind} m/s | Rain Probability: {rain_prob}%\n\n"
+            f"{status_text}\n"
+            f"• **Rain risk:** {'Rain risk is low.' if int(rain_prob or 0) < 30 else 'High chance of rain washing off chemical spray.'}\n"
+            f"• **Wind risk:** {'Wind speed is safe for drift prevention.' if float(wind or 0) < 14 else 'High wind may cause severe spray drift into neighboring plots.'}\n\n"
+            f"**Best Practice:** Always spray during early morning (6:30 AM – 9:30 AM) with a non-ionic spreader/sticker (0.5 ml/L)."
+        )
+
+    return GENERAL_TOPICS["weather"]["advice"]
+
+
+def format_conversational_intro(lang_code: str) -> str:
+    if lang_code == "hi":
+        return (
+            "🌱 **नमस्ते! मैं डॉ एग्री एआई (Dr Agri AI) हूँ।**\n\n"
+            "मैं आपका विशेषज्ञ कृषि सहायक हूँ। मैं आपकी फसलों, रोगों, उर्वरकों और मौसम में सहायता कर सकता हूँ।\n\n"
+            "**आप क्या पूछना चाहते हैं?**\n"
+            "• अपनी फसल का नाम बताएं (जैसे टमाटर, धान, गेहूं, मिर्च, कपास, मक्का)।\n"
+            "• या पत्तियों में दिखने वाले लक्षण बताएं।"
+        )
+    elif lang_code == "kn":
+        return (
+            "🌱 **ನಮಸ್ಕಾರ! ನಾನು ಡಾ ಅಗ್ರಿ ಎಐ (Dr Agri AI).**\n\n"
+            "ನಿಮ್ಮ ಬೆಳೆ ನಿರ್ವಹಣೆ, ರೋಗ ನಿಯಂತ್ರಣ, ರಸಗೊಬ್ಬರ ಮತ್ತು ಹವಾಮಾನ ನಿರ್ವಹಣೆಗೆ ನಾನು ಸದಾ ಸಿದ್ಧ.\n\n"
+            "**ನೀವು ಏನು ತಿಳಿಯಲು ಬಯಸುತ್ತೀರಿ?**\n"
+            "• ನಿಮ್ಮ ಬೆಳೆಯ ಹೆಸರನ್ನು ತಿಳಿಸಿ (ಉದಾ. ಟೊಮೆಟೊ, ಭತ್ತ, ಗೋಧಿ, ಮೆಣಸಿನಕಾಯಿ, ಹತ್ತಿ, ಜೋಳ).\n"
+            "• ಅಥವಾ ಎಲೆಗಳಲ್ಲಿ ಕಾಣುವ ರೋಗಲಕ್ಷಣಗಳನ್ನು ತಿಳಿಸಿ."
+        )
+
+    return (
+        "🌱 **Hello! I am Dr Agri AI, your AI Agronomist.**\n\n"
+        "I can help you with crop nutrient management, disease diagnosis, spray windows, and irrigation scheduling.\n\n"
+        "**To get started:**\n"
+        "• Tell me which crop you are growing and its current growth stage.\n"
+        "• Or describe any symptoms (spots, leaf curl, yellowing) for integrated pest management advice!"
+    )

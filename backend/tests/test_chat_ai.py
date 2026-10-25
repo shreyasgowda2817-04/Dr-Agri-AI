@@ -115,3 +115,55 @@ async def test_chat_message_multiturn_crop_context():
         # Should detect that the user is growing wheat from history and provide wheat advisory
         assert "Wheat" in reply or "wheat" in reply.lower()
         assert "DAP" in reply or "Urea" in reply or "nitrogen" in reply.lower()
+
+@pytest.mark.asyncio
+async def test_chat_chatgpt_multi_turn_flow():
+    """
+    Test exact multi-turn ChatGPT dialogue flow:
+    Turn 1: "What fertilizer is best for my crops?" -> asks for crop & stage
+    Turn 2: "Tomato" -> asks for tomato growth stage (vegetative, flowering, fruiting)
+    Turn 3: "Flowering" -> delivers tomato flowering fertilizer advice
+    """
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        # Turn 1:
+        r1 = await ac.post("/api/v1/chat/message", json={
+            "message": "What fertilizer is best for my crops?",
+            "language": "en-US",
+            "history": []
+        })
+        assert r1.status_code == 200
+        reply1 = r1.json()["reply"]
+        assert "crop" in reply1.lower()
+        assert "stage" in reply1.lower()
+
+        # Turn 2: User answers "Tomato"
+        r2 = await ac.post("/api/v1/chat/message", json={
+            "message": "Tomato",
+            "language": "en-US",
+            "history": [
+                {"role": "user", "content": "What fertilizer is best for my crops?"},
+                {"role": "model", "content": reply1}
+            ]
+        })
+        assert r2.status_code == 200
+        reply2 = r2.json()["reply"]
+        assert "Tomato" in reply2 or "tomato" in reply2.lower()
+        assert "stage" in reply2.lower() or "flowering" in reply2.lower()
+
+        # Turn 3: User answers "Flowering"
+        r3 = await ac.post("/api/v1/chat/message", json={
+            "message": "Flowering",
+            "language": "en-US",
+            "history": [
+                {"role": "user", "content": "What fertilizer is best for my crops?"},
+                {"role": "model", "content": reply1},
+                {"role": "user", "content": "Tomato"},
+                {"role": "model", "content": reply2}
+            ]
+        })
+        assert r3.status_code == 200
+        reply3 = r3.json()["reply"]
+        assert "Tomato" in reply3
+        assert "Flowering" in reply3 or "bloom" in reply3.lower()
+        assert "13:0:45" in reply3 or "0:52:34" in reply3 or "Boron" in reply3 or "potassium" in reply3.lower()
+
