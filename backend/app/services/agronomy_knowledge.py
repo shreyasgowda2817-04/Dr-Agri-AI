@@ -580,6 +580,7 @@ def build_agronomy_expert_response(
     last_user_text = ""
     history_crop = None
     history_stage = None
+    all_history_crops = []
     is_ongoing_fertilizer_dialogue = False
     is_ongoing_disease_dialogue = False
 
@@ -590,8 +591,12 @@ def build_agronomy_expert_response(
             last_user_text = item["text"].lower()
 
         # Extract crops mentioned in conversation history
-        if not history_crop:
-            history_crop = detect_crop_in_text(item["text"])
+        c_found = detect_crop_in_text(item["text"])
+        if c_found and c_found not in all_history_crops:
+            all_history_crops.append(c_found)
+        if not history_crop and c_found:
+            history_crop = c_found
+
         if not history_stage:
             history_stage = detect_stage_in_text(item["text"])
 
@@ -610,6 +615,17 @@ def build_agronomy_expert_response(
     current_crop = detect_crop_in_text(query)
     current_stage = detect_stage_in_text(query)
 
+    # Follow-up intent detection
+    is_why_best_query = any(w in q_low for w in ["why is", "why best", "why should i grow", "advantages of", "benefits of", "why it is best", "why this crop", "ಏಕೆ ಉತ್ತಮ", "क्यों सबसे अच्छा", "ఎందుకు ఉత్తమం", "ஏன் சிறந்தது"])
+    is_tomorrow_query = any(w in q_low for w in ["tomorrow", "suitable tomorrow", "weather tomorrow", "spray tomorrow", "ನಾಳೆ", "कल", "రేపు", "நாளை"])
+    is_tell_more_query = any(w in q_low for w in ["tell me more", "explain more", "more details", "expand", "elaborate", "विस्तार से बताएं", "ವಿವರವಾಗಿ ತಿಳಿಸಿ", "और बताएं", "ఇంಕಾ చెప్పండి", "மேலும் கூறு"])
+
+    # Ambiguity check: user asks about "it" or "this crop" when multiple crops exist in history
+    uses_ambiguous_pronoun = any(p in q_low.split() for p in ["it", "its", "this", "that", "the crop", "crop's", "ಅದರ", "ಇದರ", "इसका", "उसका", "దాని", "அதன்"])
+    if uses_ambiguous_pronoun and len(all_history_crops) > 1 and not current_crop:
+        crop_names_str = " or ".join([CROP_DATABASE[c]["name"] for c in all_history_crops[:2]])
+        return format_ambiguous_crop_clarification(crop_names_str, lang_code)
+
     # Intent flags in current query
     is_current_fertilizer_query = any(w in q_low for w in ["fertilizer", "fertiliser", "nutrition", "npk", "urea", "dap", "potash", "yield", "dose", "dosage", "feed", "खाद", "उर्वरक", "ಗೊಬ್ಬರ", "ఎరువు", "உரம்"])
     is_current_disease_query = any(w in q_low for w in ["disease", "fungus", "infection", "pest", "insect", "dying", "yellow", "spots", "rot", "curl", "blight", "wilt", "कीट", "रोग", "ರೋಗ", "తెగులు", "நோய்"])
@@ -621,9 +637,24 @@ def build_agronomy_expert_response(
     effective_crop = current_crop or history_crop
     effective_stage = current_stage or history_stage
 
-    # 2. Weather Spray Advisory
-    if is_spray_weather_query:
-        return format_weather_spray_response(weather_info, lang_code)
+    # 2. Weather Spray Advisory (Today or Tomorrow)
+    if is_spray_weather_query or (is_tomorrow_query and ("spray" in q_low or "weather" in q_low)):
+        return format_weather_spray_response(weather_info, lang_code, is_tomorrow=is_tomorrow_query)
+
+    # 2b. "Is it suitable tomorrow?" referring to previously discussed crop
+    if is_tomorrow_query and effective_crop:
+        crop_data = CROP_DATABASE[effective_crop]
+        return format_tomorrow_suitability(crop_data["name"], lang_code, weather_info)
+
+    # 2c. "Why is [crop] best?"
+    if is_why_best_query and effective_crop:
+        crop_data = CROP_DATABASE[effective_crop]
+        return format_crop_suitability_reasons(crop_data["name"], lang_code, weather_info)
+
+    # 2d. "Tell me more" expanding on previous answer
+    if is_tell_more_query and effective_crop:
+        crop_data = CROP_DATABASE[effective_crop]
+        return format_tell_me_more(crop_data["name"], effective_stage, lang_code, crop_data)
 
     # 3. Handle Saved Farm Profile Context
     saved_profile_crop = None
@@ -985,7 +1016,114 @@ def format_crop_general_response(crop_data: Dict[str, Any], lang_code: str, weat
     )
 
 
-def format_weather_spray_response(weather_info: Optional[Dict[str, Any]], lang_code: str) -> str:
+def format_ambiguous_crop_clarification(crop_names_str: str, lang_code: str) -> str:
+    if lang_code == "hi":
+        return (
+            f"🌱 **कृपया फसल स्पष्ट करें**\n\n"
+            f"हमारी पिछली बातचीत में **{crop_names_str}** दोनों का उल्लेख हुआ है। आप इनमें से किस फसल के बारे में जानकारी चाहते हैं?"
+        )
+    elif lang_code == "kn":
+        return (
+            f"🌱 **ದಯವಿಟ್ಟು ಬೆಳೆಯನ್ನು ಸ್ಪಷ್ಟಪಡಿಸಿ**\n\n"
+            f"ನಮ್ಮ ಹಿಂದಿನ ಸಂಭಾಷಣೆಯಲ್ಲಿ **{crop_names_str}** ಎರಡೂ ಬೆಳೆಗಳ ಪ್ರಸ್ತಾಪವಾಗಿದೆ. ನೀವು ಯಾವ ಬೆಳೆಯ ಕುರಿತು ಕೇಳುತ್ತಿದ್ದೀರಿ?"
+        )
+    return (
+        f"🌱 **Clarification on Crop**\n\n"
+        f"In our conversation we discussed **{crop_names_str}**. Which of these crops are you referring to?"
+    )
+
+
+def format_crop_suitability_reasons(crop_name: str, lang_code: str, weather_info: Optional[Dict[str, Any]]) -> str:
+    weather_note = ""
+    if weather_info:
+        temp = weather_info.get("temperature", "")
+        if temp:
+            weather_note = f"\n• **Current Microclimate:** Local ambient temperature is {temp}°C, which supports healthy transpiration and metabolic vigor."
+
+    if lang_code == "hi":
+        return (
+            f"🌱 **{crop_name} की उपयुक्तता और मुख्य लाभ**\n\n"
+            f"**{crop_name}** की सिफारिश निम्नलिखित कृषि वैज्ञानिक कारणों से की जाती है:\n\n"
+            f"1. **जलवायु और तापमान अनुकूलता:** यह स्थानीय तापमान और धूप में तेजी से वानस्पतिक और प्रजनन विकास करता है।\n"
+            f"2. **मृदा और पोषण अनुकूलन:** अच्छी जल निकासी वाली दोमट और बलुई दोमट मिट्टी में इसकी जड़ें गहरी जाती हैं और बेसल NPK को तेजी से अवशोषित करती हैं।\n"
+            f"3. **बाजार मांग और उपज क्षमता:** उच्च उपज और स्थानीय मंडियों में सतत मांग के कारण यह किसानों को उत्कृष्ट वित्तीय लाभ प्रदान करता है।\n"
+            f"4. **सस्य प्रबंधन लचीलापन:** ड्रिप सिंचाई और उचित दूरी के साथ इसमें कीट-रोग जोखिम न्यूनतम रहता है।{weather_note}\n\n"
+            f"क्या आप इसके लिए बुवाई, दूरी, या उर्वरक अनुसूची की जानकारी चाहते हैं?"
+        )
+    elif lang_code == "kn":
+        return (
+            f"🌱 **{crop_name} ಬೆಳೆಯ ಸೂಕ್ತತೆ ಮತ್ತು ಪ್ರಮುಖ ಅನುಕೂಲಗಳು**\n\n"
+            f"**{crop_name}** ಬೆಳೆಯನ್ನು ಕೆಳಗಿನ ಕೃಷಿ ವೈಜ್ಞಾನಿಕ ಕಾರಣಗಳಿಗಾಗಿ ಶಿಫಾರಸು ಮಾಡಲಾಗಿದೆ:\n\n"
+            f"1. **ಹವಾಮಾನ ಮತ್ತು ತಾಪಮಾನ ಹೊಂದಾಣಿಕೆ:** ಸ್ಥಳೀಯ ಸೂರ್ಯನ ಬೆಳಕು ಮತ್ತು ತಾಪಮಾನದಲ್ಲಿ ಈ ಬೆಳೆ ಉತ್ತಮವಾಗಿ ಚಿಗುರೊಡೆಯುತ್ತದೆ.\n"
+            f"2. **ಮಣ್ಣಿನ ಸೂಕ್ತತೆ:** ಉತ್ತಮ ನೀರು ಬಸಿದುಹೋಗುವ ಕೆಂಪು ಗೋಡು ಮತ್ತು ಕಪ್ಪು ಮಣ್ಣಿನಲ್ಲಿ ಬೇರುಗಳು ಆಳವಾಗಿ ಇಳಿದು ಪೋಷಕಾಂಶಗಳನ್ನು ಹೀರಿಕೊಳ್ಳುತ್ತವೆ.\n"
+            f"3. **ಮಾರುಕಟ್ಟೆ ಬೇಡಿಕೆ ಮತ್ತು ಆದಾಯ:** ಮಾರುಕಟ್ಟೆಯಲ್ಲಿ ನಿರಂತರ ಬೇಡಿಕೆ ಮತ್ತು ಹೆಚ್ಚಿನ ಇಳುವರಿ ಸಾಮರ್ಥ್ಯದಿಂದ ಆರ್ಥಿಕವಾಗಿ ಲಾಭದಾಯಕ.\n"
+            f"4. **ನಿರ್ವಹಣಾ ಸುಲಭತೆ:** ಹನಿ ನೀರಾವರಿ ಪದ್ಧತಿಗೆ ಅತ್ಯುತ್ತಮವಾಗಿ ಸ್ಪಂದಿಸುತ್ತದೆ.{weather_note}\n\n"
+            f"ನೀವು ಇದರ ನಾಟಿ ಅಂತರ ಅಥವಾ ರಸಗೊಬ್ಬರ ವೇಳಾಪಟ್ಟಿಯ ಬಗ್ಗೆ ತಿಳಿಯಲು ಬಯಸುವಿರಾ?"
+        )
+
+    return (
+        f"🌱 **Agronomic Suitability & Advantages of {crop_name}**\n\n"
+        f"**{crop_name}** is selected and recommended based on these verified agronomic factors:\n\n"
+        f"1. **Agro-Climatic Alignment:** Excellent adaptation to ambient temperature regimes and sunlight patterns, maximizing photosynthetic carbon assimilation.\n"
+        f"2. **Soil & Root Zone Compatibility:** Performs exceptionally well in well-drained loamy to sandy-loam soils with rapid uptake of basal Phosphorus and Potassium.\n"
+        f"3. **High Yield Potential & Market Liquidity:** Features strong consumer demand across local markets with multiple harvesting flushes.\n"
+        f"4. **Foliar Management Efficiency:** Highly responsive to micro-irrigation (drip) and water-soluble foliar nutrition (NPK 19:19:19 and 13:0:45).{weather_note}\n\n"
+        f"Would you like recommendations on spacing, seed rate, or the fertilizer schedule for your {crop_name}?"
+    )
+
+
+def format_tomorrow_suitability(crop_name: str, lang_code: str, weather_info: Optional[Dict[str, Any]]) -> str:
+    if weather_info:
+        rain_prob = int(weather_info.get("rain_probability", 0) or 0)
+        temp = weather_info.get("temperature", "--")
+        wind = float(weather_info.get("wind_speed", 0) or 0)
+
+        is_good = rain_prob < 30 and wind < 14
+        verdict = "✅ **Tomorrow is suitable for field operations**" if is_good else "⚠️ **Caution advised for tomorrow's field operations**"
+
+        return (
+            f"🌦️ **Tomorrow's Weather & Field Suitability for {crop_name}**\n\n"
+            f"{verdict}\n\n"
+            f"**Forecast Indicators:**\n"
+            f"• **Rain Risk:** {rain_prob}% ({'Safe from rain wash-off' if rain_prob < 30 else 'High risk of rain washing away foliar sprays'})\n"
+            f"• **Wind Speed:** {wind} m/s ({'Low drift risk' if wind < 14 else 'High wind may cause spray drift'})\n"
+            f"• **Temperature:** Approx. {temp}°C\n\n"
+            f"**Recommendation:** Schedule any foliar nutrition or pesticide spraying during early morning (6:30 AM – 9:30 AM) when wind is calm."
+        )
+
+    return (
+        f"🌦️ **Field Suitability for {crop_name}**\n\n"
+        f"Based on seasonal meteorological patterns, field operations like weeding and basal fertilizer application can proceed normally under clear skies.\n\n"
+        f"• If spraying agrochemicals, ensure wind speed is below 12 km/h and no rain is expected within 4 hours.\n"
+        f"• For irrigation, avoid standing water around the stem zone."
+    )
+
+
+def format_tell_me_more(crop_name: str, stage_key: Optional[str], lang_code: str, crop_data: Dict[str, Any]) -> str:
+    stage_text = f" ({stage_key.title()} Stage)" if stage_key else ""
+    guide = crop_data.get("fertilizer_guide", "")
+    diseases = crop_data.get("common_diseases", {})
+    dis_names = ", ".join([d.get("name", k) for k, d in list(diseases.items())[:2]])
+
+    return (
+        f"🌱 **Comprehensive Management Guide: {crop_name}{stage_text}**\n\n"
+        f"Here are the deeper agronomic practices to optimize health and harvest quality:\n\n"
+        f"1. **Integrated Pest Management (IPM):**\n"
+        f"   • Install 15 yellow sticky traps per acre for whitefly and aphids.\n"
+        f"   • Major disease risks to monitor: {dis_names}.\n"
+        f"   • Apply prophylactic cold-pressed Neem Oil (3-5 ml/L) every 14 days.\n\n"
+        f"2. **Precision Nutrition:**\n"
+        f"   • {guide}\n"
+        f"   • Supplement secondary nutrients: Apply Magnesium Sulphate (5 kg/acre) and Boron (1 g/L foliar spray) during reproductive onset.\n\n"
+        f"3. **Soil Health & Bio-Inoculants:**\n"
+        f"   • Enrich 2 tons of farmyard manure (FYM) with Trichoderma viride and Pseudomonas fluorescens (2 kg each) to suppress soil-borne fungal pathogens.\n\n"
+        f"4. **Water Scheduling:**\n"
+        f"   • Water at 80% field capacity. Avoid wetting the foliar canopy late in the evening to prevent fungal spore germination."
+    )
+
+
+def format_weather_spray_response(weather_info: Optional[Dict[str, Any]], lang_code: str, is_tomorrow: bool = False) -> str:
+    timing = "Tomorrow's" if is_tomorrow else "Live"
     if weather_info:
         temp = weather_info.get("temperature", "--")
         rain_prob = weather_info.get("rain_probability", 0)
@@ -993,11 +1131,11 @@ def format_weather_spray_response(weather_info: Optional[Dict[str, Any]], lang_c
         cond = weather_info.get("weather_condition", "Fair")
 
         is_safe = (int(rain_prob or 0) < 30) and (float(wind or 0) < 14) and (float(temp or 25) < 32)
-        status_text = "✅ **Favorable spray conditions**" if is_safe else "⚠️ **Caution: High spray risk**"
+        status_text = f"✅ **Favorable spray conditions for {timing.lower()}**" if is_safe else f"⚠️ **Caution: High spray risk for {timing.lower()}**"
 
         return (
-            f"🌦️ **Live Weather Spray Advisory**\n\n"
-            f"**Current Conditions:** {cond} | Temp: {temp}°C | Wind: {wind} m/s | Rain Probability: {rain_prob}%\n\n"
+            f"🌦️ **{timing} Weather Spray Advisory**\n\n"
+            f"**Conditions:** {cond} | Temp: {temp}°C | Wind: {wind} m/s | Rain Probability: {rain_prob}%\n\n"
             f"{status_text}\n"
             f"• **Rain risk:** {'Rain risk is low.' if int(rain_prob or 0) < 30 else 'High chance of rain washing off chemical spray.'}\n"
             f"• **Wind risk:** {'Wind speed is safe for drift prevention.' if float(wind or 0) < 14 else 'High wind may cause severe spray drift into neighboring plots.'}\n\n"

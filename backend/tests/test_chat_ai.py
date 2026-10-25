@@ -167,3 +167,62 @@ async def test_chat_chatgpt_multi_turn_flow():
         assert "Flowering" in reply3 or "bloom" in reply3.lower()
         assert "13:0:45" in reply3 or "0:52:34" in reply3 or "Boron" in reply3 or "potassium" in reply3.lower()
 
+@pytest.mark.asyncio
+async def test_chat_follow_up_contextual_questions():
+    """
+    Test contextual follow-up questions:
+    - 'Why is tomato best?'
+    - 'What about its fertilizer?'
+    - 'Is it suitable tomorrow?'
+    - 'Tell me more'
+    """
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        base_history = [
+            {"role": "user", "content": "Which vegetable should I cultivate in red sandy loam soil this season?"},
+            {"role": "model", "content": "Tomato is an excellent choice for red sandy loam soil."}
+        ]
+
+        # 1. "Why is tomato best?"
+        r1 = await ac.post("/api/v1/chat/message", json={
+            "message": "Why is tomato best?",
+            "language": "en-US",
+            "history": base_history
+        })
+        assert r1.status_code == 200
+        reply1 = r1.json()["reply"]
+        assert "Tomato" in reply1 or "tomato" in reply1.lower()
+        assert "soil" in reply1.lower() or "climatic" in reply1.lower() or "market" in reply1.lower() or "yield" in reply1.lower()
+
+        # 2. "What about its fertilizer?" (Resolves 'its' to Tomato without asking to repeat)
+        r2 = await ac.post("/api/v1/chat/message", json={
+            "message": "What about its fertilizer?",
+            "language": "en-US",
+            "history": base_history
+        })
+        assert r2.status_code == 200
+        reply2 = r2.json()["reply"]
+        assert "Tomato" in reply2 or "tomato" in reply2.lower()
+        assert "stage" in reply2.lower() or "fertilizer" in reply2.lower() or "npk" in reply2.lower()
+
+        # 3. "Is it suitable tomorrow?"
+        r3 = await ac.post("/api/v1/chat/message", json={
+            "message": "Is it suitable tomorrow?",
+            "language": "en-US",
+            "history": base_history
+        })
+        assert r3.status_code == 200
+        reply3 = r3.json()["reply"]
+        assert "Tomato" in reply3 or "tomorrow" in reply3.lower() or "weather" in reply3.lower() or "suitable" in reply3.lower()
+
+        # 4. "Tell me more"
+        r4 = await ac.post("/api/v1/chat/message", json={
+            "message": "Tell me more",
+            "language": "en-US",
+            "history": base_history
+        })
+        assert r4.status_code == 200
+        reply4 = r4.json()["reply"]
+        assert "Tomato" in reply4 or "tomato" in reply4.lower()
+        assert "management" in reply4.lower() or "ipm" in reply4.lower() or "nutrition" in reply4.lower()
+
+
