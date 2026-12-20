@@ -1,63 +1,745 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://dragri-ai.vercel.app/</loc>
-    <lastmod>2026-10-15</lastmod>
+    <lastmod>2026-12-20</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/" />
   </url>
   <url>
-    <loc>https://dragri-ai.vercel.app/scan</loc>
-    <lastmod>2026-10-15</lastmod>
+    <loc>https://dragri-ai.vercel.app/en</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/crop-disease-detection</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-disease-detection" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-disease-detection" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-disease-detection" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-disease-detection" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/plant-disease-identification</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/plant-disease-identification" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/plant-disease-identification" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/plant-disease-identification" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/plant-disease-identification" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/farm-weather</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/farm-weather" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/farm-weather" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/farm-weather" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/farm-weather" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/mandi-prices</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/mandi-prices" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/mandi-prices" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/mandi-prices" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/mandi-prices" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/ask-an-agronomist</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/ask-an-agronomist" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/ask-an-agronomist" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/ask-an-agronomist" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/ask-an-agronomist" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/farm-calculators</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/farm-calculators" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/farm-calculators" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/farm-calculators" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/farm-calculators" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/crop-library</loc>
+    <lastmod>2026-12-20</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library" />
   </url>
   <url>
-    <loc>https://dragri-ai.vercel.app/prices</loc>
-    <lastmod>2026-10-15</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://dragri-ai.vercel.app/marketplace</loc>
-    <lastmod>2026-10-15</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://dragri-ai.vercel.app/agronomy</loc>
-    <lastmod>2026-10-15</lastmod>
+    <loc>https://dragri-ai.vercel.app/en/government-schemes</loc>
+    <lastmod>2026-12-20</lastmod>
     <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/government-schemes" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/government-schemes" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/government-schemes" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/government-schemes" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/farm-management</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/farm-management" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/farm-management" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/farm-management" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/farm-management" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/agriculture-ai-assistant</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/agriculture-ai-assistant" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/agriculture-ai-assistant" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/agriculture-ai-assistant" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/agriculture-ai-assistant" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/crop-library/tomato</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/tomato" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/tomato" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/tomato" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/tomato" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/crop-library/tomato-early-blight</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/tomato-early-blight" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/tomato-early-blight" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/tomato-early-blight" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/tomato-early-blight" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/crop-library/tomato-late-blight</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/tomato-late-blight" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/tomato-late-blight" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/tomato-late-blight" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/tomato-late-blight" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/crop-library/tomato-leaf-curl</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/tomato-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/tomato-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/tomato-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/tomato-leaf-curl" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/crop-library/rice-blast</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/rice-blast" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/rice-blast" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/rice-blast" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/rice-blast" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/crop-library/rice-brown-spot</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/rice-brown-spot" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/rice-brown-spot" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/rice-brown-spot" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/rice-brown-spot" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/crop-library/rice-bacterial-leaf-blight</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/rice-bacterial-leaf-blight" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/rice-bacterial-leaf-blight" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/rice-bacterial-leaf-blight" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/rice-bacterial-leaf-blight" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/crop-library/ragi-blast</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/ragi-blast" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/ragi-blast" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/ragi-blast" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/ragi-blast" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/crop-library/chilli-leaf-curl</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/chilli-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/chilli-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/chilli-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/chilli-leaf-curl" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/crop-library/arecanut-koleroga</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/arecanut-koleroga" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/arecanut-koleroga" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/arecanut-koleroga" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/arecanut-koleroga" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/crop-library/coconut-bud-rot</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/coconut-bud-rot" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/coconut-bud-rot" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/coconut-bud-rot" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/coconut-bud-rot" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/crop-library/onion-purple-blotch</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/onion-purple-blotch" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/onion-purple-blotch" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/onion-purple-blotch" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/onion-purple-blotch" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/crop-disease-detection</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-disease-detection" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-disease-detection" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-disease-detection" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-disease-detection" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/plant-disease-identification</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/plant-disease-identification" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/plant-disease-identification" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/plant-disease-identification" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/plant-disease-identification" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/farm-weather</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/farm-weather" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/farm-weather" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/farm-weather" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/farm-weather" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/mandi-prices</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/mandi-prices" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/mandi-prices" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/mandi-prices" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/mandi-prices" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/ask-an-agronomist</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/ask-an-agronomist" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/ask-an-agronomist" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/ask-an-agronomist" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/ask-an-agronomist" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/farm-calculators</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/farm-calculators" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/farm-calculators" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/farm-calculators" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/farm-calculators" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/crop-library</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/government-schemes</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/government-schemes" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/government-schemes" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/government-schemes" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/government-schemes" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/farm-management</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/farm-management" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/farm-management" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/farm-management" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/farm-management" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/agriculture-ai-assistant</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/agriculture-ai-assistant" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/agriculture-ai-assistant" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/agriculture-ai-assistant" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/agriculture-ai-assistant" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/crop-library/tomato</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/tomato" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/tomato" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/tomato" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/tomato" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/crop-library/tomato-early-blight</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/tomato-early-blight" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/tomato-early-blight" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/tomato-early-blight" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/tomato-early-blight" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/crop-library/tomato-late-blight</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/tomato-late-blight" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/tomato-late-blight" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/tomato-late-blight" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/tomato-late-blight" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/crop-library/tomato-leaf-curl</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/tomato-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/tomato-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/tomato-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/tomato-leaf-curl" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/crop-library/rice-blast</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/rice-blast" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/rice-blast" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/rice-blast" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/rice-blast" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/crop-library/rice-brown-spot</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/rice-brown-spot" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/rice-brown-spot" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/rice-brown-spot" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/rice-brown-spot" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/crop-library/rice-bacterial-leaf-blight</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/rice-bacterial-leaf-blight" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/rice-bacterial-leaf-blight" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/rice-bacterial-leaf-blight" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/rice-bacterial-leaf-blight" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/crop-library/ragi-blast</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/ragi-blast" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/ragi-blast" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/ragi-blast" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/ragi-blast" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/crop-library/chilli-leaf-curl</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/chilli-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/chilli-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/chilli-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/chilli-leaf-curl" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/crop-library/arecanut-koleroga</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/arecanut-koleroga" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/arecanut-koleroga" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/arecanut-koleroga" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/arecanut-koleroga" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/crop-library/coconut-bud-rot</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/coconut-bud-rot" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/coconut-bud-rot" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/coconut-bud-rot" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/coconut-bud-rot" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/kn/crop-library/onion-purple-blotch</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/onion-purple-blotch" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/onion-purple-blotch" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/onion-purple-blotch" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/onion-purple-blotch" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/crop-disease-detection</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-disease-detection" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-disease-detection" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-disease-detection" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-disease-detection" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/plant-disease-identification</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/plant-disease-identification" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/plant-disease-identification" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/plant-disease-identification" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/plant-disease-identification" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/farm-weather</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/farm-weather" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/farm-weather" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/farm-weather" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/farm-weather" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/mandi-prices</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/mandi-prices" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/mandi-prices" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/mandi-prices" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/mandi-prices" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/ask-an-agronomist</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/ask-an-agronomist" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/ask-an-agronomist" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/ask-an-agronomist" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/ask-an-agronomist" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/farm-calculators</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/farm-calculators" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/farm-calculators" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/farm-calculators" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/farm-calculators" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/crop-library</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/government-schemes</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/government-schemes" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/government-schemes" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/government-schemes" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/government-schemes" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/farm-management</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/farm-management" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/farm-management" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/farm-management" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/farm-management" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/agriculture-ai-assistant</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/agriculture-ai-assistant" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/agriculture-ai-assistant" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/agriculture-ai-assistant" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/agriculture-ai-assistant" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/crop-library/tomato</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/tomato" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/tomato" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/tomato" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/tomato" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/crop-library/tomato-early-blight</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/tomato-early-blight" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/tomato-early-blight" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/tomato-early-blight" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/tomato-early-blight" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/crop-library/tomato-late-blight</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/tomato-late-blight" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/tomato-late-blight" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/tomato-late-blight" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/tomato-late-blight" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/crop-library/tomato-leaf-curl</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/tomato-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/tomato-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/tomato-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/tomato-leaf-curl" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/crop-library/rice-blast</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/rice-blast" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/rice-blast" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/rice-blast" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/rice-blast" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/crop-library/rice-brown-spot</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/rice-brown-spot" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/rice-brown-spot" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/rice-brown-spot" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/rice-brown-spot" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/crop-library/rice-bacterial-leaf-blight</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/rice-bacterial-leaf-blight" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/rice-bacterial-leaf-blight" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/rice-bacterial-leaf-blight" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/rice-bacterial-leaf-blight" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/crop-library/ragi-blast</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/ragi-blast" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/ragi-blast" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/ragi-blast" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/ragi-blast" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/crop-library/chilli-leaf-curl</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/chilli-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/chilli-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/chilli-leaf-curl" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/chilli-leaf-curl" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/crop-library/arecanut-koleroga</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/arecanut-koleroga" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/arecanut-koleroga" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/arecanut-koleroga" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/arecanut-koleroga" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/crop-library/coconut-bud-rot</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/coconut-bud-rot" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/coconut-bud-rot" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/coconut-bud-rot" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/coconut-bud-rot" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/hi/crop-library/onion-purple-blotch</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragri-ai.vercel.app/en/crop-library/onion-purple-blotch" />
+    <xhtml:link rel="alternate" hreflang="kn-IN" href="https://dragri-ai.vercel.app/kn/crop-library/onion-purple-blotch" />
+    <xhtml:link rel="alternate" hreflang="hi-IN" href="https://dragri-ai.vercel.app/hi/crop-library/onion-purple-blotch" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragri-ai.vercel.app/en/crop-library/onion-purple-blotch" />
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/en/mandi-prices/karnataka</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>daily</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://dragri-ai.vercel.app/consult</loc>
-    <lastmod>2026-10-15</lastmod>
-    <changefreq>weekly</changefreq>
+    <loc>https://dragri-ai.vercel.app/en/mandi-prices/karnataka/tomato</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>daily</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://dragri-ai.vercel.app/login</loc>
-    <lastmod>2026-10-15</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
+    <loc>https://dragri-ai.vercel.app/en/mandi-prices/karnataka/onion</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://dragri-ai.vercel.app/register</loc>
-    <lastmod>2026-10-15</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
+    <loc>https://dragri-ai.vercel.app/en/mandi-prices/karnataka/ragi</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://dragri-ai.vercel.app/track</loc>
-    <lastmod>2026-10-15</lastmod>
+    <loc>https://dragri-ai.vercel.app/demo</loc>
+    <lastmod>2026-12-20</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.6</priority>
+    <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://dragri-ai.vercel.app/support</loc>
-    <lastmod>2026-10-15</lastmod>
+    <loc>https://dragri-ai.vercel.app/privacy</loc>
+    <lastmod>2026-12-20</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.5</priority>
+    <priority>0.4</priority>
+  </url>
+  <url>
+    <loc>https://dragri-ai.vercel.app/terms</loc>
+    <lastmod>2026-12-20</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.4</priority>
   </url>
 </urlset>

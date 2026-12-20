@@ -6,6 +6,7 @@ import { loginSuccess } from '../store/slices/authSlice';
 import api from '../services/api';
 import { motion } from 'framer-motion';
 import { User, Mail, Lock, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
+import SEO from '../seo/SEO.jsx';
 
 const Register = () => {
   const { t, i18n } = useTranslation();
@@ -101,6 +102,7 @@ const Register = () => {
 
   return (
     <motion.div className="w-full" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
+      <SEO title="Register | Dr Agri AI" pathname="/register" noindex nofollow trackView={false} />
       <div className="flex items-start justify-between gap-2 mb-6">
         <div>
           <h2 className="text-2xl sm:text-3xl font-bold text-[#103D32] tracking-tight leading-tight mb-1">{t('create_account')}</h2>

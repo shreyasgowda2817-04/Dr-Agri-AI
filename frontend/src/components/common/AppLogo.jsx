@@ -11,14 +11,18 @@ import React from 'react';
 
 export const LogoImage = ({ size = 40, className = '', alt = 'Dr Agri AI' }) => {
   return (
-    <img
-      src="/logo.png"
-      alt={alt}
-      width={size}
-      height={size}
-      className={`rounded-2xl shrink-0 object-contain shadow-md shadow-emerald-950/20 transition-transform duration-200 group-hover:scale-105 ${className}`}
-      data-testid="app-logo-image"
-    />
+    <picture className="shrink-0">
+      <source srcSet="/logo-192.webp" type="image/webp" />
+      <img
+        src="/logo.png"
+        alt={alt}
+        width={size}
+        height={size}
+        decoding="async"
+        className={`rounded-2xl shrink-0 object-contain shadow-md shadow-emerald-950/20 transition-transform duration-200 group-hover:scale-105 ${className}`}
+        data-testid="app-logo-image"
+      />
+    </picture>
   );
 };
 

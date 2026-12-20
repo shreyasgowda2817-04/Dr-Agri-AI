@@ -13,6 +13,34 @@ import { AdminDataToolbar, AdminModuleError, AdminPagination, AdminSkeletonRows 
 import { parseAdminApiError, exportRowsToCsv } from '../utils/adminHelpers';
 
 const ARTICLE_TYPES = ['News', 'Scheme', 'Guide', 'Blog'];
+const REVIEW_STATUSES = [
+  'Draft',
+  'Agricultural verification',
+  'Editorial review',
+  'Approved',
+  'Published',
+  'Updated',
+  'Archived',
+];
+
+const DEFAULT_FORM = {
+  title: '',
+  content: '',
+  article_type: 'News',
+  is_published: false,
+  image_url: '',
+  tags: '',
+  slug: '',
+  language: 'en',
+  meta_title: '',
+  meta_description: '',
+  crop_name: '',
+  alt_text: '',
+  reviewer_name: '',
+  reference_urls: '',
+  review_status: 'Draft',
+  indexing_status: 'noindex',
+};
 
 const CMS = () => {
   const { user } = useSelector((state) => state.auth);
@@ -33,14 +61,7 @@ const CMS = () => {
   const [saving, setSaving] = useState(false);
   const [confirmModal, setConfirmModal] = useState({ isOpen: false, id: null });
 
-  const [form, setForm] = useState({
-    title: '',
-    content: '',
-    article_type: 'News',
-    is_published: false,
-    image_url: '',
-    tags: '',
-  });
+  const [form, setForm] = useState(DEFAULT_FORM);
 
   useEffect(() => {
     fetchArticles();
@@ -78,14 +99,7 @@ const CMS = () => {
 
   const openAddModal = () => {
     setEditingArticle(null);
-    setForm({
-      title: '',
-      content: '',
-      article_type: 'News',
-      is_published: false,
-      image_url: '',
-      tags: '',
-    });
+    setForm(DEFAULT_FORM);
     setShowModal(true);
   };
 
@@ -98,6 +112,16 @@ const CMS = () => {
       is_published: Boolean(article.is_published),
       image_url: article.image_url || '',
       tags: Array.isArray(article.tags) ? article.tags.join(', ') : '',
+      slug: article.slug || '',
+      language: article.language || 'en',
+      meta_title: article.meta_title || '',
+      meta_description: article.meta_description || '',
+      crop_name: article.crop_name || '',
+      alt_text: article.alt_text || '',
+      reviewer_name: article.reviewer_name || '',
+      reference_urls: Array.isArray(article.reference_urls) ? article.reference_urls.join(', ') : '',
+      review_status: article.review_status || (article.is_published ? 'Published' : 'Draft'),
+      indexing_status: article.indexing_status || (article.is_published ? 'index' : 'noindex'),
     });
     setShowModal(true);
   };
@@ -109,6 +133,7 @@ const CMS = () => {
       const payload = {
         ...form,
         tags: form.tags.split(',').map((t) => t.trim()).filter(Boolean),
+        reference_urls: String(form.reference_urls || '').split(',').map((u) => u.trim()).filter(Boolean),
       };
 
       if (editingArticle) {
@@ -437,15 +462,140 @@ const CMS = () => {
                     <input
                       type="checkbox"
                       checked={form.is_published}
-                      onChange={(e) => setForm({ ...form, is_published: e.target.checked })}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          is_published: e.target.checked,
+                          review_status: e.target.checked && form.review_status === 'Draft' ? 'Published' : form.review_status,
+                          indexing_status: e.target.checked ? 'index' : 'noindex',
+                        })
+                      }
                       className="w-4 h-4 rounded text-emerald-600"
                     />
                     <div>
                       <span className="block text-xs font-bold text-slate-900 dark:text-white">Publish Immediately</span>
-                      <span className="block text-xs text-slate-500">Unchecked saves as a private draft</span>
+                      <span className="block text-xs text-slate-500">Unchecked saves as a private draft (noindex)</span>
                     </div>
                   </label>
                 </div>
+
+                {/* SEO & Agricultural Editorial Metadata */}
+                <details className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 bg-slate-50/70 dark:bg-slate-800/40 space-y-3">
+                  <summary className="text-xs font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-300 cursor-pointer">
+                    SEO Metadata &amp; Editorial Review Status
+                  </summary>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
+                    <div>
+                      <label className="block text-xs font-bold mb-1">URL Slug</label>
+                      <input
+                        type="text"
+                        value={form.slug}
+                        onChange={(e) => setForm({ ...form, slug: e.target.value })}
+                        placeholder="tomato-early-blight"
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Language</label>
+                      <select
+                        value={form.language}
+                        onChange={(e) => setForm({ ...form, language: e.target.value })}
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs"
+                      >
+                        <option value="en">English (en)</option>
+                        <option value="kn">Kannada (kn)</option>
+                        <option value="hi">Hindi (hi)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Review Workflow Stage</label>
+                      <select
+                        value={form.review_status}
+                        onChange={(e) => setForm({ ...form, review_status: e.target.value })}
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs"
+                      >
+                        {REVIEW_STATUSES.map((st) => (
+                          <option key={st} value={st}>{st}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold mb-1">SEO Meta Title</label>
+                      <input
+                        type="text"
+                        value={form.meta_title}
+                        onChange={(e) => setForm({ ...form, meta_title: e.target.value })}
+                        placeholder="Optional custom search title"
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Crop / Topic Focus</label>
+                      <input
+                        type="text"
+                        value={form.crop_name}
+                        onChange={(e) => setForm({ ...form, crop_name: e.target.value })}
+                        placeholder="e.g., Tomato, Ragi, Arecanut"
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">SEO Meta Description</label>
+                    <textarea
+                      rows={2}
+                      value={form.meta_description}
+                      onChange={(e) => setForm({ ...form, meta_description: e.target.value })}
+                      placeholder="140–160 char farmer-friendly search summary"
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Reviewer Name (if reviewed)</label>
+                      <input
+                        type="text"
+                        value={form.reviewer_name}
+                        onChange={(e) => setForm({ ...form, reviewer_name: e.target.value })}
+                        placeholder="Agronomist name or KVK"
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Image Alt Text</label>
+                      <input
+                        type="text"
+                        value={form.alt_text}
+                        onChange={(e) => setForm({ ...form, alt_text: e.target.value })}
+                        placeholder="Descriptive leaf symptom alt"
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Search Indexing</label>
+                      <select
+                        value={form.indexing_status}
+                        onChange={(e) => setForm({ ...form, indexing_status: e.target.value })}
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs"
+                      >
+                        <option value="noindex">Noindex (Draft / Unverified)</option>
+                        <option value="index">Index (Verified Public)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Authoritative Reference URLs (comma separated)</label>
+                    <input
+                      type="text"
+                      value={form.reference_urls}
+                      onChange={(e) => setForm({ ...form, reference_urls: e.target.value })}
+                      placeholder="https://www.iihr.res.in, https://uasbangalore.edu.in"
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs"
+                    />
+                  </div>
+                </details>
 
                 <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex gap-3">
                   <button type="button" onClick={() => setShowModal(false)} className="px-5 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-sm">

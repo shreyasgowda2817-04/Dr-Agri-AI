@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import api from '../services/api';
 import { useSelector } from 'react-redux';
 import { motion } from 'framer-motion';
@@ -21,8 +21,24 @@ import {
   Mail,
   MapPin,
   Sprout,
-  MessageCircle
+  MessageCircle,
+  Calculator,
+  BookOpen,
+  Landmark,
+  TrendingUp
 } from 'lucide-react';
+import SEO from '../seo/SEO.jsx';
+import { getRouteMetadata } from '../seo/routeMetadata.js';
+import {
+  buildOrganizationSchema,
+  buildWebSiteSchema,
+  buildSoftwareApplicationSchema,
+  buildFAQSchema,
+} from '../seo/structuredData.js';
+import { SEO_SITE_URL } from '../seo/seoConfig.js';
+import { trackLanguageChanged } from '../seo/analytics.js';
+import { normalizeAppUiLang, applyDocumentLanguage } from '../utils/languageUtils.js';
+import ConsentBanner from '../components/common/ConsentBanner.jsx';
 import Footer from '../components/layout/Footer';
 import { LogoIcon } from '../components/common/AppLogo';
 import { usePwaInstall } from '../hooks/usePwaInstall';
@@ -88,14 +104,26 @@ const FAQS = [
   },
 ];
 
-const Home = () => {
+const Home = ({ forcedLang = null }) => {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, isAuthenticated, isInitializing, authLoading } = useSelector((state) => state.auth);
   const { canInstall, promptInstall } = usePwaInstall();
   const [activeSampleId, setActiveSampleId] = useState('tomato');
   const [openFaq, setOpenFaq] = useState(0);
   const [publicStats, setPublicStats] = useState(null);
+
+  const activeLang = normalizeAppUiLang(forcedLang || i18n?.language || 'en');
+
+  useEffect(() => {
+    if (forcedLang) {
+      applyDocumentLanguage(forcedLang);
+      if (i18n?.language !== forcedLang) {
+        i18n?.changeLanguage?.(forcedLang);
+      }
+    }
+  }, [forcedLang, i18n]);
 
   useEffect(() => {
     let active = true;
@@ -128,10 +156,12 @@ const Home = () => {
   }
 
   const handleLanguageSwitch = (lang) => {
-    try {
-      localStorage.setItem('selectedLanguage', lang);
-    } catch {}
+    applyDocumentLanguage(lang);
     i18n?.changeLanguage?.(lang);
+    trackLanguageChanged(lang, 'home_header');
+    if (forcedLang) {
+      navigate(`/${lang}`);
+    }
   };
 
   const handleScanCta = () => {
@@ -142,9 +172,86 @@ const Home = () => {
   };
 
   const activeSample = SAMPLE_REPORTS.find((r) => r.id === activeSampleId) || SAMPLE_REPORTS[0];
+  const seoMeta = getRouteMetadata('home', forcedLang ? activeLang : 'root');
+  const seoPath = forcedLang ? `/${forcedLang}` : (location?.pathname || '/');
+  const homeSchemas = [
+    buildOrganizationSchema(),
+    buildWebSiteSchema({ lang: activeLang }),
+    buildSoftwareApplicationSchema({
+      lang: activeLang,
+      url: `${SEO_SITE_URL}${seoPath === '/' ? '/' : seoPath}`,
+      description: seoMeta.description,
+    }),
+    buildFAQSchema(FAQS.map((f) => ({ question: f.q, answer: f.a }))),
+  ];
+
+  const PUBLIC_RESOURCE_CARDS = [
+    {
+      title: 'AI Crop Disease Detection',
+      desc: 'How daylight leaf photo analysis screens Tomato, Paddy, Ragi, and Chilli problems.',
+      to: `/${activeLang}/crop-disease-detection`,
+      icon: Camera,
+    },
+    {
+      title: 'Crop Knowledge Centre',
+      desc: 'Symptom & prevention guides grounded in ICAR, UAS Bengaluru, TNAU & IRRI literature.',
+      to: `/${activeLang}/crop-library`,
+      icon: BookOpen,
+    },
+    {
+      title: 'Today Mandi Prices',
+      desc: 'Live & synced AGMARKNET APMC commodity rates with Karnataka district filters.',
+      to: `/${activeLang}/mandi-prices`,
+      icon: TrendingUp,
+    },
+    {
+      title: 'Farm Weather & Spray Windows',
+      desc: '7-day agricultural rainfall forecast, fungal risk, and calm spray timing.',
+      to: `/${activeLang}/farm-weather`,
+      icon: CloudSun,
+    },
+    {
+      title: 'Free Farm Calculators',
+      desc: 'Acre to gunta area, crop yield per acre, break-even price, seed rate & drip calculators.',
+      to: `/${activeLang}/farm-calculators`,
+      icon: Calculator,
+    },
+    {
+      title: 'Ask an Agronomist',
+      desc: 'Consult verified crop experts in Kannada, Hindi, or English for ambiguous cases.',
+      to: `/${activeLang}/ask-an-agronomist`,
+      icon: Video,
+    },
+    {
+      title: 'Government Schemes',
+      desc: 'Explore PM-KISAN, PMFBY crop insurance, and Karnataka agricultural subsidies.',
+      to: `/${activeLang}/government-schemes`,
+      icon: Landmark,
+    },
+    {
+      title: 'Digital Farm Management',
+      desc: 'Track crop plots, field calendars, harvest output, and farming expenses together.',
+      to: `/${activeLang}/farm-management`,
+      icon: Sprout,
+    },
+    {
+      title: 'Agriculture AI Assistant',
+      desc: 'Text and voice farming guidance designed for Kannada, Hindi, and English speakers.',
+      to: `/${activeLang}/agriculture-ai-assistant`,
+      icon: MessageCircle,
+    },
+  ];
 
   return (
     <div className="min-h-screen bg-[#F7F9F4] dark:bg-[#071A14] text-[#103D32] dark:text-[#F7F9F4] font-sans transition-colors duration-200">
+      <SEO
+        title={seoMeta.title}
+        description={seoMeta.description}
+        pathname={seoPath}
+        lang={activeLang}
+        ogImage={seoMeta.ogImage}
+        jsonLd={homeSchemas}
+      />
       {/* 02.01 Sticky Navigation Bar */}
       <nav className="sticky top-0 w-full bg-white/90 dark:bg-[#103D32]/90 backdrop-blur-lg z-50 border-b border-[#096B50]/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -213,11 +320,18 @@ const Home = () => {
 
       {/* 02.04–02.07 Full-width Agricultural Hero */}
       <section className="relative overflow-hidden bg-[#103D32] text-white py-14 sm:py-20 lg:py-24">
-        <img
-          src="/dr_agri_banner.png"
-          alt="Farmer inspecting healthy green crops in the field"
-          className="absolute inset-0 w-full h-full object-cover opacity-25 pointer-events-none select-none"
-        />
+        <picture>
+          <source srcSet="/dr_agri_banner.webp" type="image/webp" />
+          <img
+            src="/dr_agri_banner.png"
+            alt="Farmer inspecting healthy green crops in the field"
+            width="1200"
+            height="675"
+            fetchPriority="high"
+            decoding="async"
+            className="absolute inset-0 w-full h-full object-cover opacity-25 pointer-events-none select-none"
+          />
+        </picture>
         <div className="absolute inset-0 bg-gradient-to-br from-[#103D32]/95 via-[#103D32]/85 to-[#096B50]/80 pointer-events-none" />
 
         <div className="relative z-10 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -238,12 +352,11 @@ const Home = () => {
               transition={{ duration: 0.25, delay: 0.05 }}
               className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight leading-[1.08]"
             >
-              {t('the_software_for')}{' '}
-              <span className="text-[#D3F881]">{t('modern_agriculture_')}</span>
+              {seoMeta.h1}
             </motion.h1>
 
             <p className="text-base sm:text-lg text-emerald-50/90 max-w-2xl leading-relaxed font-medium">
-              {t('detect_crop_diseases')}
+              {seoMeta.description}
             </p>
 
             <div className="flex flex-col sm:flex-row gap-3 pt-2">
@@ -540,7 +653,7 @@ const Home = () => {
               <span className="text-xs font-bold uppercase text-[#096B50] dark:text-[#D3F881]">About Dr Agri AI</span>
               <h3 className="text-xl font-black">Built for Practical Field Decisions</h3>
               <p className="text-sm text-gray-600 dark:text-gray-300 leading-relaxed">
-                Initiated for Shreyas Gowda HG, Dr Agri AI combines transparent crop disease screening, multilingual voice assistance, plot-level farm logs, and verified agronomy consultations in Kannada, Hindi, and English.
+                Founded by Shreyas Gowda HG, Dr Agri AI combines transparent crop disease screening, multilingual voice assistance, plot-level farm logs, Agmarknet market data, and verified agronomy consultations in Kannada, Hindi, and English.
               </p>
             </div>
             <div className="rounded-3xl p-6 bg-[#F7F9F4] dark:bg-[#103D32]/50 border border-[#096B50]/15 space-y-3">
@@ -557,10 +670,44 @@ const Home = () => {
               </div>
             </div>
           </div>
+
+          <div id="resources" className="space-y-5">
+            <div className="text-center max-w-2xl mx-auto">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#096B50] dark:text-[#D3F881]">Open Farmer Knowledge &amp; Tools</span>
+              <h2 className="text-2xl sm:text-3xl font-black mt-1">Explore Farming Guides, Mandi Prices &amp; Calculators</h2>
+              <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">Read educational guides, check market prices, view weather forecasts, and run farming calculations without logging in.</p>
+            </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {PUBLIC_RESOURCE_CARDS.map((item) => {
+                const IconComp = item.icon;
+                return (
+                  <Link
+                    key={item.to}
+                    to={item.to}
+                    className="group p-5 rounded-2xl border border-[#096B50]/15 bg-[#F7F9F4] dark:bg-[#103D32]/50 hover:border-[#096B50] transition flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-2">
+                      <div className="w-10 h-10 rounded-xl bg-[#096B50]/10 dark:bg-[#D3F881]/15 text-[#096B50] dark:text-[#D3F881] flex items-center justify-center">
+                        <IconComp size={20} />
+                      </div>
+                      <h3 className="font-black text-base text-[#103D32] dark:text-white group-hover:text-[#096B50] dark:group-hover:text-[#D3F881] transition">
+                        {item.title}
+                      </h3>
+                      <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">{item.desc}</p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[#096B50] dark:text-[#D3F881]">
+                      Open Guide <ArrowRight size={14} />
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </section>
 
-      <Footer />
+      <Footer forceVisible />
+      <ConsentBanner />
     </div>
   );
 };

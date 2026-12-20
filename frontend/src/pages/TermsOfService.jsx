@@ -2,9 +2,26 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { LogoIcon } from '../components/common/AppLogo';
+import SEO from '../seo/SEO.jsx';
+import { getRouteMetadata } from '../seo/routeMetadata.js';
+import { buildWebPageSchema } from '../seo/structuredData.js';
+import { SEO_SITE_URL } from '../seo/seoConfig.js';
+import Footer from '../components/layout/Footer';
 
-const TermsOfService = () => (
-  <div className="min-h-screen bg-[#F7F9F4] dark:bg-[#071A14] text-[#103D32] dark:text-[#F7F9F4] py-10 px-4 sm:px-6 lg:px-8">
+const TermsOfService = () => {
+  const meta = getRouteMetadata('terms', 'en');
+  return (
+  <div className="min-h-screen bg-[#F7F9F4] dark:bg-[#071A14] text-[#103D32] dark:text-[#F7F9F4] pt-10">
+    <SEO
+      title={meta.title}
+      description={meta.description}
+      pathname="/terms"
+      lang="en"
+      ogImage={meta.ogImage}
+      includeAlternates={false}
+      jsonLd={[buildWebPageSchema({ title: meta.title, description: meta.description, url: `${SEO_SITE_URL}/terms`, lang: 'en', dateModified: '2026-12-20' })]}
+    />
+    <div className="px-4 sm:px-6 lg:px-8 pb-12">
     <div className="max-w-3xl mx-auto bg-white dark:bg-[#0F2920] rounded-3xl p-6 sm:p-10 border border-[#096B50]/15 shadow-sm space-y-6">
       <div className="flex items-center justify-between gap-4 border-b border-gray-100 dark:border-gray-800 pb-5">
         <Link to="/" className="flex items-center gap-2.5">
@@ -41,7 +58,10 @@ const TermsOfService = () => (
         </section>
       </div>
     </div>
+    </div>
+    <Footer forceVisible />
   </div>
-);
+  );
+};
 
 export default TermsOfService;

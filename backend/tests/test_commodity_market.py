@@ -695,3 +695,45 @@ async def test_forecast_auto_hydrates_historical_ogd_series_when_history_short()
     assert res["crop"] == "Banana"
     assert res["historicalObservations"] == 40
     assert db["market_prices"].update_one.await_count == 40
+
+
+@pytest.mark.asyncio
+async def test_nlp_commodity_search_synonyms_typos_plurals_and_stopword_queries():
+    from app.services.forecasting import resolve_multilingual_search_terms
+
+    # Natural-language sentence with stopwords + regional synonym
+    terms_aalu = resolve_multilingual_search_terms("what is the aalu price today")
+    assert "potato" in terms_aalu
+    assert "aloo" in terms_aalu
+
+    # Typo tolerance via Damerau-Levenshtein (transposed letters)
+    terms_typo = resolve_multilingual_search_terms("tomtao rates")
+    assert "tomato" in terms_typo
+
+    # Endpoint search on natural-language, synonym, typo, and Kannada/Hindi queries
+    db = _make_mock_db()
+    docs = [
+        {"commodity": "Arecanut(Betelnut/Supari)"},
+        {"commodity": "Bhindi(Ladies Finger)"},
+        {"commodity": "Onion"},
+        {"commodity": "Potato"},
+        {"commodity": "Ragi(Finger Millet)"},
+        {"commodity": "Tomato"},
+    ]
+    db["market_prices"].distinct = AsyncMock(return_value=[d["commodity"] for d in docs])
+
+    # Regional transliteration 'bhindi price' -> Bhindi(Ladies Finger)
+    res_bhindi = await get_distinct_commodities(state="Karnataka", search="show bhindi price today", db=db)
+    assert res_bhindi["commodities"] == ["Bhindi(Ladies Finger)"]
+
+    # Typo 'onoin' -> Onion
+    res_onion = await get_distinct_commodities(state="Karnataka", search="onoin", db=db)
+    assert res_onion["commodities"] == ["Onion"]
+
+    # Synonym + Karnataka script 'ಅಡಿಕೆ ದರ ತೋರಿಸು' -> Arecanut(Betelnut/Supari)
+    res_adike = await get_distinct_commodities(state="Karnataka", search="ಅಡಿಕೆ ದರ ತೋರಿಸು", db=db)
+    assert res_adike["commodities"] == ["Arecanut(Betelnut/Supari)"]
+
+    # Plural 'potatoes' -> Potato
+    res_potato = await get_distinct_commodities(state="Karnataka", search="potatoes", db=db)
+    assert res_potato["commodities"] == ["Potato"]

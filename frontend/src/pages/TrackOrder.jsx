@@ -5,6 +5,7 @@ import { Package, Truck, Sprout, Factory, CheckCircle, Search, ShieldCheck } fro
 import api from '../services/api';
 import { motion } from 'framer-motion';
 import Footer from '../components/layout/Footer';
+import SEO from '../seo/SEO.jsx';
 
 const TrackOrder = () => {
   const { t } = useTranslation();
@@ -53,6 +54,7 @@ const TrackOrder = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 py-12 px-4 sm:px-6">
+      <SEO title="Track Order | Dr Agri AI" pathname={orderRef ? `/track/${orderRef}` : '/track'} noindex nofollow trackView={false} />
       <div className="max-w-3xl mx-auto">
         <div className="text-center mb-10">
           <div className="inline-flex items-center justify-center p-3 bg-emerald-100 rounded-full mb-4 shadow-sm text-emerald-600">

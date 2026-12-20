@@ -5,10 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node seo/generateSitemap.mjs && node seo/prerender.mjs && node seo/validate.mjs",
+    "build:spa": "vite build",
+    "seo:sitemap": "node seo/generateSitemap.mjs",
+    "seo:prerender": "node seo/prerender.mjs",
+    "seo:audit": "node seo/validate.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:seo": "vitest run src/__tests__/SeoSystem.test.jsx src/__tests__/FarmCalculators.test.jsx src/__tests__/PublicSeoPages.test.jsx"
   },
   "dependencies": {
     "@reduxjs/toolkit": "^2.12.0",

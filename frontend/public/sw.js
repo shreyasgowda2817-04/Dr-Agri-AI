@@ -1,12 +1,11 @@
-const CACHE_NAME = 'dr-agri-v5';
+const CACHE_NAME = 'dr-agri-v6';
 const urlsToCache = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/logo.png',
-  '/logo-192.png',
-  '/logo-512.png',
-  '/logo-maskable-512.png'
+  '/favicon.svg',
+  '/logo-192.webp',
+  '/logo-192.png'
 ];
 
 self.addEventListener('install', event => {

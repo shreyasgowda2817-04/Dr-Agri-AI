@@ -273,6 +273,28 @@ class MongoArticle(BaseModel):
     is_published: bool = False
     image_url: Optional[str] = None
     tags: List[str] = []
+    # Extended SEO & Editorial Verification fields (all optional for backward compatibility)
+    slug: Optional[str] = None
+    language: str = "en"  # en | kn | hi
+    translation_group: Optional[str] = None
+    meta_title: Optional[str] = None
+    meta_description: Optional[str] = None
+    canonical_url: Optional[str] = None
+    og_image_url: Optional[str] = None
+    alt_text: Optional[str] = None
+    crop_name: Optional[str] = None
+    disease_name: Optional[str] = None
+    symptoms: Optional[str] = None
+    causes: Optional[str] = None
+    preventive_info: Optional[str] = None
+    expert_guidance: Optional[str] = None
+    reference_urls: List[str] = []
+    related_slugs: List[str] = []
+    author_name: Optional[str] = None
+    reviewer_name: Optional[str] = None
+    review_status: str = "Draft"  # Draft | Agricultural verification | Editorial review | Approved | Published | Updated | Archived
+    indexing_status: str = "noindex"  # index | noindex
+    published_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

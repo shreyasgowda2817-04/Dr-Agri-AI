@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { Loader2, ArrowLeft, Lock, Sparkles } from 'lucide-react';
 import api from '../services/api';
 import { defaultUIStrings } from '../utils/uiStrings';
+import SEO from '../seo/SEO.jsx';
 
 import AnalysisCard from '../components/scan/AnalysisCard';
 import VisualAnalysis from '../components/scan/VisualAnalysis';
@@ -74,6 +75,7 @@ const PublicReport = () => {
 
   return (
     <div className="min-h-screen bg-[#F7F9F4] pt-8 pb-16 px-4 sm:px-6 lg:px-8">
+      <SEO title="Shared Agronomy Report | Dr Agri AI" pathname={`/report/${id || ''}`} noindex nofollow trackView={false} />
       <div className="max-w-[1000px] mx-auto">
         {/* Top bar */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">

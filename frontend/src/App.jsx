@@ -62,6 +62,13 @@ const EnterpriseB2B = lazy(() => import('./pages/EnterpriseB2B'));
 const CMS = lazy(() => import('./pages/CMS'));
 const PublicSchemes = lazy(() => import('./pages/PublicSchemes'));
 const PublicReport = lazy(() => import('./pages/PublicReport'));
+const FarmCalculators = lazy(() => import('./pages/public/FarmCalculators'));
+const PublicLandingPage = lazy(() => import('./pages/public/PublicLandingPage'));
+const CropLibraryHub = lazy(() => import('./pages/knowledge/CropLibraryHub'));
+const CropArticlePage = lazy(() => import('./pages/knowledge/CropArticlePage'));
+const PublicMandiPrices = lazy(() => import('./pages/public/PublicMandiPrices'));
+const PublicFarmWeather = lazy(() => import('./pages/public/PublicFarmWeather'));
+const NotFound = lazy(() => import('./pages/public/NotFound'));
 
 
 function App() {
@@ -116,7 +123,9 @@ function App() {
       dispatch(clearCart());
       const currentPath = locationRef.current?.pathname || '/';
       const publicPaths = ['/', '/login', '/register', '/forgot-password', '/reset-password', '/demo', '/privacy', '/terms', '/schemes', '/track'];
-      const isPublic = publicPaths.some((p) => currentPath === p || currentPath.startsWith('/track/') || currentPath.startsWith('/report/'));
+      const isPublic =
+        publicPaths.some((p) => currentPath === p || currentPath.startsWith('/track/') || currentPath.startsWith('/report/')) ||
+        ['/en', '/kn', '/hi'].some((prefix) => currentPath === prefix || currentPath.startsWith(`${prefix}/`));
       if (!isPublic) {
         navigateRef.current('/login', { replace: true });
       }
@@ -186,12 +195,29 @@ function App() {
         <Route path="/demo" element={<DemoScan />} />
         <Route path="/privacy" element={<PrivacyPolicy />} />
         <Route path="/terms" element={<TermsOfService />} />
-        <Route path="/schemes" element={
-          <div className="min-h-screen bg-[#F7F9F4] dark:bg-[#0D1A15] pt-20 pb-12"><PublicSchemes /></div>
-        } />
+        <Route path="/schemes" element={<PublicSchemes />} />
         <Route path="/track" element={<TrackOrder />} />
         <Route path="/track/:orderRef" element={<TrackOrder />} />
         <Route path="/report/:id" element={<PublicReport />} />
+
+        {/* Localized Public SEO Landing, Knowledge Centre, Calculators, Mandi Prices & Weather Routes */}
+        {['en', 'kn', 'hi'].flatMap((loc) => [
+          <Route key={`${loc}-home`} path={`/${loc}`} element={<Home forcedLang={loc} />} />,
+          <Route key={`${loc}-cdd`} path={`/${loc}/crop-disease-detection`} element={<PublicLandingPage slug="crop-disease-detection" forcedLang={loc} />} />,
+          <Route key={`${loc}-pdi`} path={`/${loc}/plant-disease-identification`} element={<PublicLandingPage slug="plant-disease-identification" forcedLang={loc} />} />,
+          <Route key={`${loc}-agro`} path={`/${loc}/ask-an-agronomist`} element={<PublicLandingPage slug="ask-an-agronomist" forcedLang={loc} />} />,
+          <Route key={`${loc}-fm`} path={`/${loc}/farm-management`} element={<PublicLandingPage slug="farm-management" forcedLang={loc} />} />,
+          <Route key={`${loc}-ai`} path={`/${loc}/agriculture-ai-assistant`} element={<PublicLandingPage slug="agriculture-ai-assistant" forcedLang={loc} />} />,
+          <Route key={`${loc}-calc`} path={`/${loc}/farm-calculators`} element={<FarmCalculators forcedLang={loc} />} />,
+          <Route key={`${loc}-weather`} path={`/${loc}/farm-weather`} element={<PublicFarmWeather forcedLang={loc} />} />,
+          <Route key={`${loc}-mandi`} path={`/${loc}/mandi-prices`} element={<PublicMandiPrices forcedLang={loc} />} />,
+          <Route key={`${loc}-mandi-state`} path={`/${loc}/mandi-prices/:stateSlug`} element={<PublicMandiPrices forcedLang={loc} />} />,
+          <Route key={`${loc}-mandi-crop`} path={`/${loc}/mandi-prices/:stateSlug/:commoditySlug`} element={<PublicMandiPrices forcedLang={loc} />} />,
+          <Route key={`${loc}-lib`} path={`/${loc}/crop-library`} element={<CropLibraryHub forcedLang={loc} />} />,
+          <Route key={`${loc}-lib-art`} path={`/${loc}/crop-library/:slug`} element={<CropArticlePage forcedLang={loc} />} />,
+          <Route key={`${loc}-schemes`} path={`/${loc}/government-schemes`} element={<PublicSchemes forcedLang={loc} />} />,
+        ])}
+        <Route path="/404" element={<NotFound />} />
         {/* Auth Routes (Split Screen Layout) */}
         <Route element={<AuthLayout />}>
           <Route path="login" element={<Login />} />
@@ -275,6 +301,9 @@ function App() {
             <Route path="cms" element={<CMS />} />
           </Route>
         </Route>
+
+        {/* True Catch-All 404 Route */}
+        <Route path="*" element={<NotFound />} />
       </Routes></Suspense>
       <ChatbotWidget />
     </>

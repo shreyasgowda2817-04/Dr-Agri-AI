@@ -7,6 +7,7 @@ import api from '../services/api';
 import { motion } from 'framer-motion';
 import { Mail, Lock, Eye, EyeOff, Loader2, Phone, KeyRound, Sparkles, Fingerprint } from 'lucide-react';
 import { toast } from 'react-toastify';
+import SEO from '../seo/SEO.jsx';
 
 function bufferToBase64url(buf) {
   const bytes = new Uint8Array(buf);
@@ -44,6 +45,8 @@ const Login = () => {
   const { user, isAuthenticated, isInitializing, authLoading } = useSelector((state) => state.auth);
 
   const resolveDestination = (targetUser = null) => {
+    const queryNext = new URLSearchParams(location.search || '').get('next');
+    const safeNext = queryNext && queryNext.startsWith('/') && !queryNext.startsWith('//') ? queryNext : null;
     const stateFrom = location.state?.from?.pathname
       ? `${location.state.from.pathname}${location.state.from.search || ''}`
       : null;
@@ -51,7 +54,7 @@ const Login = () => {
     try {
       storedFrom = sessionStorage.getItem('post_auth_redirect');
     } catch {}
-    if (stateFrom || storedFrom) return stateFrom || storedFrom;
+    if (safeNext || stateFrom || storedFrom) return safeNext || stateFrom || storedFrom;
     const roleVal = String(targetUser?.role || '').toUpperCase();
     if (roleVal === 'DELIVERY_PARTNER') return '/deliveries';
     if (roleVal === 'ADMIN' || roleVal === 'SUPER_ADMIN') return '/admin/overview';
@@ -226,6 +229,7 @@ const Login = () => {
 
   return (
     <motion.div className="w-full" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
+      <SEO title="Login | Dr Agri AI" pathname="/login" noindex nofollow trackView={false} />
       <div className="flex items-center justify-between gap-2 mb-6">
         <div className="text-left">
           <h2 className="text-2xl sm:text-3xl font-bold text-[#103D32] tracking-tight leading-tight">{t('Welcome Back')}</h2>

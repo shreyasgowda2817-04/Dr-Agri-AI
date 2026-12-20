@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import api from '../services/api';
 import { motion } from 'framer-motion';
 import { Lock, Eye, EyeOff, Loader2, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import SEO from '../seo/SEO.jsx';
 
 const ResetPassword = () => {
   const { t } = useTranslation();
@@ -89,6 +90,7 @@ const ResetPassword = () => {
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4 }}
     >
+      <SEO title="Reset Password | Dr Agri AI" pathname="/reset-password" noindex nofollow trackView={false} />
       <div className="mb-10 text-center lg:text-left">
         <h2 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight leading-tight mb-3">{t("create_new_password")}</h2>
         <p className="text-gray-500 text-base leading-relaxed">{t("your_new_password_mu")}</p>

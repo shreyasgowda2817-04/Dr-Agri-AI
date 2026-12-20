@@ -172,7 +172,7 @@ export function scoreNlpCommodityMatch(commodityName, rawQuery, catalogMap = nul
   if (clean.includes(normalized)) return 90;
 
   const cropWords = clean
-    .replace(/[()/\-]+/g, ' ')
+    .replace(/[()/-]+/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length >= 2);
 
@@ -188,12 +188,12 @@ export function scoreNlpCommodityMatch(commodityName, rawQuery, catalogMap = nul
       if (normalized === term || tokens.includes(term)) return 88;
       if (term.includes(normalized) && normalized.length >= 3) return 80;
     }
-    // Fuzzy check on alias terms (e.g. "tamatar" -> "tamatr", "bhindi" -> "bhendi")
+    // Fuzzy check on ASCII alias terms (e.g. "tamatar" -> "tamatr", "bhindi" -> "bhendi")
     for (const tok of tokens) {
       if (tok.length < 4) continue;
       for (const term of terms) {
-        if (term.length < 4 || /[^\x00-\x7F]/.test(term)) continue;
-        const maxDist = term.length >= 7 ? 2 : 1;
+        if (term.length < 4 || !/^[\u0020-\u007e]+$/.test(term)) continue;
+        const maxDist = Math.min(term.length, tok.length) >= 8 ? 2 : 1;
         if (Math.abs(term.length - tok.length) <= maxDist && levenshteinDistance(term, tok) <= maxDist) {
           return 72;
         }
@@ -214,7 +214,7 @@ export function scoreNlpCommodityMatch(commodityName, rawQuery, catalogMap = nul
       if (cw === tok) return 86;
       if (cw.startsWith(tok) || tok.startsWith(cw)) return 78;
       if (tok.length >= 4 && cw.length >= 4) {
-        const maxDist = Math.max(cw.length, tok.length) >= 7 ? 2 : 1;
+        const maxDist = Math.min(cw.length, tok.length) >= 8 ? 2 : 1;
         if (Math.abs(cw.length - tok.length) <= maxDist && levenshteinDistance(cw, tok) <= maxDist) {
           return 68;
         }
@@ -237,8 +237,12 @@ export function searchAndRankCommodities(list, query, catalogMap = null) {
       scored.push({ item, score: s });
     }
   }
-  scored.sort((a, b) => b.score - a.score || String(a.item).localeCompare(String(b.item)));
-  return scored.map((entry) => entry.item);
+  const hasHighConfidenceMatch = scored.some((entry) => entry.score >= 85);
+  const filtered = hasHighConfidenceMatch
+    ? scored.filter((entry) => entry.score >= 75)
+    : scored;
+  filtered.sort((a, b) => b.score - a.score || String(a.item).localeCompare(String(b.item)));
+  return filtered.map((entry) => entry.item);
 }
 
 export function matchesMultilingualCommoditySearch(commodityName, query) {

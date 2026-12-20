@@ -648,4 +648,81 @@ describe('Market Insights & Mandi Prices', () => {
     expect(screen.getByText(/HTTP 503/i)).toBeTruthy();
     expect(screen.getByRole('button', { name: /Import Verified CSV/i })).toBeTruthy();
   });
+
+  it('supports NLP search with typos, natural-language phrases, and regional synonyms (aalu, bhindi, tomtao, ಅಡಿಕೆ)', async () => {
+    const nlpCatalog = {
+      ...SAMPLE_CATALOG_PAYLOAD,
+      commodities: [
+        'Arecanut(Betelnut/Supari)',
+        'Banana',
+        'Bhindi(Ladies Finger)',
+        'Onion',
+        'Potato',
+        'Ragi(Finger Millet)',
+        'Tomato',
+      ],
+      categories: ['Cereals', 'Commercial Crops', 'Fruits', 'Vegetables'],
+      commodities_by_state: {
+        Karnataka: [
+          'Arecanut(Betelnut/Supari)',
+          'Banana',
+          'Bhindi(Ladies Finger)',
+          'Onion',
+          'Potato',
+          'Ragi(Finger Millet)',
+          'Tomato',
+        ],
+      },
+    };
+    api.get.mockImplementation((url) => {
+      if (url === '/commodity/catalog') return Promise.resolve({ data: nlpCatalog });
+      if (url === '/commodity/commodities') return Promise.resolve({ data: { commodities: nlpCatalog.commodities } });
+      if (url === '/commodity/rates') return Promise.resolve({ data: SAMPLE_RATES_PAYLOAD });
+      if (url === '/commodity/alerts') return Promise.resolve({ data: { alerts: [] } });
+      return Promise.resolve({ data: {} });
+    });
+
+    render(
+      <Provider store={makeStore({ location: 'Karnataka' })}>
+        <MemoryRouter>
+          <CommodityPrices />
+        </MemoryRouter>
+      </Provider>
+    );
+
+    const searchInput = await waitFor(() => screen.getByLabelText('Search commodity'));
+
+    // Natural-language query + Hindi transliteration: "what is aalu price today" -> auto-selects Potato
+    fireEvent.change(searchInput, { target: { value: 'what is aalu price today' } });
+    await waitFor(() => {
+      expect(screen.getByLabelText('Select commodity').value).toBe('Potato');
+    });
+
+    // Clear button resets search input cleanly
+    fireEvent.click(screen.getByLabelText('Clear commodity search'));
+    expect(searchInput.value).toBe('');
+
+    // Transliterated synonym: "bhindi" -> Bhindi(Ladies Finger)
+    fireEvent.change(searchInput, { target: { value: 'bhindi' } });
+    await waitFor(() => {
+      expect(screen.getByLabelText('Select commodity').value).toBe('Bhindi(Ladies Finger)');
+    });
+
+    // Typo tolerance: "tomtao" -> ranks Tomato & Enter selects it
+    fireEvent.change(searchInput, { target: { value: 'tomtao' } });
+    await waitFor(() => {
+      const opts = Array.from(screen.getByLabelText('Select commodity').options).map((o) => o.value);
+      expect(opts).toContain('Tomato');
+    });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    await waitFor(() => {
+      expect(screen.getByLabelText('Select commodity').value).toBe('Tomato');
+    });
+
+    // Kannada phrase: "ಅಡಿಕೆ ದರ ತೋರಿಸು" -> Arecanut(Betelnut/Supari)
+    fireEvent.change(searchInput, { target: { value: 'ಅಡಿಕೆ ದರ ತೋರಿಸು' } });
+    await waitFor(() => {
+      expect(screen.getByLabelText('Select commodity').value).toBe('Arecanut(Betelnut/Supari)');
+    });
+  });
 });

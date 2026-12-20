@@ -2,6 +2,11 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Camera, CheckCircle2, AlertTriangle, ShieldCheck, Sprout, ArrowRight, Sparkles } from 'lucide-react';
 import { LogoIcon } from '../components/common/AppLogo';
+import SEO from '../seo/SEO.jsx';
+import { getRouteMetadata } from '../seo/routeMetadata.js';
+import { buildWebPageSchema, buildBreadcrumbSchema } from '../seo/structuredData.js';
+import { SEO_SITE_URL } from '../seo/seoConfig.js';
+import Footer from '../components/layout/Footer';
 
 const SAMPLE_DEMOS = [
   {
@@ -38,6 +43,20 @@ const DemoScan = () => {
   const [selectedId, setSelectedId] = useState('early-blight');
   const navigate = useNavigate();
   const sample = SAMPLE_DEMOS.find((s) => s.id === selectedId) || SAMPLE_DEMOS[0];
+  const meta = getRouteMetadata('demo', 'en');
+  const demoSchemas = [
+    buildWebPageSchema({
+      title: meta.title,
+      description: meta.description,
+      url: `${SEO_SITE_URL}/demo`,
+      lang: 'en',
+      image: meta.ogImage,
+    }),
+    buildBreadcrumbSchema([
+      { name: 'Home', url: '/' },
+      { name: 'Interactive Demo', url: '/demo' },
+    ]),
+  ];
 
   const handleStartLiveScan = () => {
     try {
@@ -48,6 +67,14 @@ const DemoScan = () => {
 
   return (
     <div className="min-h-screen bg-[#F7F9F4] dark:bg-[#071A14] text-[#103D32] dark:text-[#F7F9F4]">
+      <SEO
+        title={meta.title}
+        description={meta.description}
+        pathname="/demo"
+        lang="en"
+        ogImage={meta.ogImage}
+        jsonLd={demoSchemas}
+      />
       <header className="sticky top-0 z-30 bg-white/90 dark:bg-[#103D32]/90 backdrop-blur-md border-b border-[#096B50]/10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2.5">
@@ -159,6 +186,7 @@ const DemoScan = () => {
           </div>
         </div>
       </main>
+      <Footer forceVisible />
     </div>
   );
 };

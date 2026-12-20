@@ -148,25 +148,38 @@ def resolve_multilingual_search_terms(search: Optional[str]) -> List[str]:
         query_tokens.add(_singularize(w))
 
     terms = set(query_tokens)
+    direct_matched_entries = []
+    fuzzy_matched_entries = []
+
     for canonical, aliases in CROP_MULTILINGUAL_ALIASES.items():
         alias_lows = [a.lower() for a in aliases]
-        matched = False
+        is_direct = False
+        is_fuzzy = False
         for tok in query_tokens:
-            if any(tok in a or a in tok for a in alias_lows):
-                matched = True
+            if any(
+                (tok == a)
+                or ((len(tok) >= 3 or not tok.isascii()) and tok in a)
+                or ((len(a) >= 3 or not a.isascii()) and a in tok)
+                for a in alias_lows
+            ):
+                is_direct = True
                 break
             if len(tok) >= 4 and tok.isascii():
                 for a in alias_lows:
                     if len(a) >= 4 and a.isascii():
-                        max_d = 2 if max(len(a), len(tok)) >= 7 else 1
+                        max_d = 2 if min(len(a), len(tok)) >= 8 else 1
                         if abs(len(a) - len(tok)) <= max_d and _levenshtein(a, tok) <= max_d:
-                            matched = True
+                            is_fuzzy = True
                             break
-            if matched:
-                break
-        if matched:
-            terms.add(canonical)
-            terms.update(alias_lows)
+        if is_direct:
+            direct_matched_entries.append((canonical, alias_lows))
+        elif is_fuzzy:
+            fuzzy_matched_entries.append((canonical, alias_lows))
+
+    # Only use fuzzy expansion when no direct alias/crop token matched (prevents 'potatoes' matching 'tomatoes')
+    for canonical, alias_lows in (direct_matched_entries or fuzzy_matched_entries):
+        terms.add(canonical)
+        terms.update(alias_lows)
     return list(terms)
 
 
