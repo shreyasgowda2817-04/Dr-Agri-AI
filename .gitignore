@@ -36,3 +36,4 @@ yarn-error.log*
 .pytest_cache/
 .coverage
 coverage.xml
+*.zip

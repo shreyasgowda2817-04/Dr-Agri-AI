@@ -1,26 +1,22 @@
 import React, { useState } from 'react';
-import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Eye, 
-  Maximize2, 
-  RefreshCw, 
-  Layers, 
-  CheckCircle2, 
+import {
+  Eye,
+  Maximize2,
+  RefreshCw,
+  Layers,
   X,
-  Camera,
   Info
 } from 'lucide-react';
 
 const VisualAnalysis = ({ result, onRetake }) => {
-  const { t } = useTranslation();
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   if (!result || !result.image_url) return null;
 
   const rawImage = result.image_url;
-  const hasAnnotation = Boolean(result.annotated_image_url);
-  const affectedArea = result.affected_area_percentage || result.diagnosis?.affected_area_percentage || 16.0;
+  const rawAffected = result.affected_area_percentage ?? result.diagnosis?.affected_area_percentage;
+  const affectedArea = !result.is_uncertain && rawAffected != null ? rawAffected : null;
 
   return (
     <motion.div 
@@ -79,8 +75,12 @@ const VisualAnalysis = ({ result, onRetake }) => {
             <Layers size={14} className="text-emerald-400" />
             <span>Original Foliar Specimen</span>
           </div>
-          <div className="text-[11px] text-gray-300 font-medium">
-            Affected Area Density: <strong className="text-white">~{affectedArea}%</strong>
+          <div className="text-xs text-gray-300 font-medium">
+            {affectedArea != null ? (
+              <>Leaf Affected: <strong className="text-white">~{affectedArea}%</strong></>
+            ) : (
+              <span>Leaf area not measured</span>
+            )}
           </div>
         </div>
       </div>

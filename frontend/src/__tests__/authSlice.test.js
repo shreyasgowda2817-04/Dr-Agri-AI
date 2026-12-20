@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import {describe, it, expect, beforeEach} from 'vitest';
 import authReducer, { loginSuccess, logout, setTokenFromOAuth, isTokenExpired } from '../store/slices/authSlice';
 
 describe('authSlice reducer and persistence', () => {

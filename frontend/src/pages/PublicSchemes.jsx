@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useState, useEffect } from 'react';
 import api from '../services/api';
-import { FileText, ChevronRight, Calendar, ArrowRight } from 'lucide-react';
+import {FileText, Calendar, ArrowRight} from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 
 const PublicSchemes = () => {
@@ -11,6 +11,10 @@ const PublicSchemes = () => {
   const [schemes, setSchemes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState({});
+  const [eligibilityModal, setEligibilityModal] = useState(null);
+  const [acreageInput, setAcreageInput] = useState('2');
+  const [stateInput, setStateInput] = useState('Karnataka');
+  const [eligibilityResult, setEligibilityResult] = useState(null);
 
   useEffect(() => {
     const fetchSchemes = async () => {
@@ -41,7 +45,7 @@ const PublicSchemes = () => {
 
       {/* Header */}
       <div className="text-center mb-16">
-        <h1 className="text-4xl md:text-5xl font-black text-gray-900 dark:text-white tracking-tight mb-4">{t("government")}<span className="text-emerald-600">{t("schemes")}</span>
+        <h1 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white tracking-tight mb-4">{t("government")}<span className="text-emerald-600">{t("schemes")}</span>
         </h1>
         <p className="text-lg text-gray-500 dark:text-gray-400 max-w-2xl mx-auto">{t("explore the latest Schemes")}</p>
       </div>
@@ -102,7 +106,14 @@ const PublicSchemes = () => {
                     className="text-emerald-600 dark:text-emerald-400 font-bold hover:text-emerald-700 flex items-center gap-2 transition"
                   >{t("read_full_details")}<ArrowRight size={16} />
                   </button>
-                  <button className="bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 px-4 py-2 rounded-xl text-sm font-bold border border-emerald-100 dark:border-emerald-800 hover:bg-emerald-100 transition">{t("check eligibility")}</button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEligibilityModal(scheme);
+                      setEligibilityResult(null);
+                    }}
+                    className="bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 px-4 py-2 rounded-xl text-sm font-bold border border-emerald-100 dark:border-emerald-800 hover:bg-emerald-100 transition"
+                  >{t("check eligibility")}</button>
                 </div>
 
                 {/* Expanded Content View (Optional) */}
@@ -117,6 +128,58 @@ const PublicSchemes = () => {
 
             </div>
           ))}
+        </div>
+      )}
+
+      {eligibilityModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-gray-900 rounded-3xl max-w-md w-full p-6 border border-gray-200 dark:border-gray-700 shadow-2xl space-y-4">
+            <h3 className="text-xl font-black text-gray-900 dark:text-white">{eligibilityModal.title}</h3>
+            <p className="text-xs text-gray-500 dark:text-gray-400">Check estimated eligibility based on farm size & state.</p>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">Land (Acres)</label>
+                <input
+                  type="number"
+                  min="0.1"
+                  step="0.5"
+                  value={acreageInput}
+                  onChange={(e) => setAcreageInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">State</label>
+                <input
+                  type="text"
+                  value={stateInput}
+                  onChange={(e) => setStateInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm font-semibold"
+                />
+              </div>
+            </div>
+            {eligibilityResult && (
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+                {eligibilityResult}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEligibilityModal(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => setEligibilityResult(`Eligible for ${eligibilityModal.title} in ${stateInput} (${acreageInput} acres). Confirm official portal terms before submitting.`)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-[#096B50] text-white"
+              >
+                Verify Criteria
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -541,6 +541,91 @@ def detect_stage_in_text(text: str) -> Optional[str]:
     return None
 
 
+def _normalize_lang_code(language: Optional[str], query: str = "") -> str:
+    raw = str(language or "").strip().lower()
+    if raw.startswith("kn") or "kannada" in raw:
+        return "kn"
+    if raw.startswith("hi") or "hindi" in raw:
+        return "hi"
+    if raw.startswith("te") or "telugu" in raw:
+        return "te"
+    if raw.startswith("ta") or "tamil" in raw:
+        return "ta"
+    # Auto-detect script if user typed/spoke natively in Kannada or Hindi while UI remained default
+    if query:
+        if any("\u0c80" <= ch <= "\u0cff" for ch in query):
+            return "kn"
+        if any("\u0900" <= ch <= "\u097f" for ch in query):
+            return "hi"
+    return "en"
+
+
+def get_localized_general_topic(topic_key: str, lang_code: str) -> str:
+    if lang_code == "kn":
+        kn_topics = {
+            "weather": (
+                "🌱 **ತ್ವರಿತ ಸಲಹೆ**\n"
+                "ಗಾಳಿ ಮತ್ತು ಮಳೆಯ ಮುನ್ಸೂಚನೆ ನೋಡಿ ಸಿಂಪಡಣೆ ಮಾಡುವುದು ಸುರಕ್ಷಿತ.\n\n"
+                "**ಈಗ ಏನು ಮಾಡಬೇಕು**\n"
+                "• ಉತ್ತಮ ಸಮಯ: ಬೆಳಿಗ್ಗೆ 6:30 – 9:30 ಗಂಟೆಯೊಳಗೆ ಗಾಳಿ ಕಡಿಮೆ ಇರುವಾಗ ಸಿಂಪಡಿಸಿ.\n"
+                "• ಮುಂದೂಡಿ: ಮುಂದಿನ 4–6 ಗಂಟೆಗಳಲ್ಲಿ ಮಳೆ ಬರುವ ಸಾಧ್ಯತೆ ಇದ್ದರೆ ಅಥವಾ ಗಾಳಿ ವೇಗ 14 km/h ಮೀರಿದರೆ ಸಿಂಪಡಿಸಬೇಡಿ.\n\n"
+                "**ಮುಂದಿನ ಹೆಜ್ಜೆ**\n"
+                "ಎಲೆಗಳ ಮೇಲೆ ಔಷಧ ಚೆನ್ನಾಗಿ ಅಂಟಿಕೊಳ್ಳಲು ಅಂಟು ದ್ರಾವಣ (0.5 ml/ಲೀ) ಸೇರಿಸಿ."
+            ),
+            "pesticide": (
+                "🌱 **ಸುರಕ್ಷಿತ ಕೀಟನಾಶಕ ಮತ್ತು IPM ಸಲಹೆ**\n"
+                "ಕೀಟಗಳಲ್ಲಿ ನಿರೋಧಕ ಶಕ್ತಿ ಬರದಂತೆ ಒಂದೇ ಔಷಧವನ್ನು ಪದೇ ಪದೇ ಬಳಸಬೇಡಿ.\n\n"
+                "**ಈಗ ಏನು ಮಾಡಬೇಕು**\n"
+                "• ಮೊದಲ ಹಂತ: ಬೇವಿನ ಎಣ್ಣೆ (1500–3000 ppm, 3–5 ml/ಲೀಟರ್ ನೀರಿಗೆ) ಅಥವಾ ಟ್ರೈಕೋಡರ್ಮಾ ಬಳಸಿ.\n"
+                "• ಸುರಕ್ಷತಾ ಕ್ರಮ: ಸಿಂಪಡಿಸುವಾಗ ಕೈಗವಸು, ಕನ್ನಡಕ ಮತ್ತು ಮಾಸ್ಕ್ ಧರಿಸಿ.\n\n"
+                "**ಗಮನಿಸಿ**\n"
+                "ಔಷಧ ಸಿಂಪಡಿಸಿದ ನಂತರ ಕೊಯ್ಲು ಕಾಯುವ ಅವಧಿ (PHI, ಸಾಮಾನ್ಯವಾಗಿ 3–7 ದಿನ) ಪಾಲಿಸಿ."
+            ),
+            "irrigation": (
+                "🌱 **ನೀರಾವರಿ ಮತ್ತು ನೀರು ನಿರ್ವಹಣೆ**\n"
+                "ಅತಿಯಾದ ನೀರು ಹಾಕುವುದರಿಂದ ಬೇರು ಕೊಳೆ ರೋಗ (Root Rot) ಬರುವ ಅಪಾಯ ಹೆಚ್ಚು.\n\n"
+                "**ಈಗ ಏನು ಮಾಡಬೇಕು**\n"
+                "• ಬೆಳಿಗ್ಗೆ ಬೇಗ ನೀರು ಹಾಯಿಸಿ — ರಾತ್ರಿ ವೇಳೆ ಎಲೆಗಳು ಒಣಗಿರಲಿ.\n"
+                "• ಹನಿ ನೀರಾವರಿ (Drip Irrigation) ಬಳಸಿದರೆ 40–50% ನೀರು ಉಳಿತಾಯವಾಗುತ್ತದೆ.\n\n"
+                "**ಗಮನಿಸಿ**\n"
+                "ಬುಡದಲ್ಲಿ ನೀರು ನಿಲ್ಲದಂತೆ ಬಸಿಗಾಲುವೆ ಸರಿಪಡಿಸಿ."
+            ),
+        }
+        return kn_topics.get(topic_key, GENERAL_TOPICS[topic_key]["advice"])
+    if lang_code == "hi":
+        hi_topics = {
+            "weather": (
+                "🌱 **त्वरित मौसम व छिड़काव सलाह**\n"
+                "दवा का असर बढ़ाने और बहाव रोकने के लिए शांत मौसम में ही छिड़काव करें।\n\n"
+                "**अभी क्या करें**\n"
+                "• सही समय: सुबह 6:30 से 9:30 के बीच जब हवा धीमी हो।\n"
+                "• छिड़काव टालें: यदि अगले 4–6 घंटे में बारिश की संभावना हो या तेज हवा (14 km/h से अधिक) चले।\n\n"
+                "**अगला कदम**\n"
+                "पत्तियों पर अच्छी पकड़ के लिए नॉन-आयनिक स्टीकर (0.5 ml/लीटर) मिलाएं।"
+            ),
+            "pesticide": (
+                "🌱 **सुरक्षित कीटनाशक और IPM सलाह**\n"
+                "कीटों में प्रतिरोध से बचने के लिए हर बार एक ही दवा न दोहराएं।\n\n"
+                "**अभी क्या करें**\n"
+                "• पहला उपाय: नीम तेल (1500–3000 ppm, 3–5 ml/लीटर) या जैविक ट्राइकोडर्मा का उपयोग करें।\n"
+                "• सुरक्षा: छिड़काव करते समय दस्ताने, चश्मा और मास्क अवश्य पहनें।\n\n"
+                "**ध्यान दें**\n"
+                "छिड़काव के बाद निर्धारित प्रतीक्षा अवधि (3–7 दिन) के बाद ही कटाई करें।"
+            ),
+            "irrigation": (
+                "🌱 **सिंचाई और जल प्रबंधन**\n"
+                "अधिक पानी देने से जड़ सड़न रोग का खतरा बढ़ जाता है।\n\n"
+                "**अभी क्या करें**\n"
+                "• सुबह जल्दी सिंचाई करें ताकि शाम से पहले पत्तियां सूखी रहें।\n"
+                "• ड्रिप सिंचाई से 40–50% पानी की बचत होती है।\n\n"
+                "**ध्यान दें**\n"
+                "तनों के पास पानी जमा न होने दें; जल निकासी साफ रखें।"
+            ),
+        }
+        return hi_topics.get(topic_key, GENERAL_TOPICS[topic_key]["advice"])
+    return GENERAL_TOPICS[topic_key]["advice"]
+
+
 def build_agronomy_expert_response(
     query: str,
     language: str = "en-US",
@@ -557,9 +642,7 @@ def build_agronomy_expert_response(
     - Fully multilingual (en, hi, kn, te, ta).
     """
     q_low = query.lower().strip()
-    lang_code = language[:2].lower() if language else "en"
-    if lang_code not in ("en", "hi", "kn", "te", "ta"):
-        lang_code = "en"
+    lang_code = _normalize_lang_code(language, query)
 
     # 0. Check for Educational / Definition Queries (e.g. "what is crops", "photosynthesis")
     for topic_id, topic_data in EDUCATIONAL_TOPICS.items():
@@ -629,7 +712,10 @@ def build_agronomy_expert_response(
     # Intent flags in current query
     is_current_fertilizer_query = any(w in q_low for w in ["fertilizer", "fertiliser", "nutrition", "npk", "urea", "dap", "potash", "yield", "dose", "dosage", "feed", "खाद", "उर्वरक", "ಗೊಬ್ಬರ", "ఎరువు", "உரம்"])
     is_current_disease_query = any(w in q_low for w in ["disease", "fungus", "infection", "pest", "insect", "dying", "yellow", "spots", "rot", "curl", "blight", "wilt", "कीट", "रोग", "ರೋಗ", "తెగులు", "நோய்"])
-    is_spray_weather_query = any(w in q_low for w in ["spray today", "spray now", "weather spray", "wind spray", "can i spray", "should i spray", "rain spray"])
+    is_spray_weather_query = any(w in q_low for w in [
+        "spray today", "spray now", "weather spray", "wind spray", "can i spray", "should i spray", "rain spray",
+        "ಸಿಂಪಡಿಸಬಹುದೇ", "ಸಿಂಪಡಣೆ", "ಹವಾಮಾನ", "छिड़काव", "मौसम", "बारिश"
+    ])
 
     # Effective intent & crop
     effective_fertilizer = is_current_fertilizer_query or is_ongoing_fertilizer_dialogue
@@ -709,9 +795,14 @@ def build_agronomy_expert_response(
         return format_crop_general_response(crop_data, lang_code, weather_info)
 
     # 10. General Topics (pesticide, irrigation, weather)
-    for topic_key, topic_data in GENERAL_TOPICS.items():
-        if topic_key in q_low or (topic_key == "pesticide" and any(w in q_low for w in ["spray", "fungicide", "insecticide", "chemical", "कीटनाशक", "ಔಷಧಿ"])) or (topic_key == "irrigation" and any(w in q_low for w in ["water", "irrigation", "drip", "सिंचाई", "ನೀರು"])):
-            return topic_data["advice"]
+    for topic_key in GENERAL_TOPICS:
+        if (
+            topic_key in q_low
+            or (topic_key == "pesticide" and any(w in q_low for w in ["spray", "fungicide", "insecticide", "chemical", "कीटनाशक", "दवा", "ಔಷಧಿ", "ಕೀಟನಾಶಕ"]))
+            or (topic_key == "irrigation" and any(w in q_low for w in ["water", "irrigation", "drip", "सिंचाई", "पानी", "ನೀರು", "ನೀರಾವರಿ"]))
+            or (topic_key == "weather" and any(w in q_low for w in ["weather", "rain", "wind", "ಹವಾಮಾನ", "ಮಳೆ", "मौसम", "बारिश"]))
+        ):
+            return get_localized_general_topic(topic_key, lang_code)
 
     # 11. Conversational Default Fallback
     return format_conversational_intro(lang_code)
@@ -1077,10 +1168,35 @@ def format_tomorrow_suitability(crop_name: str, lang_code: str, weather_info: Op
         rain_prob = int(weather_info.get("rain_probability", 0) or 0)
         temp = weather_info.get("temperature", "--")
         wind = float(weather_info.get("wind_speed", 0) or 0)
-
         is_good = rain_prob < 30 and wind < 14
-        verdict = "✅ **Tomorrow is suitable for field operations**" if is_good else "⚠️ **Caution advised for tomorrow's field operations**"
 
+        if lang_code == "kn":
+            verdict = "✅ **ನಾಳೆಯ ತೋಟದ ಕೆಲಸಗಳಿಗೆ ಅನುಕೂಲಕರವಾಗಿದೆ**" if is_good else "⚠️ **ನಾಳೆಯ ಕೆಲಸಗಳಿಗೆ ಮುನ್ನೆಚ್ಚರಿಕೆ ಅಗತ್ಯ**"
+            rain_note = "ಮಳೆ ತೊಳೆಯುವ ಅಪಾಯ ಕಡಿಮೆ" if rain_prob < 30 else "ಮಳೆಯಿಂದ ಔಷಧ ತೊಳೆದುಹೋಗುವ ಅಪಾಯ ಹೆಚ್ಚು"
+            wind_note = "ಗಾಳಿ ಕಡಿಮೆ ಇದೆ" if wind < 14 else "ಹೆಚ್ಚಿನ ಗಾಳಿ — ಸಿಂಪಡಣೆ ಮುಂದೂಡಿ"
+            return (
+                f"🌦️ **{crop_name} ಬೆಳೆಗೆ ನಾಳೆಯ ಹವಾಮಾನ ಮತ್ತು ಸೂಕ್ತತೆ**\n\n"
+                f"{verdict}\n\n"
+                f"• **ಮಳೆ ಸಾಧ್ಯತೆ:** {rain_prob}% ({rain_note})\n"
+                f"• **ಗಾಳಿಯ ವೇಗ:** {wind} m/s ({wind_note})\n"
+                f"• **ತಾಪಮಾನ:** ಸುಮಾರು {temp}°C\n\n"
+                f"**ಸಲಹೆ:** ಎಲೆಗಳಿಗೆ ಸಿಂಪಡಣೆ ಅಥವಾ ಪೋಷಕಾಂಶಗಳನ್ನು ಬೆಳಿಗ್ಗೆ 6:30 – 9:30 ಗಂಟೆಯೊಳಗೆ ನೀಡಿ."
+            )
+
+        if lang_code == "hi":
+            verdict = "✅ **कल खेत के कार्यों के लिए मौसम अनुकूल है**" if is_good else "⚠️ **कल छिड़काव व खेत कार्यों में सावधानी रखें**"
+            rain_note = "बारिश से धुलने का खतरा कम" if rain_prob < 30 else "बारिश से दवा धुलने का अधिक खतरा"
+            wind_note = "हवा धीमी व सुरक्षित" if wind < 14 else "तेज हवा — छिड़काव में बहाव हो सकता है"
+            return (
+                f"🌦️ **{crop_name} के लिए कल का मौसम और उपयुक्तता**\n\n"
+                f"{verdict}\n\n"
+                f"• **बारिश की संभावना:** {rain_prob}% ({rain_note})\n"
+                f"• **हवा की गति:** {wind} m/s ({wind_note})\n"
+                f"• **तापमान:** लगभग {temp}°C\n\n"
+                f"**सलाह:** छिड़काव सुबह 6:30 से 9:30 के बीच करें जब हवा शांत हो।"
+            )
+
+        verdict = "✅ **Tomorrow is suitable for field operations**" if is_good else "⚠️ **Caution advised for tomorrow's field operations**"
         return (
             f"🌦️ **Tomorrow's Weather & Field Suitability for {crop_name}**\n\n"
             f"{verdict}\n\n"
@@ -1089,6 +1205,21 @@ def format_tomorrow_suitability(crop_name: str, lang_code: str, weather_info: Op
             f"• **Wind Speed:** {wind} m/s ({'Low drift risk' if wind < 14 else 'High wind may cause spray drift'})\n"
             f"• **Temperature:** Approx. {temp}°C\n\n"
             f"**Recommendation:** Schedule any foliar nutrition or pesticide spraying during early morning (6:30 AM – 9:30 AM) when wind is calm."
+        )
+
+    if lang_code == "kn":
+        return (
+            f"🌦️ **{crop_name} ಬೆಳೆಗೆ ನಾಳೆಯ ಕ್ಷೇತ್ರ ಸೂಕ್ತತೆ**\n\n"
+            f"ಆಕಾಶ ಸ್ಪಷ್ಟವಾಗಿದ್ದರೆ ಕಳೆ ತೆಗೆಯುವುದು ಮತ್ತು ಗೊಬ್ಬರ ಹಾಕುವುದು ಸಾಮಾನ್ಯವಾಗಿ ಮುಂದುವರಿಸಬಹುದು.\n\n"
+            f"• ಸಿಂಪಡಣೆ ಮಾಡುವಾಗ ಗಾಳಿಯ ವೇಗ 12 km/h ಗಿಂತ ಕಡಿಮೆ ಇದ್ದು 4 ಗಂಟೆ ಮಳೆ ಇರಬಾರದು.\n"
+            f"• ಬುಡದಲ್ಲಿ ನೀರು ನಿಲ್ಲದಂತೆ ನೋಡಿಕೊಳ್ಳಿ."
+        )
+    if lang_code == "hi":
+        return (
+            f"🌦️ **{crop_name} के लिए कल के खेत कार्य की उपयुक्तता**\n\n"
+            f"मौसम साफ रहने पर निराई-गुड़ाई और खाद डालना सामान्य रूप से किया जा सकता है।\n\n"
+            f"• छिड़काव के समय हवा 12 km/h से कम हो और 4 घंटे तक बारिश की संभावना न हो।\n"
+            f"• जड़ों के पास पानी जमा न होने दें।"
         )
 
     return (
@@ -1104,6 +1235,34 @@ def format_tell_me_more(crop_name: str, stage_key: Optional[str], lang_code: str
     guide = crop_data.get("fertilizer_guide", "")
     diseases = crop_data.get("common_diseases", {})
     dis_names = ", ".join([d.get("name", k) for k, d in list(diseases.items())[:2]])
+
+    if lang_code == "kn":
+        return (
+            f"🌱 **ವಿವರವಾದ ಬೆಳೆ ನಿರ್ವಹಣಾ ಮಾರ್ಗದರ್ಶಿ: {crop_name}**\n\n"
+            f"ಉತ್ತಮ ಇಳುವರಿ ಮತ್ತು ಬೆಳೆ ಆರೋಗ್ಯಕ್ಕಾಗಿ ಮುಖ್ಯ ಕ್ರಮಗಳು:\n\n"
+            f"1. **ಸಮಗ್ರ ಕೀಟ ನಿರ್ವಹಣೆ (IPM):**\n"
+            f"   • ಬಿಳಿನೊಣ ಮತ್ತು ಹೇನು ನಿಯಂತ್ರಣಕ್ಕೆ ಎಕರೆಗೆ 15 ಹಳದಿ ಅಂಟು ಬಲೆಗಳನ್ನು ಅಳವಡಿಸಿ.\n"
+            f"   • ಗಮನಿಸಬೇಕಾದ ಮುಖ್ಯ ರೋಗಗಳು: {dis_names}.\n"
+            f"   • ಪ್ರತಿ 14 ದಿನಗಳಿಗೊಮ್ಮೆ ಬೇವಿನ ಎಣ್ಣೆ (3–5 ml/ಲೀ) ಸಿಂಪಡಿಸಿ.\n\n"
+            f"2. **ಪೋಷಕಾಂಶ ನಿರ್ವಹಣೆ:**\n"
+            f"   • {guide}\n\n"
+            f"3. **ಮಣ್ಣಿನ ಆರೋಗ್ಯ ಮತ್ತು ನೀರಾವರಿ:**\n"
+            f"   • ಕೊಟ್ಟಿಗೆ ಗೊಬ್ಬರದೊಂದಿಗೆ ಟ್ರೈಕೋಡರ್ಮಾ ಬೆರೆಸಿ ಹಾಕಿ; ಸಂಜೆ ತಡವಾಗಿ ಎಲೆಗಳ ಮೇಲೆ ನೀರು ಸಿಂಪಡಿಸಬೇಡಿ."
+        )
+
+    if lang_code == "hi":
+        return (
+            f"🌱 **विस्तृत फसल प्रबंधन गाइड: {crop_name}**\n\n"
+            f"बेहतर फसल स्वास्थ्य और अधिक उपज के मुख्य उपाय:\n\n"
+            f"1. **एकीकृत कीट प्रबंधन (IPM):**\n"
+            f"   • सफेद मक्खी और माहू से बचाव के लिए प्रति एकड़ 15 पीले चिपचिपे ट्रैप लगाएं।\n"
+            f"   • प्रमुख रोग जिन पर नजर रखें: {dis_names}.\n"
+            f"   • हर 14 दिन में नीम का तेल (3–5 ml/लीटर) छिड़कें।\n\n"
+            f"2. **संतुलित पोषण:**\n"
+            f"   • {guide}\n\n"
+            f"3. **मिट्टी स्वास्थ्य और सिंचाई:**\n"
+            f"   • गोबर की खाद में ट्राइकोडर्मा मिलाएं और शाम देर से पत्तियों को गीला करने से बचें।"
+        )
 
     return (
         f"🌱 **Comprehensive Management Guide: {crop_name}{stage_text}**\n\n"
@@ -1128,21 +1287,62 @@ def format_weather_spray_response(weather_info: Optional[Dict[str, Any]], lang_c
         temp = weather_info.get("temperature", "--")
         rain_prob = weather_info.get("rain_probability", 0)
         wind = weather_info.get("wind_speed", "--")
-        cond = weather_info.get("weather_condition", "Fair")
+        cond = weather_info.get("weather_condition", weather_info.get("condition", "Fair"))
 
-        is_safe = (int(rain_prob or 0) < 30) and (float(wind or 0) < 14) and (float(temp or 25) < 32)
+        try:
+            rain_num = int(rain_prob or 0)
+        except (TypeError, ValueError):
+            rain_num = 0
+        try:
+            wind_num = float(wind or 0) if wind != "--" else 0.0
+        except (TypeError, ValueError):
+            wind_num = 0.0
+        try:
+            temp_num = float(temp or 25) if temp != "--" else 25.0
+        except (TypeError, ValueError):
+            temp_num = 25.0
+
+        is_safe = (rain_num < 30) and (wind_num < 14) and (temp_num < 32)
+
+        if lang_code == "kn":
+            when_kn = "ನಾಳೆಯ" if is_tomorrow else "ಇಂದಿನ"
+            status_kn = f"✅ **{when_kn} ಸಿಂಪಡಣೆಗೆ ಹವಾಮಾನ ಅನುಕೂಲಕರವಾಗಿದೆ**" if is_safe else f"⚠️ **ಎಚ್ಚರಿಕೆ: {when_kn} ಸಿಂಪಡಣೆಗೆ ಅಪಾಯ ಹೆಚ್ಚು**"
+            rain_txt = "ಮಳೆ ಅಪಾಯ ಕಡಿಮೆ ಇದೆ." if rain_num < 30 else "ಮಳೆಯಿಂದ ಔಷಧ ತೊಳೆದುಹೋಗುವ ಸಾಧ್ಯತೆ ಹೆಚ್ಚು."
+            wind_txt = "ಗಾಳಿಯ ವೇಗ ಸುರಕ್ಷಿತವಾಗಿದೆ." if wind_num < 14 else "ಗಾಳಿ ಜೋರಾಗಿರುವುದರಿಂದ ಸಿಂಪಡಣೆ ಮುಂದೂಡಿ."
+            return (
+                f"🌦️ **{when_kn} ಹವಾಮಾನ ಸಿಂಪಡಣೆ ಸಲಹೆ**\n\n"
+                f"**ಪರಿಸ್ಥಿತಿ:** {cond} | ತಾಪಮಾನ: {temp}°C | ಗಾಳಿ: {wind} m/s | ಮಳೆ ಸಾಧ್ಯತೆ: {rain_prob}%\n\n"
+                f"{status_kn}\n"
+                f"• **ಮಳೆ ಅಪಾಯ:** {rain_txt}\n"
+                f"• **ಗಾಳಿ ಅಪಾಯ:** {wind_txt}\n\n"
+                f"**ಉತ್ತಮ ಕ್ರಮ:** ಬೆಳಿಗ್ಗೆ 6:30 – 9:30 ರೊಳಗೆ ಅಂಟು ದ್ರಾವಣ (0.5 ml/ಲೀ) ಜೊತೆ ಸಿಂಪಡಿಸಿ."
+            )
+
+        if lang_code == "hi":
+            when_hi = "कल की" if is_tomorrow else "आज की"
+            status_hi = f"✅ **{when_hi} मौसम स्थिति छिड़काव के लिए सुरक्षित है**" if is_safe else f"⚠️ **सावधानी: {when_hi} मौसम में छिड़काव से बचें**"
+            rain_txt = "बारिश का खतरा कम है।" if rain_num < 30 else "बारिश से दवा धुलने की संभावना अधिक है।"
+            wind_txt = "हवा की गति सुरक्षित है।" if wind_num < 14 else "तेज हवा से दवा बह सकती है, छिड़काव टालें।"
+            return (
+                f"🌦️ **{when_hi} मौसम व छिड़काव सलाह**\n\n"
+                f"**स्थिति:** {cond} | तापमान: {temp}°C | हवा: {wind} m/s | बारिश: {rain_prob}%\n\n"
+                f"{status_hi}\n"
+                f"• **बारिश का जोखिम:** {rain_txt}\n"
+                f"• **हवा का जोखिम:** {wind_txt}\n\n"
+                f"**सही तरीका:** सुबह 6:30 – 9:30 बजे नॉन-आयनिक स्टीकर (0.5 ml/लीटर) के साथ छिड़काव करें।"
+            )
+
         status_text = f"✅ **Favorable spray conditions for {timing.lower()}**" if is_safe else f"⚠️ **Caution: High spray risk for {timing.lower()}**"
-
         return (
             f"🌦️ **{timing} Weather Spray Advisory**\n\n"
             f"**Conditions:** {cond} | Temp: {temp}°C | Wind: {wind} m/s | Rain Probability: {rain_prob}%\n\n"
             f"{status_text}\n"
-            f"• **Rain risk:** {'Rain risk is low.' if int(rain_prob or 0) < 30 else 'High chance of rain washing off chemical spray.'}\n"
-            f"• **Wind risk:** {'Wind speed is safe for drift prevention.' if float(wind or 0) < 14 else 'High wind may cause severe spray drift into neighboring plots.'}\n\n"
+            f"• **Rain risk:** {'Rain risk is low.' if rain_num < 30 else 'High chance of rain washing off chemical spray.'}\n"
+            f"• **Wind risk:** {'Wind speed is safe for drift prevention.' if wind_num < 14 else 'High wind may cause severe spray drift into neighboring plots.'}\n\n"
             f"**Best Practice:** Always spray during early morning (6:30 AM – 9:30 AM) with a non-ionic spreader/sticker (0.5 ml/L)."
         )
 
-    return GENERAL_TOPICS["weather"]["advice"]
+    return get_localized_general_topic("weather", lang_code)
 
 
 def format_conversational_intro(lang_code: str) -> str:

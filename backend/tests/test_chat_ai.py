@@ -226,3 +226,49 @@ async def test_chat_follow_up_contextual_questions():
         assert "management" in reply4.lower() or "ipm" in reply4.lower() or "nutrition" in reply4.lower()
 
 
+def test_agronomy_knowledge_kannada_and_hindi_localizers():
+    from app.services.agronomy_knowledge import (
+        build_agronomy_expert_response,
+        format_tomorrow_suitability,
+        format_tell_me_more,
+        format_weather_spray_response,
+        CROP_DATABASE,
+    )
+
+    sample_weather = {
+        "temperature": 27,
+        "rain_probability": 15,
+        "wind_speed": 6,
+        "weather_condition": "Clear",
+    }
+
+    # Tomorrow suitability in Kannada and Hindi
+    kn_tomorrow = format_tomorrow_suitability("Tomato", "kn", sample_weather)
+    assert "ಹವಾಮಾನ" in kn_tomorrow and "Tomato" in kn_tomorrow
+    assert "Tomorrow's Weather" not in kn_tomorrow
+
+    hi_tomorrow = format_tomorrow_suitability("Tomato", "hi", sample_weather)
+    assert "मौसम" in hi_tomorrow and "Tomato" in hi_tomorrow
+    assert "Tomorrow's Weather" not in hi_tomorrow
+
+    # Weather spray advisory with and without live weather
+    kn_spray = format_weather_spray_response(sample_weather, "kn", is_tomorrow=False)
+    assert "ಸಿಂಪಡಣೆ" in kn_spray
+    hi_spray = format_weather_spray_response(None, "hi", is_tomorrow=True)
+    assert "छिड़काव" in hi_spray
+
+    # Tell me more expansion
+    tomato_data = CROP_DATABASE["tomato"]
+    kn_more = format_tell_me_more("Tomato", "flowering", "kn", tomato_data)
+    assert "ಸಮಗ್ರ ಕೀಟ ನಿರ್ವಹಣೆ" in kn_more
+    hi_more = format_tell_me_more("Tomato", "flowering", "hi", tomato_data)
+    assert "एकीकृत कीट प्रबंधन" in hi_more
+
+    # Native script auto-detection even if default language="en-US"
+    auto_kn = build_agronomy_expert_response("ಇಂದಿನ ಹವಾಮಾನದಲ್ಲಿ ಸಿಂಪಡಿಸಬಹುದೇ?", language="en-US", weather_info=sample_weather)
+    assert "ಸಿಂಪಡಣೆ" in auto_kn or "ಹವಾಮಾನ" in auto_kn
+    auto_hi = build_agronomy_expert_response("आज मौसम और छिड़काव कैसा है?", language="en-US", weather_info=sample_weather)
+    assert "छिड़काव" in auto_hi or "मौसम" in auto_hi
+
+
+

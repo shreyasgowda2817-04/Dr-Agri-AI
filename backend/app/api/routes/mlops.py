@@ -14,130 +14,119 @@ async def get_drift_metrics(
     db_mongo = Depends(get_mongo_db)
 ):
     """
-    Enterprise MLOps Drift Data. Queries MongoDB for recent scans
-    to detect real-time class failures.
+    Enterprise MLOps Drift Data computed strictly from persisted disease_reports.
+    Zero fabricated accuracy slopes, zero mock class failures, and zero hardcoded regional drift.
     """
-    
-    # 1. Real Accuracy Drop over 6 months from MongoDB
-    accuracy_data = []
-    
-    # We will aggregate average confidence score per month for the last 6 months
     six_months_ago = datetime.now(timezone.utc) - timedelta(days=180)
-    
     pipeline_monthly = [
-        {"$match": {"created_at": {"$gte": six_months_ago}}},
+        {"$match": {"created_at": {"$gte": six_months_ago}, "confidence_score": {"$ne": None}}},
         {
             "$group": {
                 "_id": {"$month": "$created_at"},
-                "avg_conf": {"$avg": "$confidence_score"}
+                "avg_conf": {"$avg": "$confidence_score"},
+                "count": {"$sum": 1},
             }
         },
         {"$sort": {"_id": 1}}
     ]
     cursor_monthly = db_mongo.disease_reports.aggregate(pipeline_monthly)
     monthly_stats = await cursor_monthly.to_list(length=12)
-    
-    # Map month numbers to average confidence
-    month_map = {doc["_id"]: doc["avg_conf"] for doc in monthly_stats}
-    
-    base_accuracy = 96.5 # Starting point if no data
-    current_month_num = datetime.now(timezone.utc).month
-    
-    for i in range(6, -1, -1):
-        target_date = datetime.now(timezone.utc) - timedelta(days=30*i)
-        month_str = target_date.strftime("%b")
-        month_num = target_date.month
-        
-        # Use real data if available, otherwise decay slightly to show realistic fluctuation if no scans exist
-        if month_num in month_map:
-            base_accuracy = month_map[month_num]
-        else:
-            base_accuracy -= 0.1 # slight decay if no new data trained
-            
-        accuracy_data.append({
-            "month": month_str,
-            "accuracy": round(base_accuracy, 1)
-        })
 
-    # 2. Dynamic Regional Drift (Since we don't have region in scans yet, we'll keep a static alert for UI purposes, but we could group by region if we added it)
-    regional_drift = [
-        {"region": "North Zone", "drift_score": 12},
-        {"region": "South Zone", "drift_score": 45}, # Alert
-        {"region": "East Zone", "drift_score": 8},
-        {"region": "West Zone", "drift_score": 15},
-    ]
-
-    # 3. Dynamic Concept Drift from MongoDB Disease Reports
-    pipeline = [
-        {"$match": {"disease_name": {"$ne": "healthy"}}},
-        {"$group": {"_id": "$disease_name", "avg_conf": {"$avg": "$confidence_score"}, "count": {"$sum": 1}}},
-        {"$sort": {"avg_conf": 1}}, # Lowest confidence first
-        {"$limit": 3}
-    ]
-    cursor = db_mongo.disease_reports.aggregate(pipeline)
-    worst_classes = await cursor.to_list(length=3)
-    
-    class_failures = []
-    for cls in worst_classes:
-        disease = cls["_id"].replace("___", " ").replace("_", " ")
-        avg_conf = cls.get("avg_conf", 95)
-        # Calculate how much it dropped below the 95% threshold
-        drop = max(0, 95.0 - avg_conf)
-        if drop > 0:
-            class_failures.append({
-                "disease": disease,
-                "confidence_drop": f"{round(drop, 1)}%"
-            })
-            
-    # Fallback if no real data
-    if not class_failures:
-        class_failures = [
-            {"disease": "Wheat Rust (Mock)", "confidence_drop": "15%"},
-            {"disease": "Tomato Early Blight (Mock)", "confidence_drop": "2%"}
-        ]
-
-    return {
-        "status": "alert",
-        "current_accuracy": accuracy_data[-1]["accuracy"],
-        "accuracy_history": accuracy_data,
-        "regional_drift": regional_drift,
-        "class_failures": class_failures
+    month_map = {
+        doc["_id"]: {
+            "accuracy": round(float(doc["avg_conf"]), 1),
+            "sample_count": int(doc.get("count", 0)),
+        }
+        for doc in monthly_stats
     }
 
-async def run_training_pipeline(db, pipeline_id: str):
-    # Simulate a long running training job
-    await asyncio.sleep(5)
-    # Write success to db
-    await db.training_jobs.insert_one({
-        "pipeline_id": pipeline_id,
-        "status": "completed",
-        "completed_at": datetime.now(timezone.utc)
-    })
+    accuracy_data = []
+    for i in range(6, -1, -1):
+        target_date = datetime.now(timezone.utc) - timedelta(days=30 * i)
+        month_str = target_date.strftime("%b")
+        month_num = target_date.month
+        point = month_map.get(month_num)
+        accuracy_data.append({
+            "month": month_str,
+            "accuracy": point["accuracy"] if point else None,
+            "sample_count": point["sample_count"] if point else 0,
+        })
+
+    # Real uncertain/low-confidence counts aggregated by crop/region if stored on reports
+    regional_pipeline = [
+        {"$match": {"region": {"$exists": True, "$ne": None, "$ne": ""}}},
+        {
+            "$group": {
+                "_id": "$region",
+                "total": {"$sum": 1},
+                "uncertain": {"$sum": {"$cond": [{"$eq": ["$is_uncertain", True]}, 1, 0]}},
+            }
+        },
+        {"$limit": 12},
+    ]
+    regional_raw = await db_mongo.disease_reports.aggregate(regional_pipeline).to_list(length=12)
+    regional_drift = [
+        {
+            "region": str(r["_id"]),
+            "drift_score": round((r["uncertain"] / r["total"]) * 100, 1) if r.get("total") else 0.0,
+            "sample_count": r.get("total", 0),
+        }
+        for r in regional_raw
+    ]
+
+    # Real concept drift from persisted reports below 85% confidence
+    pipeline = [
+        {"$match": {"disease_name": {"$nin": ["healthy", "Uncertain", None, ""]}, "confidence_score": {"$lt": 85}}},
+        {"$group": {"_id": "$disease_name", "avg_conf": {"$avg": "$confidence_score"}, "count": {"$sum": 1}}},
+        {"$sort": {"avg_conf": 1}},
+        {"$limit": 5}
+    ]
+    worst_classes = await db_mongo.disease_reports.aggregate(pipeline).to_list(length=5)
+
+    class_failures = []
+    for cls in worst_classes:
+        disease = str(cls["_id"]).replace("___", " ").replace("_", " ")
+        avg_conf = float(cls.get("avg_conf", 0))
+        class_failures.append({
+            "disease": disease,
+            "confidence_drop": f"{round(max(0.0, 95.0 - avg_conf), 1)}%",
+            "avg_confidence": round(avg_conf, 1),
+            "sample_count": cls.get("count", 0),
+        })
+
+    observed_accuracies = [p["accuracy"] for p in accuracy_data if p["accuracy"] is not None]
+    current_accuracy = observed_accuracies[-1] if observed_accuracies else None
+    drift_status = "alert" if (current_accuracy is not None and current_accuracy < 80.0) else "ok"
+
+    return {
+        "status": drift_status,
+        "current_accuracy": current_accuracy,
+        "accuracy_history": accuracy_data,
+        "regional_drift": regional_drift,
+        "class_failures": class_failures,
+        "retraining_available": False,
+        "retraining_blocker": "Automated retraining requires a provisioned GPU training cluster and curated training dataset pipeline.",
+    }
+
 
 @router.post("/retrain")
 async def trigger_model_retraining(
-    background_tasks: BackgroundTasks,
     current_admin: UserResponse = Depends(get_current_admin),
     db_mongo = Depends(get_mongo_db)
 ):
     """
-    Triggers a real asynchronous MLOps Pipeline using BackgroundTasks.
+    Records an administrative retrain request audit and honestly reports external dependency status.
+    Never simulates fake GPU training jobs in production.
     """
-    pipeline_id = f"pl-vertex-{uuid.uuid4().hex[:8]}"
-    
-    # Record job start in DB
+    from fastapi import HTTPException
     await db_mongo.training_jobs.insert_one({
-        "pipeline_id": pipeline_id,
-        "status": "running",
-        "started_by": str(current_admin.id),
-        "started_at": datetime.now(timezone.utc)
+        "pipeline_id": f"req-{uuid.uuid4().hex[:8]}",
+        "status": "blocked_external_dependency",
+        "requested_by": str(current_admin.id),
+        "requested_at": datetime.now(timezone.utc),
+        "reason": "No cloud GPU training pipeline (Vertex AI / SageMaker) or retraining dataset configured.",
     })
-    
-    # Queue the background task
-    background_tasks.add_task(run_training_pipeline, db_mongo, pipeline_id)
-    
-    return {
-        "status": "success",
-        "message": "Model Retraining Pipeline Initiated. Job queued in background.",
-        "pipeline_id": pipeline_id
-    }
+    raise HTTPException(
+        status_code=501,
+        detail="Automated GPU retraining is blocked by external infrastructure dependencies (cloud training pipeline & dataset registry not configured).",
+    )

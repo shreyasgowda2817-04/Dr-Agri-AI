@@ -6,9 +6,12 @@ class ExpenseItem(BaseModel):
     id: Optional[str] = None
     user_id: Optional[str] = None
     farm_id: Optional[str] = None
+    crop_name: Optional[str] = None
+    season: Optional[str] = None
     category: str = Field(..., description="E.g., Seeds, Fertilizer, Labor, Pesticide, Equipment, Other")
     amount: float
     description: Optional[str] = None
+    receipt_url: Optional[str] = None
     date: datetime = Field(default_factory=datetime.utcnow)
 
     model_config = {
@@ -20,6 +23,7 @@ class RevenueItem(BaseModel):
     user_id: Optional[str] = None
     farm_id: Optional[str] = None
     crop_name: str
+    season: Optional[str] = None
     amount: float
     description: Optional[str] = None
     date: datetime = Field(default_factory=datetime.utcnow)

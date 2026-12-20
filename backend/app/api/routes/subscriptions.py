@@ -94,7 +94,13 @@ async def create_subscription_order(
                 detail=f"Razorpay order generation failed: {str(e)}"
             )
 
-    # Simulated Development fallback if Razorpay credentials are not yet added to .env
+    # Simulated Development fallback only if explicitly enabled and not in production
+    if not settings.ALLOW_MOCK_PAYMENTS or settings.ENVIRONMENT.lower() == "production":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Payment gateway is not configured."
+        )
+
     mock_order_id = f"order_mock_{uuid.uuid4().hex[:14]}"
     return {
         "order_id": mock_order_id,
@@ -114,7 +120,7 @@ async def verify_subscription_payment(
 ):
     """
     Server-side cryptographic verification of the Razorpay payment signature.
-    Activates the subscription and updates user status safely without mutating existing data.
+    Idempotent by razorpay_order_id/payment_id and updates user status safely.
     """
     plan = AVAILABLE_PLANS.get(request.plan_id)
     if not plan or request.plan_id == SubscriptionPlanId.FREE.value:
@@ -123,9 +129,21 @@ async def verify_subscription_payment(
             detail="Invalid plan for verification."
         )
 
+    # Idempotency: return existing active status if this payment was already processed
+    existing_sub = await db["subscriptions"].find_one({
+        "user_id": str(current_user.id),
+        "$or": [
+            {"razorpay_order_id": request.razorpay_order_id},
+            {"razorpay_payment_id": request.razorpay_payment_id}
+        ]
+    })
+    if existing_sub:
+        return await get_user_subscription(db, current_user.id)
+
     # Verify signature
-    is_mock = request.razorpay_order_id.startswith("order_mock_")
-    if rzp_client and not is_mock:
+    allow_mock = settings.ALLOW_MOCK_PAYMENTS and settings.ENVIRONMENT.lower() != "production" and not rzp_client
+    is_mock = request.razorpay_order_id.startswith("order_mock_") and allow_mock
+    if rzp_client:
         try:
             rzp_client.utility.verify_payment_signature({
                 "razorpay_order_id": request.razorpay_order_id,
@@ -142,25 +160,24 @@ async def verify_subscription_payment(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Signature verification error: {str(e)}"
             )
-    elif not is_mock and not rzp_client:
-        # If client tried live without server keys configured
+    elif not is_mock:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Razorpay is not configured on the server."
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid payment order or payment gateway is not configured."
         )
 
     now = datetime.now(timezone.utc)
     duration_days = plan["duration_days"]
     end_date = now + timedelta(days=duration_days)
 
-    # 1. Safe User Subscription Extension
+    # 1. Safe User Subscription Extension (auto_renew requires explicit consent)
     subscription_data = {
         "plan_id": plan["id"],
         "plan_name": plan["name"],
         "status": SubscriptionStatus.ACTIVE.value,
         "start_date": now,
         "end_date": end_date,
-        "auto_renew": True,
+        "auto_renew": bool(request.consent_auto_renew),
         "razorpay_order_id": request.razorpay_order_id,
         "razorpay_payment_id": request.razorpay_payment_id,
         "updated_at": now

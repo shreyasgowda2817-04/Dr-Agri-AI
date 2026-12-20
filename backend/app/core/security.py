@@ -53,6 +53,19 @@ def create_refresh_token(subject: Union[str, Any], expires_delta: Optional[timed
     encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
+def create_reset_token(subject: Union[str, Any], expires_delta: Optional[timedelta] = None) -> str:
+    """Create a dedicated single-use password reset token."""
+    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=15))
+    to_encode = {
+        "exp": expire,
+        "sub": str(subject),
+        "type": "reset",
+        "jti": str(uuid.uuid4()),
+        "iat": datetime.now(timezone.utc)
+    }
+    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)
+
+
 def decode_token(token: str) -> dict:
     """Safely decode and validate JWT signature and expiration."""
     return jwt.decode(token, settings.SECRET_KEY, algorithms=[ALGORITHM])

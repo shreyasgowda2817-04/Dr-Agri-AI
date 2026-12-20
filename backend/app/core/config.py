@@ -1,17 +1,23 @@
+from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from functools import lru_cache
+
+_BACKEND_ENV_FILE = str(Path(__file__).resolve().parents[2] / ".env")
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "Crop Disease Detection API"
     API_V1_STR: str = "/api/v1"
     
-    # Security
+    # Environment & Security
+    ENVIRONMENT: str = "development"
     SECRET_KEY: str = "your-super-secret-key-change-in-production"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30 # 30 minutes short-lived access token
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30 # 30 days persistent refresh token
     COOKIE_SECURE: bool = True
     COOKIE_SAMESITE: str = "none"
     COOKIE_DOMAIN: str | None = None
+    ALLOW_MOCK_PAYMENTS: bool = False
+    ALLOW_DEMO_AUTH: bool = False
     
     # Database
     MONGODB_URL: str = "mongodb://localhost:27017"
@@ -19,10 +25,10 @@ class Settings(BaseSettings):
 
     # AI Integration
     GEMINI_API_KEY: str | None = None
-    GEMINI_PRIMARY_MODEL: str = "gemini-2.5-flash"
-    GEMINI_FALLBACK_MODELS: str = "gemini-2.0-flash,gemini-1.5-flash,gemini-1.5-flash-8b"
-    GEMINI_MAX_ATTEMPTS: int = 3
-    GEMINI_PER_ATTEMPT_TIMEOUT: float = 20.0
+    GEMINI_PRIMARY_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_FALLBACK_MODELS: str = "gemini-flash-lite-latest,gemini-3.5-flash,gemini-flash-latest"
+    GEMINI_MAX_ATTEMPTS: int = 4
+    GEMINI_PER_ATTEMPT_TIMEOUT: float = 15.0
     GEMINI_TOTAL_TIMEOUT: float = 45.0
     GEMINI_COOLDOWN_SECONDS: int = 60
     GEMINI_TRANSIENT_COOLDOWN_SECONDS: int = 15
@@ -54,7 +60,7 @@ class Settings(BaseSettings):
                 if cleaned and cleaned not in chain:
                     chain.append(cleaned)
                     
-        return chain if chain else ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
+        return chain if chain else ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash"]
 
     def get_gemini_fallback_models(self) -> list[str]:
         """Returns the fallback models in order (excluding primary)."""
@@ -66,34 +72,53 @@ class Settings(BaseSettings):
     CLOUDINARY_API_KEY: str | None = None
     CLOUDINARY_API_SECRET: str | None = None
 
-    # Weather
+    # Weather (OpenWeatherMap)
     OPENWEATHERMAP_API_KEY: str | None = None
+
+    # Market Prices (India Open Government Data / Agmarknet API)
+    DATA_GOV_API_KEY: str | None = None
+    DATA_GOV_AGMARKNET_RESOURCE_ID: str = "9ef84268-d588-465a-a308-a864a43d0070"
+    DATA_GOV_HISTORICAL_RESOURCE_ID: str = "35985678-0d79-46b4-9ed6-6f13308a1d24"
 
     # Payments (Razorpay)
     RAZORPAY_KEY_ID: str | None = None
     RAZORPAY_KEY_SECRET: str | None = None
+    RAZORPAY_WEBHOOK_SECRET: str | None = None
+
+    # WebAuthn / Passkeys
+    RP_ID: str = "localhost"
+    RP_NAME: str = "Dr Agri AI"
+    RP_ORIGIN: str = "http://localhost:5173"
 
     # Google OAuth
     GOOGLE_CLIENT_ID: str | None = None
     GOOGLE_CLIENT_SECRET: str | None = None
 
-    # Email (SMTP)
+    # Email (SMTP or SendGrid REST API)
     SMTP_SERVER: str = "smtp.gmail.com"
     SMTP_PORT: int = 587
     EMAIL_USER: str | None = None
     EMAIL_PASS: str | None = None
-    
+    SENDGRID_API_KEY: str | None = None
+    SENDGRID_FROM_EMAIL: str | None = None
+
     # SMS (Twilio)
     TWILIO_ACCOUNT_SID: str | None = None
     TWILIO_AUTH_TOKEN: str | None = None
     TWILIO_FROM_NUMBER: str | None = None
-    
-    # Frontend (for generating reset links)
-    FRONTEND_URL: str = "http://localhost:5173"
 
-    # Settings config ensures it reads from .env file if present
+    # Browser Web Push (Optional VAPID keys for pywebpush)
+    VAPID_PUBLIC_KEY: str | None = None
+    VAPID_PRIVATE_KEY: str | None = None
+    VAPID_SUBJECT: str = "mailto:support@dragri.in"
+
+    # Frontend (for generating reset links & OAuth origin allowlist)
+    FRONTEND_URL: str = "http://localhost:5173"
+    ALLOWED_FRONTEND_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
+
+    # Settings config ensures it reads from backend/.env reliably regardless of working directory
     model_config = SettingsConfigDict(
-        env_file=(".env", "backend/.env"),
+        env_file=(_BACKEND_ENV_FILE, ".env", "backend/.env"),
         env_file_encoding="utf-8",
         extra="ignore"
     )

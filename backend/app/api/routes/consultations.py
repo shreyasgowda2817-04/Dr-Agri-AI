@@ -129,6 +129,10 @@ class PrescriptionRequest(BaseModel):
 class CallRequest(BaseModel):
     expert_id: str
     call_type: str = "video"
+    preferred_language: Optional[str] = None
+    consent_share_reports: bool = False
+    queue_expert_ids: Optional[List[str]] = None
+    dispatch_queue: bool = False
 
 class ReviewRequest(BaseModel):
     rating: int
@@ -393,38 +397,159 @@ async def resolve_expert_keys(expert_id: str, db, include_defaults: bool = False
     return keys
 
 
+INVITE_TIMEOUT_SECONDS = 30
+
+
+async def _notify_expert_ws(expert_keys: set[str], msg: dict):
+    notified = set()
+    for exp_key in expert_keys:
+        if exp_key in expert_connections:
+            for ws in list(expert_connections[exp_key]):
+                if ws not in notified:
+                    try:
+                        await ws.send_json(msg)
+                        notified.add(ws)
+                    except Exception:
+                        pass
+    return len(notified)
+
+
+async def _advance_call_queue(call: dict, db, reason: str = "expired") -> dict:
+    """Advance sequential expert dispatch queue to the next available expert or mark missed."""
+    call_id = str(call["_id"])
+    now = datetime.now(timezone.utc)
+    queue: List[str] = list(call.get("expert_queue") or [])
+    current_idx = int(call.get("queue_index", 0))
+    current_exp_id = call.get("invited_expert_id") or call.get("expert_id")
+
+    if current_exp_id:
+        old_keys = await resolve_expert_keys(str(current_exp_id), db, include_defaults=False)
+        await _notify_expert_ws(
+            old_keys,
+            {
+                "type": "call_expired" if reason == "expired" else "call_cancelled",
+                "id": call_id,
+                "reason": "Invitation expired and moved to next specialist" if reason == "expired" else "Declined",
+            },
+        )
+
+    next_idx = current_idx + 1
+    if queue and next_idx < len(queue):
+        next_exp_id = queue[next_idx]
+        next_keys = await resolve_expert_keys(str(next_exp_id), db, include_defaults=False)
+        next_expiry = now + timedelta(seconds=INVITE_TIMEOUT_SECONDS)
+
+        update_fields: Dict[str, Any] = {
+            "queue_index": next_idx,
+            "expert_id": next_exp_id,
+            "invited_expert_id": next_exp_id,
+            "expert_aliases": list(next_keys),
+            "invitation_expires_at": next_expiry,
+        }
+        if current_exp_id:
+            update_fields[f"invitation_status_map.{current_exp_id}"] = reason
+        update_fields[f"invitation_status_map.{next_exp_id}"] = "invited"
+
+        await db["active_calls"].update_one({"_id": call["_id"]}, {"$set": update_fields})
+        await _notify_expert_ws(
+            next_keys,
+            {
+                "type": "incoming_call",
+                "id": call_id,
+                "farmer_id": call.get("farmer_id"),
+                "farmer_name": call.get("farmer_name", "Farmer"),
+                "room_name": call.get("room_name"),
+                "call_type": call.get("call_type", "video"),
+                "queue_position": next_idx + 1,
+                "queue_total": len(queue),
+                "created_at": now.isoformat(),
+            },
+        )
+        return {
+            "advanced": True,
+            "invited_expert_id": next_exp_id,
+            "queue_position": next_idx + 1,
+            "queue_total": len(queue),
+            "invitation_expires_at": next_expiry.isoformat(),
+        }
+
+    # No further experts in queue -> mark missed
+    terminal_set: Dict[str, Any] = {"status": "missed", "terminal_reason": f"All invited experts {reason}"}
+    if current_exp_id:
+        terminal_set[f"invitation_status_map.{current_exp_id}"] = reason
+    await db["active_calls"].update_one({"_id": call["_id"]}, {"$set": terminal_set})
+    return {"advanced": False, "status": "missed"}
+
+
 @router.post("/call")
 async def initiate_call(req: CallRequest, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
-    """Farmer initiates a real-time call to an expert."""
+    """Farmer initiates a consultation call with sequential multi-expert queue dispatch."""
     safe_farmer_id = str(current_user.id).replace("-", "").lower()[:6]
     safe_expert_id = str(req.expert_id).replace("-", "").lower()[:6]
     room_name = f"dragriai{safe_expert_id}{safe_farmer_id}{int(datetime.now(timezone.utc).timestamp())}"
-    
-    # Cancel any previous lingering 'calling' sessions from this farmer to prevent phantom rings
+
     await db["active_calls"].update_many(
         {"farmer_id": str(current_user.id), "status": "calling"},
         {"$set": {"status": "cancelled", "cancelled_at": datetime.now(timezone.utc)}}
     )
 
-    # Resolve all expert alias keys (UUID, ObjectId, safe ID, email)
-    expert_keys = await resolve_expert_keys(req.expert_id, db, include_defaults=False)
+    # Build ordered queue starting with req.expert_id, followed by other available specialists
+    expert_queue: List[str] = []
+    if req.queue_expert_ids:
+        for eid in req.queue_expert_ids:
+            if eid and eid not in expert_queue:
+                expert_queue.append(str(eid))
+    if req.expert_id and str(req.expert_id) not in expert_queue:
+        expert_queue.insert(0, str(req.expert_id))
+
+    try:
+        other_experts = await db["users"].find({
+            "role": {"$in": [UserRole.AGRONOMY_EXPERT.value, "AGRONOMY_EXPERT", "agronomy_expert", "expert", "EXPERT"]}
+        }).to_list(length=20)
+        pref_lang = (req.preferred_language or "").lower().strip()
+        def _sort_key(exp_doc):
+            prof = exp_doc.get("expert_profile") or {}
+            is_avail = prof.get("is_available", True)
+            langs = str(exp_doc.get("languages") or "").lower()
+            lang_match = bool(pref_lang and pref_lang in langs)
+            return (0 if is_avail else 1, 0 if lang_match else 1)
+
+        for exp_doc in sorted(other_experts, key=_sort_key):
+            eid = str(exp_doc.get("id") or exp_doc.get("_id"))
+            prof = exp_doc.get("expert_profile") or {}
+            if eid not in expert_queue and prof.get("is_available", True) and len(expert_queue) < 4:
+                expert_queue.append(eid)
+    except Exception:
+        pass
+
+    first_expert_id = expert_queue[0] if expert_queue else req.expert_id
+    expert_keys = await resolve_expert_keys(first_expert_id, db, include_defaults=False)
 
     now = datetime.now(timezone.utc)
+    invitation_expires_at = now + timedelta(seconds=INVITE_TIMEOUT_SECONDS)
+    status_map = {eid: ("invited" if i == 0 else "queued") for i, eid in enumerate(expert_queue)}
+
     call_doc = {
         "farmer_id": str(current_user.id),
         "farmer_name": current_user.name or "Farmer",
-        "expert_id": req.expert_id,
+        "expert_id": first_expert_id,
+        "invited_expert_id": first_expert_id,
+        "expert_queue": expert_queue,
+        "queue_index": 0,
+        "invitation_expires_at": invitation_expires_at,
+        "invitation_status_map": status_map,
+        "consent_share_reports": bool(req.consent_share_reports),
+        "preferred_language": req.preferred_language,
         "expert_aliases": list(expert_keys),
         "room_name": room_name,
         "call_type": req.call_type,
         "status": "calling",
         "created_at": now
     }
-    
+
     res = await db["active_calls"].insert_one(call_doc)
     call_id = str(res.inserted_id)
-    
-    # Notify expert instantly via WebSocket instead of waiting for them to poll
+
     call_msg = {
         "type": "incoming_call",
         "id": call_id,
@@ -432,33 +557,30 @@ async def initiate_call(req: CallRequest, current_user: UserResponse = Depends(g
         "farmer_name": call_doc["farmer_name"],
         "room_name": room_name,
         "call_type": req.call_type,
+        "queue_position": 1,
+        "queue_total": len(expert_queue),
         "created_at": now.isoformat()
     }
 
-    # Notify all matching expert keys with socket deduplication
-    notified_sockets = set()
-    for exp_key in expert_keys:
-        if exp_key in expert_connections:
-            for ws in list(expert_connections[exp_key]):
-                if ws not in notified_sockets:
-                    try:
-                        await ws.send_json(call_msg)
-                        notified_sockets.add(ws)
-                    except Exception:
-                        pass
+    notified_count = await _notify_expert_ws(expert_keys, call_msg)
 
-    # If general default expert exp-1 was dialed or no specific expert was reached, also broadcast to any connected active experts
-    if req.expert_id in ["exp-1", "default", "general", "all", ""] or not notified_sockets:
-        for exp_key, ws_list in list(expert_connections.items()):
+    if req.expert_id in ["exp-1", "default", "general", "all", ""] or notified_count == 0:
+        for _, ws_list in list(expert_connections.items()):
             for ws in list(ws_list):
-                if ws not in notified_sockets:
-                    try:
-                        await ws.send_json(call_msg)
-                        notified_sockets.add(ws)
-                    except Exception:
-                        pass
-                
-    return {"room_name": room_name, "call_id": call_id}
+                try:
+                    await ws.send_json(call_msg)
+                except Exception:
+                    pass
+
+    return {
+        "room_name": room_name,
+        "call_id": call_id,
+        "invited_expert_id": first_expert_id,
+        "queue_position": 1,
+        "queue_total": len(expert_queue),
+        "invitation_expires_at": invitation_expires_at.isoformat(),
+    }
+
 
 @router.get("/call/{call_id}/status")
 async def get_call_status(
@@ -466,21 +588,39 @@ async def get_call_status(
     current_user: UserResponse = Depends(get_current_user),
     db = Depends(get_mongo_db)
 ):
-    """Check current state of an incoming or active consultation."""
+    """Check current state of a call and auto-advance sequential queue when an invite expires."""
     try:
         obj_id = ObjectId(call_id)
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid call ID")
-        
+
     call = await db["active_calls"].find_one({"_id": obj_id})
     if not call:
         return {"id": call_id, "status": "not_found", "exists": False}
-        
+
     now = datetime.now(timezone.utc)
     call_created = call.get("created_at", now)
-    
-    # 90-second timeout policy for unanswered calls
-    if call.get("status") == "calling" and (now - call_created).total_seconds() > 95:
+    if isinstance(call_created, datetime) and call_created.tzinfo is None:
+        call_created = call_created.replace(tzinfo=timezone.utc)
+
+    # Sequential queue expiry check
+    invite_exp = call.get("invitation_expires_at")
+    if isinstance(invite_exp, datetime) and invite_exp.tzinfo is None:
+        invite_exp = invite_exp.replace(tzinfo=timezone.utc)
+
+    if call.get("status") == "calling" and invite_exp and now > invite_exp:
+        advance_info = await _advance_call_queue(call, db, reason="expired")
+        if advance_info.get("advanced"):
+            call = await db["active_calls"].find_one({"_id": obj_id}) or call
+        else:
+            return {
+                "id": call_id,
+                "status": "missed",
+                "exists": True,
+                "expired": True,
+                "queue_exhausted": True,
+            }
+    elif call.get("status") == "calling" and (now - call_created).total_seconds() > 150:
         await db["active_calls"].update_one({"_id": obj_id}, {"$set": {"status": "missed"}})
         return {
             "id": call_id,
@@ -488,9 +628,11 @@ async def get_call_status(
             "exists": True,
             "expired": True
         }
-        
+
     created_val = call.get("created_at")
     created_str = created_val.isoformat() if isinstance(created_val, datetime) else str(created_val)
+    exp_val = call.get("invitation_expires_at")
+    exp_str = exp_val.isoformat() if isinstance(exp_val, datetime) else None
 
     return {
         "id": call_id,
@@ -499,6 +641,11 @@ async def get_call_status(
         "farmer_id": call.get("farmer_id"),
         "farmer_name": call.get("farmer_name", "Farmer"),
         "expert_id": call.get("expert_id"),
+        "invited_expert_id": call.get("invited_expert_id") or call.get("expert_id"),
+        "queue_position": int(call.get("queue_index", 0)) + 1,
+        "queue_total": len(call.get("expert_queue") or [call.get("expert_id")]),
+        "invitation_expires_at": exp_str,
+        "invitation_status_map": call.get("invitation_status_map") or {},
         "accepted_by": call.get("accepted_by"),
         "room_name": call.get("room_name"),
         "call_type": call.get("call_type", "video"),
@@ -617,18 +764,24 @@ async def get_my_active_call(current_user: UserResponse = Depends(get_current_us
 
 @router.post("/call/{call_id}/cancel")
 async def cancel_call(call_id: str, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
-    """Farmer or expert cancels/terminates a call session."""
+    """Farmer or expert cancels a call request and closes invitations for ALL queued experts."""
     try:
         obj_id = ObjectId(call_id)
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid call ID format")
+
+    existing = await db["active_calls"].find_one({"_id": obj_id})
+    status_map = dict((existing or {}).get("invitation_status_map") or {})
+    for eid in (existing or {}).get("expert_queue") or []:
+        status_map[str(eid)] = "cancelled"
 
     call = await db["active_calls"].find_one_and_update(
         {"_id": obj_id, "status": {"$in": ["calling", "accepted"]}},
         {"$set": {
             "status": "cancelled",
             "cancelled_by": str(current_user.id),
-            "cancelled_at": datetime.now(timezone.utc)
+            "cancelled_at": datetime.now(timezone.utc),
+            "invitation_status_map": status_map,
         }}
     )
     if call:
@@ -644,32 +797,23 @@ async def cancel_call(call_id: str, current_user: UserResponse = Depends(get_cur
                 except Exception:
                     pass
 
-        # Also broadcast cancellation to expert's personal incoming queue channel so ringing modal closes in real time
         cancel_msg = {
             "type": "call_cancelled",
             "id": str(call["_id"]),
             "reason": "The farmer cancelled the consultation request."
         }
         exp_keys = set()
-        if call.get("expert_id"):
-            exp_keys.add(str(call["expert_id"]))
-            exp_keys.add(str(call["expert_id"]).replace("-", ""))
-        if call.get("accepted_by"):
-            exp_keys.add(str(call["accepted_by"]))
-            exp_keys.add(str(call["accepted_by"]).replace("-", ""))
+        for raw_id in [call.get("expert_id"), call.get("invited_expert_id"), call.get("accepted_by")] + list(call.get("expert_queue") or []):
+            if raw_id:
+                exp_keys.add(str(raw_id))
+                exp_keys.add(str(raw_id).replace("-", ""))
         for alias in call.get("expert_aliases", []):
             exp_keys.add(str(alias))
             exp_keys.add(str(alias).replace("-", ""))
 
-        for k in exp_keys:
-            if k in expert_connections:
-                for ws in list(expert_connections[k]):
-                    try:
-                        await ws.send_json(cancel_msg)
-                    except Exception:
-                        pass
+        await _notify_expert_ws(exp_keys, cancel_msg)
 
-    return {"message": "Call cancelled successfully"}
+    return {"message": "Call cancelled successfully", "queue_closed": True}
 
 @router.post("/call/{call_id}/leave-beacon")
 async def leave_call_beacon(call_id: str, db = Depends(get_mongo_db)):
@@ -782,10 +926,17 @@ async def accept_call(call_id: str, current_user: UserResponse = Depends(Require
 
 @router.post("/call/{call_id}/decline")
 async def decline_call(call_id: str, current_user: UserResponse = Depends(RequireRole([UserRole.AGRONOMY_EXPERT, UserRole.ADMIN, UserRole.SUPER_ADMIN])), db = Depends(get_mongo_db)):
-    """Expert declines the call."""
+    """Expert declines call; sequentially forwards invitation to next expert in queue if available."""
     lookup = {"_id": ObjectId(call_id)} if ObjectId.is_valid(call_id) else {"$or": [{"_id": call_id}, {"id": call_id}]}
+    call = await db["active_calls"].find_one(lookup)
+    if not call:
+        raise HTTPException(status_code=404, detail="Call not found")
 
-    call = await db["active_calls"].find_one_and_update(
+    if call.get("status") == "calling" and len(call.get("expert_queue") or []) > int(call.get("queue_index", 0)) + 1:
+        adv = await _advance_call_queue(call, db, reason="declined")
+        return {"message": "Forwarded invitation to next available expert", **adv}
+
+    await db["active_calls"].update_one(
         lookup,
         {"$set": {
             "status": "declined",
@@ -793,16 +944,16 @@ async def decline_call(call_id: str, current_user: UserResponse = Depends(Requir
             "declined_at": datetime.now(timezone.utc)
         }}
     )
-    if call and call.get("room_name") in call_room_connections:
+    if call.get("room_name") in call_room_connections:
         for ws in list(call_room_connections[call["room_name"]]):
             try:
                 await ws.send_json({
                     "type": "call_declined",
-                    "reason": "Specialist is currently assisting another farmer."
+                    "reason": "All specialists are currently busy."
                 })
             except Exception:
                 pass
-    return {"message": "Call declined"}
+    return {"message": "Call declined", "advanced": False}
 
 @router.post("/call/{call_id}/complete")
 async def complete_call(call_id: str, current_user: UserResponse = Depends(RequireRole([UserRole.AGRONOMY_EXPERT, UserRole.ADMIN, UserRole.SUPER_ADMIN])), db = Depends(get_mongo_db)):
@@ -1048,6 +1199,26 @@ async def book_appointment(
     }
     res = await db["active_calls"].insert_one(apt_doc)
     call_id = str(res.inserted_id)
+    try:
+        from app.services.notification_service import send_notification
+        target_exp = str(expert_keys[0]) if expert_keys else str(apt_doc.get("expert_id") or "")
+        if target_exp:
+            await send_notification(
+                db,
+                target_exp,
+                category="consultation",
+                title_key="consultation.request.title",
+                body_key="consultation.request.body",
+                params={"farmer_name": apt_doc.get("farmer_name") or "Farmer", "topic": req.crop_issue or "Crop Issue"},
+                priority="high",
+                entity_id=call_id,
+                entity_type="consultation",
+                action_url="/expert-dashboard",
+                dedup_key=f"appt_new:{call_id}",
+                channels=["in_app", "push"],
+            )
+    except Exception:
+        pass
 
     # Notify expert via WebSocket
     notify_msg = {
@@ -1235,8 +1406,18 @@ async def update_expert_availability(req: ExpertAvailabilityUpdate, current_user
 
 
 @router.get("/farmer-crops/{farmer_id}")
-async def get_farmer_crops(farmer_id: str, current_user: UserResponse = Depends(RequireRole([UserRole.AGRONOMY_EXPERT, UserRole.ADMIN, UserRole.SUPER_ADMIN])), db = Depends(get_mongo_db)):
-    """Allows authorized agronomy experts to review farmer's uploaded crop diagnosis images and scan history."""
+async def get_farmer_crops(
+    farmer_id: str,
+    call_id: Optional[str] = None,
+    current_user: UserResponse = Depends(RequireRole([UserRole.AGRONOMY_EXPERT, UserRole.ADMIN, UserRole.SUPER_ADMIN])),
+    db = Depends(get_mongo_db)
+):
+    """Allows authorized agronomy experts to review farmer's shared diagnosis scans (consent-enforced)."""
+    if call_id and ObjectId.is_valid(call_id):
+        call_doc = await db["active_calls"].find_one({"_id": ObjectId(call_id)})
+        if call_doc and call_doc.get("consent_share_reports") is False:
+            return []
+
     cursor = db["disease_reports"].find({
         "$or": [{"user_id": str(farmer_id)}, {"user_id": str(farmer_id).replace("-", "")}]
     }).sort("created_at", -1).limit(20)
@@ -1255,3 +1436,21 @@ async def get_farmer_crops(farmer_id: str, current_user: UserResponse = Depends(
             "created_at": s.get("created_at", datetime.now(timezone.utc))
         })
     return result
+
+
+@router.get("/my-history")
+async def get_farmer_consultation_history(
+    current_user: UserResponse = Depends(get_current_user),
+    db = Depends(get_mongo_db),
+):
+    """Return past & missed consultations for the farmer along with scheduled appointments."""
+    uid = str(current_user.id)
+    calls = await db["active_calls"].find({"farmer_id": uid}).sort("created_at", -1).limit(25).to_list(length=25)
+    appts = await db["appointments"].find({"farmer_id": uid}).sort("created_at", -1).limit(25).to_list(length=25)
+    for c in calls:
+        c["id"] = str(c.pop("_id", c.get("id", "")))
+        if isinstance(c.get("created_at"), datetime):
+            c["created_at"] = c["created_at"].isoformat()
+    for a in appts:
+        a["id"] = str(a.pop("_id", a.get("id", "")))
+    return {"calls": calls, "appointments": appts}

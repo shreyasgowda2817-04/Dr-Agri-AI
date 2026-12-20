@@ -1,6 +1,5 @@
 import { useTranslation } from "react-i18next";
 import { useState, useEffect } from 'react';
-import ConfirmModal from '../components/ui/ConfirmModal';
 import { Package, AlertTriangle, CheckCircle, Store, TrendingUp, Edit2, MapPin, Plus, Trash2, IndianRupee, Activity, Clock } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import api from '../services/api';
@@ -60,7 +59,7 @@ const Inventory = () => {
     try {
       const res = await api.get('/inventory/stock');
       setInventory(res.data);
-    } catch (error) {
+    } catch {
       toast.error('Failed to load warehouse inventory.');
     } finally {
       setLoading(false);
@@ -95,7 +94,7 @@ const Inventory = () => {
 
       toast.success('Stock adjusted successfully!');
       setShowAdjustModal(false);
-    } catch (err) {
+    } catch {
       toast.error('Failed to adjust stock');
     }
   };
@@ -139,7 +138,7 @@ const Inventory = () => {
         name: '', category: 'Fertilizer', zone: 'Zone A',
         initial_stock: 0, threshold: 10, price_per_unit: 0.0
       });
-    } catch (err) {
+    } catch {
       toast.error('Failed to add new item');
     }
   };
@@ -166,7 +165,7 @@ const Inventory = () => {
       }, ...prev].slice(0, 50));
 
       toast.success(`${confirmModal.name} deleted successfully!`);
-    } catch (err) {
+    } catch {
       toast.error('Failed to delete item');
     }
   };
@@ -195,7 +194,7 @@ const Inventory = () => {
     <div className="max-w-7xl mx-auto py-4 sm:py-8 px-3 sm:px-6 lg:px-8 w-full min-w-0 overflow-hidden">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 sm:mb-8">
         <div>
-          <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-gray-900 flex items-center gap-2 sm:gap-3 tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 flex items-center gap-2 sm:gap-3 tracking-tight">
             <Store className="w-8 h-8 sm:w-10 sm:h-10 text-indigo-600 bg-indigo-100 p-1.5 sm:p-2 rounded-xl shrink-0" />
             <span className="truncate">{t("warehouse_supply_cha")}</span>
           </h1>

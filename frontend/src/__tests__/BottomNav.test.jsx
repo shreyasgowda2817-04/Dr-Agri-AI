@@ -17,25 +17,28 @@ describe('Mobile BottomNav Component', () => {
     expect(homeLink).toBeTruthy();
     expect(homeLink.getAttribute('href')).toBe('/dashboard');
 
-    // 2. My Farm -> /farm
-    const farmLink = screen.getByRole('link', { name: /My Farm/i });
-    expect(farmLink).toBeTruthy();
-    expect(farmLink.getAttribute('href')).toBe('/farm');
+    // 2. Crops -> /crops
+    const cropsLink = screen.getByRole('link', { name: /Crops/i });
+    expect(cropsLink).toBeTruthy();
+    expect(cropsLink.getAttribute('href')).toBe('/crops');
 
-    // 3. AI Scan -> /scan
-    const scanLink = screen.getByRole('link', { name: /AI Scan/i });
+    // 3. Scan -> /scan
+    const scanLink = screen.getByRole('link', { name: /Scan/i });
     expect(scanLink).toBeTruthy();
     expect(scanLink.getAttribute('href')).toBe('/scan');
 
-    // 4. Market -> /marketplace
+    // 4. Market -> /marketplace (consolidated primary Commerce & Insights entry)
     const marketLink = screen.getByRole('link', { name: /Market/i });
     expect(marketLink).toBeTruthy();
     expect(marketLink.getAttribute('href')).toBe('/marketplace');
 
-    // 5. Profile -> /settings
-    const profileLink = screen.getByRole('link', { name: /Profile/i });
-    expect(profileLink).toBeTruthy();
-    expect(profileLink.getAttribute('href')).toBe('/settings');
+    // Confirm redundant standalone /history bottom button is removed
+    expect(screen.queryByRole('link', { name: /History/i })).toBeNull();
+
+    // 5. More -> /more
+    const moreLink = screen.getByRole('link', { name: /More/i });
+    expect(moreLink).toBeTruthy();
+    expect(moreLink.getAttribute('href')).toBe('/more');
   });
 
   it('sets aria-current="page" on the active destination and highlights it', () => {
@@ -45,7 +48,7 @@ describe('Mobile BottomNav Component', () => {
       </MemoryRouter>
     );
 
-    const scanLink = screen.getByRole('link', { name: /AI Scan/i });
+    const scanLink = screen.getByRole('link', { name: /Scan/i });
     expect(scanLink.getAttribute('aria-current')).toBe('page');
 
     const homeLink = screen.getByRole('link', { name: /Home/i });

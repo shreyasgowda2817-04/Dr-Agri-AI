@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import React, { useState, useEffect } from 'react';
-import { Landmark, ArrowRight, ExternalLink } from 'lucide-react';
+import { Landmark, ExternalLink } from 'lucide-react';
 import api from '../services/api';
 
 const GovernmentSchemes = ({ user }) => {
@@ -69,13 +69,13 @@ const GovernmentSchemes = ({ user }) => {
                   <h4 className="font-bold text-gray-900 dark:text-white mb-1 group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">{scheme.title}</h4>
                   <p className="text-xs text-gray-500 dark:text-gray-400 mb-3 line-clamp-2">{scheme.description}</p>
                 </div>
-                <div className="flex items-center justify-between mt-2 pt-2 border-t border-gray-50 dark:border-gray-700">
-                  <span className="text-[10px] uppercase font-bold tracking-wider text-gray-400">{t("eligibility_")}{scheme.eligibility.substring(0, 20)}...</span>
+                <div className="flex items-start justify-between gap-3 mt-2 pt-2 border-t border-gray-50 dark:border-gray-700">
+                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400 leading-snug">{t("eligibility_")} {scheme.eligibility}</span>
                   <a 
                     href={scheme.apply_link} 
                     target="_blank" 
                     rel="noreferrer"
-                    className="flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400 hover:text-amber-700 transition"
+                    className="flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400 hover:text-amber-700 transition shrink-0"
                   >{t("apply")}<ExternalLink size={12} />
                   </a>
                 </div>

@@ -82,6 +82,19 @@ const cartSlice = createSlice({
     closeCart: (state) => {
       state.isOpen = false;
     }
+  },
+  extraReducers: (builder) => {
+    const clearOnLogout = (state) => {
+      state.items = [];
+      state.totalAmount = 0;
+      state.isOpen = false;
+      try {
+        localStorage.removeItem('agrivision_cart');
+      } catch {}
+    };
+    builder
+      .addCase('auth/logout', clearOnLogout)
+      .addCase('auth/logoutUser/fulfilled', clearOnLogout);
   }
 });
 

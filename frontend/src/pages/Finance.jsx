@@ -1,66 +1,196 @@
 import { useTranslation } from "react-i18next";
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import api from '../services/api';
 import { motion, AnimatePresence } from 'framer-motion';
-import { IndianRupee, TrendingUp, TrendingDown, Plus, Download, FileText, CalendarDays, Search } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, AreaChart, Area } from 'recharts';
+import { IndianRupee, TrendingUp, TrendingDown, Plus, Download, FileText, CalendarDays, Search, Upload, Target, Sprout } from 'lucide-react';
+import { XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area } from 'recharts';
 import { useSelector } from 'react-redux';
-import jsPDF from 'jspdf';
+import { toast } from 'react-toastify';
+import useQueryTab from '../hooks/useQueryTab';
+import PageTabBar from '../components/ui/PageTabBar';
 
 const Finance = () => {
   const { t } = useTranslation();
-  
 
+  const [activeTab, setActiveTab] = useQueryTab(['overview', 'income', 'expenses', 'reports'], 'overview');
   const [summary, setSummary] = useState(null);
+  const [farms, setFarms] = useState([]);
+  const [crops, setCrops] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
-  const [formData, setFormData] = useState({ type: 'expense', category: 'Seeds', amount: '', crop_name: '', description: '' });
+  const [formData, setFormData] = useState({
+    type: 'expense',
+    category: 'Seeds',
+    amount: '',
+    crop_name: '',
+    farm_id: '',
+    season: 'Kharif',
+    description: '',
+  });
   const [searchQuery, setSearchQuery] = useState('');
+  const [filterFarmId, setFilterFarmId] = useState('');
+  const [filterSeason, setFilterSeason] = useState('');
+  const [budgetTarget, setBudgetTarget] = useState(() => {
+    try {
+      return Number(localStorage.getItem('dr_agri_season_budget') || 25000);
+    } catch {
+      return 25000;
+    }
+  });
+  const [ocrLoading, setOcrLoading] = useState(false);
 
   const [generatingDossier, setGeneratingDossier] = useState(false);
-  const { user } = useSelector(state => state.auth);
+  const { user } = useSelector((state) => state.auth);
 
-  const fetchSummary = async () => {
-    
-
+  const fetchSummary = useCallback(async () => {
     try {
-      const res = await api.get('/finance/summary');
-      setSummary(res.data);
+      const params = {};
+      if (filterFarmId) params.farm_id = filterFarmId;
+      if (filterSeason) params.season = filterSeason;
+      const [sumRes, farmsRes, cropsRes] = await Promise.all([
+        api.get('/finance/summary', { params }),
+        api.get('/farms').catch(() => ({ data: [] })),
+        api.get('/crops').catch(() => ({ data: [] })),
+      ]);
+      setSummary(sumRes.data);
+      if (Array.isArray(farmsRes.data)) setFarms(farmsRes.data);
+      if (Array.isArray(cropsRes.data)) setCrops(cropsRes.data);
     } catch (error) {
-      console.error("Error fetching finance summary", error);
+      console.error('Error fetching finance summary', error);
     } finally {
       setLoading(false);
     }
-  };
+  }, [filterFarmId, filterSeason]);
 
   useEffect(() => {
     fetchSummary();
-  }, []);
+  }, [fetchSummary]);
+
+  const handleReceiptOcr = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setOcrLoading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await api.post('/finance/receipt-ocr', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      setFormData((prev) => ({
+        ...prev,
+        type: 'expense',
+        amount: res.data?.suggested_amount ? String(res.data.suggested_amount) : prev.amount,
+        category: res.data?.suggested_category || prev.category,
+        description: res.data?.suggested_description || prev.description,
+      }));
+      toast.success('Receipt parsed! Review the auto-filled values before saving.');
+    } catch {
+      toast.info('Could not auto-extract receipt amount; please enter manually.');
+    } finally {
+      setOcrLoading(false);
+      e.target.value = '';
+    }
+  };
 
   const handleSubmit = async (e) => {
-    
-
     e.preventDefault();
     try {
       if (formData.type === 'expense') {
         await api.post('/finance/expenses', {
           category: formData.category,
           amount: parseFloat(formData.amount),
-          description: formData.description
+          farm_id: formData.farm_id || undefined,
+          crop_name: formData.crop_name || undefined,
+          season: formData.season || undefined,
+          description: formData.description,
         });
       } else {
         await api.post('/finance/revenues', {
-          crop_name: formData.crop_name,
+          crop_name: formData.crop_name || 'Crop Sale',
           amount: parseFloat(formData.amount),
-          description: formData.description
+          farm_id: formData.farm_id || undefined,
+          season: formData.season || undefined,
+          description: formData.description,
         });
       }
       setShowModal(false);
       fetchSummary();
-      setFormData({ type: 'expense', category: 'Seeds', amount: '', crop_name: '', description: '' });
+      setFormData({ type: 'expense', category: 'Seeds', amount: '', crop_name: '', farm_id: '', season: 'Kharif', description: '' });
+      toast.success('Ledger entry saved!');
     } catch (error) {
-      console.error("Error saving log", error);
+      console.error('Error saving log', error);
+      toast.error('Failed to save entry.');
     }
+  };
+
+  const handleExportCsv = () => {
+    const rev = Number(summary?.total_revenue || 0).toFixed(2);
+    const exp = Number(summary?.total_expenses || 0).toFixed(2);
+    const bal = (Number(summary?.total_revenue || 0) - Number(summary?.total_expenses || 0)).toFixed(2);
+    const rows = [
+      ['Date', 'Type', 'Category/Crop', 'Season', 'Description', 'Amount (INR)'],
+      ...(summary?.transactions || []).map((tx) => [
+        tx.date ? new Date(tx.date).toLocaleDateString() : '',
+        tx.type,
+        tx.crop_name || tx.category || '',
+        tx.season || '',
+        (tx.description || '').replace(/,/g, ' '),
+        Number(tx.amount || 0).toFixed(2),
+      ]),
+      [],
+      ['SUMMARY TOTALS', '', '', '', 'Total Income (INR)', rev],
+      ['', '', '', '', 'Total Expenses (INR)', exp],
+      ['', '', '', '', 'Net Balance (INR)', bal],
+    ];
+    const csv = rows.map((r) => r.join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'DrAgri_Farm_Finance_Statement.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success('CSV/Excel statement downloaded!');
+  };
+
+  const handleExportFinancialPdf = () => {
+    const doc = new jsPDF();
+    const rev = Number(summary?.total_revenue || 0);
+    const exp = Number(summary?.total_expenses || 0);
+    const net = rev - exp;
+
+    doc.setFillColor(16, 61, 50);
+    doc.rect(0, 0, 210, 32, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(18);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Dr Agri AI — Farm Financial Statement', 15, 18);
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Generated: ${new Date().toLocaleDateString()}`, 15, 26);
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`Total Income: INR ${rev.toFixed(2)}`, 15, 48);
+    doc.text(`Total Expenses: INR ${exp.toFixed(2)}`, 15, 56);
+    doc.text(`Net Balance: INR ${net.toFixed(2)}`, 15, 64);
+
+    let y = 78;
+    doc.setFontSize(9);
+    (summary?.transactions || []).slice(0, 25).forEach((tx) => {
+      if (y > 275) {
+        doc.addPage();
+        y = 20;
+      }
+      doc.setFont('helvetica', 'normal');
+      const dStr = tx.date ? new Date(tx.date).toLocaleDateString() : '-';
+      doc.text(`${dStr} | ${tx.type} | ${tx.crop_name || tx.category} | INR ${Number(tx.amount || 0).toFixed(2)}`, 15, y);
+      y += 6;
+    });
+
+    doc.save('DrAgri_Financial_Statement.pdf');
+    toast.success('Financial statement PDF downloaded!');
   };
 
   const handleGenerateDossier = async () => {
@@ -305,10 +435,14 @@ const Finance = () => {
   );
 
   const transactions = summary?.transactions || [];
-  const filteredTransactions = transactions.filter(t => 
-    t.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (t.description && t.description.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  const filteredTransactions = transactions.filter((tx) => {
+    if (activeTab === 'income' && tx.type !== 'Revenue') return false;
+    if (activeTab === 'expenses' && tx.type === 'Revenue') return false;
+    return (
+      tx.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (tx.description && tx.description.toLowerCase().includes(searchQuery.toLowerCase()))
+    );
+  });
 
   // Transform data for beautiful area chart
   const profitData = [
@@ -323,53 +457,134 @@ const Finance = () => {
     <div className="w-full max-w-7xl mx-auto pb-8 sm:pb-12 overflow-hidden">
 
       {/* Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-6 sm:mb-8 gap-4">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-6 gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-gray-900 dark:text-white tracking-tight">{t("financial_ledger")}</h1>
-          <p className="text-emerald-600 dark:text-emerald-400 font-bold mt-1 uppercase tracking-widest text-xs">{t("enterprise_b2b_accou")}</p>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white tracking-tight">{t("financial_ledger")}</h1>
+          <p className="text-[#096B50] dark:text-[#D3F881] font-bold mt-1 uppercase tracking-widest text-xs">Plot, Crop & Seasonal P&L</p>
         </div>
-        <div className="flex gap-2 sm:gap-3 w-full md:w-auto">
-          <button 
+        <div className="flex flex-wrap gap-2 w-full md:w-auto">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="text-xs sm:text-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-white px-3.5 py-2.5 rounded-xl font-bold flex items-center gap-1.5 hover:border-[#096B50]"
+          >
+            <Download size={15} /> Excel / CSV
+          </button>
+          <button
+            type="button"
+            onClick={handleExportFinancialPdf}
+            className="text-xs sm:text-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-white px-3.5 py-2.5 rounded-xl font-bold flex items-center gap-1.5 hover:border-[#096B50]"
+          >
+            <FileText size={15} /> Statement PDF
+          </button>
+          <button
             onClick={handleGenerateDossier}
             disabled={generatingDossier}
-            className="flex-1 md:flex-none text-xs sm:text-sm bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-400 px-3 sm:px-5 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 sm:gap-2 hover:bg-emerald-200 dark:hover:bg-emerald-900/50 transition disabled:opacity-50"
+            className="text-xs sm:text-sm bg-[#096B50]/10 text-[#096B50] dark:text-[#D3F881] px-4 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 hover:bg-[#096B50]/20 transition disabled:opacity-50"
           >
-            {generatingDossier ? (
-              <span className="w-4 h-4 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin"></span>
-            ) : (
-              <FileText size={16} />
-            )}{t("download_report")}</button>
-          <button 
+            <FileText size={15} /> Loan Dossier
+          </button>
+          <button
             onClick={() => setShowModal(true)}
-            className="flex-1 md:flex-none text-xs sm:text-sm bg-gray-900 dark:bg-white text-white dark:text-gray-900 px-3 sm:px-5 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 sm:gap-2 hover:scale-[1.02] transition shadow-lg shadow-gray-900/20 dark:shadow-white/10"
+            className="text-xs sm:text-sm bg-[#096B50] text-white px-4 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 hover:bg-[#103D32] transition shadow-md"
           >
-            <Plus size={16} />{t("transaction")}</button>
+            <Plus size={16} />{t("transaction")}
+          </button>
+        </div>
+      </div>
+
+      {/* Internal Tabs */}
+      <PageTabBar
+        tabs={[
+          { id: 'overview', label: 'Overview', icon: IndianRupee },
+          { id: 'income', label: 'Income', icon: TrendingUp },
+          { id: 'expenses', label: 'Expenses', icon: TrendingDown },
+          { id: 'reports', label: 'Financial Reports', icon: FileText },
+        ]}
+        activeTab={activeTab}
+        onChange={setActiveTab}
+      />
+
+      {/* Filters & Season Budget Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6 bg-white dark:bg-gray-900 p-4 rounded-2xl border border-gray-200/70 dark:border-gray-800">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <select
+            value={filterFarmId}
+            onChange={(e) => setFilterFarmId(e.target.value)}
+            aria-label="Filter finances by plot"
+            className="bg-[#F7F9F4] dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-xs font-bold"
+          >
+            <option value="">All Farm Plots</option>
+            {farms.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          </select>
+          <select
+            value={filterSeason}
+            onChange={(e) => setFilterSeason(e.target.value)}
+            aria-label="Filter finances by season"
+            className="bg-[#F7F9F4] dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-xs font-bold"
+          >
+            <option value="">All Seasons</option>
+            <option value="Kharif">Kharif</option>
+            <option value="Rabi">Rabi</option>
+            <option value="Zaid">Zaid</option>
+          </select>
+        </div>
+
+        <div className="flex items-center gap-2 text-xs font-bold">
+          <Target size={15} className="text-[#096B50]" />
+          <span>Season Budget Limit: ₹</span>
+          <input
+            type="number"
+            value={budgetTarget}
+            onChange={(e) => {
+              const v = Number(e.target.value || 0);
+              setBudgetTarget(v);
+              try { localStorage.setItem('dr_agri_season_budget', String(v)); } catch {}
+            }}
+            className="w-24 bg-[#F7F9F4] dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-2 py-1 text-xs font-bold"
+          />
+          <span className={(summary?.total_expenses || 0) > budgetTarget ? 'text-rose-600' : 'text-[#096B50]'}>
+            ({budgetTarget > 0 ? `${Math.min(100, Math.round(((summary?.total_expenses || 0) / budgetTarget) * 100))}% used` : '0%'})
+          </span>
         </div>
       </div>
 
       {/* Stats row */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6 mb-6 sm:mb-8">
-        <StatCard 
-          icon={<TrendingDown className="w-5 h-5 sm:w-6 sm:h-6 text-red-500" />} 
-          title={t("operating_expenses")} 
-          value={`₹${summary?.total_expenses?.toFixed(2) || '0.00'}`} 
-          color="red" 
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 mb-6 sm:mb-8">
+        <StatCard
+          icon={<TrendingDown className="w-5 h-5 text-red-500" />}
+          title={t("operating_expenses")}
+          value={`₹${Number(summary?.total_expenses || 0).toFixed(2)}`}
+          color="red"
         />
-        <StatCard 
-          icon={<TrendingUp className="w-5 h-5 sm:w-6 sm:h-6 text-emerald-500" />} 
-          title={t("gross_revenue")} 
-          value={`₹${summary?.total_revenue?.toFixed(2) || '0.00'}`} 
-          color="emerald" 
+        <StatCard
+          icon={<TrendingUp className="w-5 h-5 text-emerald-500" />}
+          title={t("gross_revenue")}
+          value={`₹${Number(summary?.total_revenue || 0).toFixed(2)}`}
+          color="emerald"
         />
-        <StatCard 
-          icon={<IndianRupee className="w-5 h-5 sm:w-6 sm:h-6 text-blue-500" />} 
-          title={t("net_profit_ytd")} 
-          value={`₹${summary?.net_profit?.toFixed(2) || '0.00'}`} 
-          color={summary?.net_profit >= 0 ? "blue" : "red"} 
+        <StatCard
+          icon={<IndianRupee className="w-5 h-5 text-blue-500" />}
+          title="Net Balance"
+          value={`₹${Number(summary?.net_profit || 0).toFixed(2)}`}
+          color={summary?.net_profit >= 0 ? "blue" : "red"}
+        />
+        <StatCard
+          icon={<Sprout className="w-5 h-5 text-[#096B50]" />}
+          title="Cost Per Acre"
+          value={summary?.cost_per_acre != null ? `₹${summary.cost_per_acre}` : 'Add Plot Acres'}
+          color="emerald"
+        />
+        <StatCard
+          icon={<TrendingUp className="w-5 h-5 text-purple-500" />}
+          title="ROI"
+          value={summary?.roi_percent != null ? `${summary.roi_percent}%` : '—'}
+          color="purple"
         />
       </div>
 
       {/* Chart Row */}
+      {activeTab === 'overview' && (
       <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 md:p-8 shadow-sm border border-gray-100 dark:border-gray-800 mb-8">
         <h2 className="text-xl font-black text-gray-900 dark:text-white mb-6">{t("profitability_trend")}</h2>
         <div className="h-72 w-full">
@@ -393,8 +608,40 @@ const Finance = () => {
           </ResponsiveContainer>
         </div>
       </div>
+      )}
 
-      {/* Ledger Table */}
+      {activeTab === 'reports' ? (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+          <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 border border-gray-200/80 dark:border-gray-800 shadow-sm flex flex-col justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-extrabold text-gray-900 dark:text-white">Monthly Ledger CSV</h3>
+              <p className="text-xs text-gray-500 mt-1">Export authorized income and expense transactions for spreadsheets.</p>
+            </div>
+            <button type="button" onClick={handleExportCsv} className="w-full py-2.5 rounded-xl bg-gray-900 dark:bg-[#096B50] text-white text-xs font-bold flex items-center justify-center gap-2">
+              <Download size={14} /> Download CSV ({transactions.length})
+            </button>
+          </div>
+          <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 border border-gray-200/80 dark:border-gray-800 shadow-sm flex flex-col justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-extrabold text-gray-900 dark:text-white">Financial Statement PDF</h3>
+              <p className="text-xs text-gray-500 mt-1">Generate a formatted summary statement with expenses, revenue, and net profit.</p>
+            </div>
+            <button type="button" onClick={handleExportFinancialPdf} className="w-full py-2.5 rounded-xl bg-[#096B50] text-white text-xs font-bold flex items-center justify-center gap-2">
+              <FileText size={14} /> Export Statement PDF
+            </button>
+          </div>
+          <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 border border-gray-200/80 dark:border-gray-800 shadow-sm flex flex-col justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-extrabold text-gray-900 dark:text-white">Agri-Credit Loan Dossier</h3>
+              <p className="text-xs text-gray-500 mt-1">Certified PDF summarizing farm acreage, health score, and financial stability.</p>
+            </div>
+            <button type="button" onClick={handleGenerateDossier} disabled={generatingDossier} className="w-full py-2.5 rounded-xl bg-[#103D32] text-[#D3F881] text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50">
+              <FileText size={14} /> {generatingDossier ? 'Generating...' : 'Generate Loan Dossier'}
+            </button>
+          </div>
+        </div>
+      ) : (
+      /* Ledger Table */
       <div className="bg-white dark:bg-gray-900 rounded-3xl shadow-sm border border-gray-100 dark:border-gray-800 overflow-hidden">
         <div className="p-6 md:p-8 border-b border-gray-100 dark:border-gray-800 flex flex-col sm:flex-row justify-between items-center gap-4">
           <h2 className="text-xl font-black text-gray-900 dark:text-white flex items-center gap-2">
@@ -473,6 +720,7 @@ const Finance = () => {
           </table>
         </div>
       </div>
+      )}
 
       {/* Transaction Modal */}
       <AnimatePresence>
@@ -484,19 +732,70 @@ const Finance = () => {
               exit={{ opacity: 0, y: 20, scale: 0.95 }}
               className="bg-white dark:bg-gray-900 rounded-3xl p-8 max-w-md w-full shadow-2xl border border-gray-100 dark:border-gray-800"
             >
-              <h2 className="text-2xl font-black text-gray-900 dark:text-white mb-6">{t("log_transaction")}</h2>
-              <form onSubmit={handleSubmit} className="space-y-5">
+              <h2 className="text-2xl font-black text-gray-900 dark:text-white mb-4">{t("log_transaction")}</h2>
+
+              {/* Receipt OCR Upload Helper */}
+              <label className="mb-4 flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F7F9F4] dark:bg-gray-800 border border-dashed border-[#096B50]/40 cursor-pointer">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#096B50] dark:text-[#D3F881]">
+                  <Upload size={15} />
+                  <span>{ocrLoading ? 'Scanning receipt...' : 'Upload Receipt Photo (Auto-fill OCR)'}</span>
+                </div>
+                <input type="file" accept="image/*" className="hidden" onChange={handleReceiptOcr} />
+              </label>
+
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Plot (optional)</label>
+                    <select
+                      value={formData.farm_id}
+                      onChange={(e) => setFormData({ ...formData, farm_id: e.target.value })}
+                      className="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded-xl p-2.5 text-xs font-medium"
+                    >
+                      <option value="">General Farm</option>
+                      {farms.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Season</label>
+                    <select
+                      value={formData.season}
+                      onChange={(e) => setFormData({ ...formData, season: e.target.value })}
+                      className="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded-xl p-2.5 text-xs font-medium"
+                    >
+                      <option value="Kharif">Kharif</option>
+                      <option value="Rabi">Rabi</option>
+                      <option value="Zaid">Zaid</option>
+                      <option value="Annual">Annual</option>
+                    </select>
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-2">{t("entry_type")}</label>
-                  <select 
+                  <select
                     className="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded-xl p-3 text-sm font-medium text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     value={formData.type}
-                    onChange={(e) => setFormData({...formData, type: e.target.value})}
+                    onChange={(e) => setFormData({ ...formData, type: e.target.value })}
                   >
                     <option value="expense">{t("operating_expense")}</option>
                     <option value="revenue">{t("b2b_revenue__crop_sa")}</option>
                   </select>
                 </div>
+
+                {formData.type === 'expense' && crops.length > 0 && (
+                  <div>
+                    <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Crop (optional)</label>
+                    <select
+                      value={formData.crop_name}
+                      onChange={(e) => setFormData({ ...formData, crop_name: e.target.value })}
+                      className="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded-xl p-2.5 text-xs font-medium"
+                    >
+                      <option value="">All / Shared Inputs</option>
+                      {crops.map((c) => <option key={c.id} value={c.crop_name}>{c.crop_name}</option>)}
+                    </select>
+                  </div>
+                )}
 
                 {formData.type === 'expense' ? (
                   <div>

@@ -68,33 +68,41 @@ async def upload_drone_scan(
         
     db = get_db()
     
-    # Run ML Inference to detect real disease!
+    # Run ML Inference honestly (never turn unavailable analysis into 98% healthy!)
     try:
         prediction_result = predict_image(file_bytes)
-        detected_disease = prediction_result.get("disease_name", "Unknown")
-        severity = prediction_result.get("severity", "unknown")
+        raw_status = str(prediction_result.get("status") or "").lower()
+        if raw_status in ("service_unavailable", "unsupported_image", "uncertain_crop"):
+            detected_disease = None
+            severity = None
+        else:
+            diag = prediction_result.get("diagnosis") or {}
+            detected_disease = diag.get("disease_name") or prediction_result.get("disease_name")
+            severity = str(diag.get("severity") or prediction_result.get("severity") or "").lower() or None
     except Exception as e:
         print(f"ML Inference Failed: {e}")
-        detected_disease = "Analysis Failed"
-        severity = "unknown"
-        
-    # True calculation of health score based entirely on disease severity
-    if severity == "high":
+        detected_disease = None
+        severity = None
+
+    # Only compute health score from validated severity
+    if severity in ("high", "critical", "severe"):
         health_score = 35.0
-    elif severity == "medium":
+    elif severity in ("medium", "moderate"):
         health_score = 65.0
-    elif severity == "low":
+    elif severity in ("low", "mild"):
         health_score = 85.0
-    else: # healthy
+    elif detected_disease and "healthy" in detected_disease.lower():
         health_score = 98.0
-        
+    else:
+        health_score = None
+
     scan_data = {
         "user_id": str(current_user.id),
         "farm_id": farm_id,
         "image_url": image_url,
-        "health_score": round(health_score, 1),
-        "detected_disease": detected_disease,
-        "severity": severity,
+        "health_score": round(health_score, 1) if health_score is not None else None,
+        "detected_disease": detected_disease or "Analysis unavailable",
+        "severity": severity or "Unconfirmed",
         "created_at": datetime.now(timezone.utc)
     }
     
@@ -121,35 +129,19 @@ async def get_recovery_timeline(farm_id: str, current_user: UserResponse = Depen
 @router.websocket("/stream/{farm_id}")
 async def drone_stream(websocket: WebSocket, farm_id: str):
     """
-    Real-time WebSocket stream simulating a drone flight sequence over a farm.
-    In a real hardware integration, this receives live telemetry from the UAV.
+    Honest telemetry status socket: automated UAV flight hardware SDK is not connected.
+    Rejects simulated flight sequences and directs uploads to POST /drones/upload.
     """
     await websocket.accept()
     try:
-        # Step 0: Uplink
-        await websocket.send_json({"step": 0, "logs": ["> Initializing Ag-Drone connection..."]})
-        await asyncio.sleep(1.2)
-        
-        # Step 1: Takeoff
-        await websocket.send_json({"step": 1, "logs": ["> Satellite uplink established.", "> Requesting takeoff clearance..."]})
-        await asyncio.sleep(1.5)
-        
-        # Step 2: Ascending
-        await websocket.send_json({"step": 2, "logs": ["> CLEARANCE GRANTED.", "> Ascending to 120m operational altitude..."]})
-        await asyncio.sleep(1.5)
-        
-        # Step 3: Scanning
-        await websocket.send_json({"step": 3, "logs": ["> Altitude reached.", "> Initiating multispectral raster scan pattern..."]})
-        await asyncio.sleep(2.0)
-        
-        # Step 4: Processing
-        await websocket.send_json({"step": 4, "logs": ["> Scan complete.", "> Transmitting NDVI telemetry to base station..."]})
-        
-        # Wait for the frontend to upload the file to /upload and close connection
-        while True:
-            data = await websocket.receive_text()
-            if data == "close":
-                break
-            
+        await websocket.send_json({
+            "error": "HARDWARE_NOT_CONNECTED",
+            "farm_id": farm_id,
+            "logs": [
+                "Live UAV hardware SDK is not connected in this environment.",
+                "Use direct field photo upload (POST /api/v1/drones/upload) for real crop scan scoring.",
+            ],
+        })
+        await websocket.close(code=1000)
     except WebSocketDisconnect:
-        print(f"Drone stream disconnected for farm {farm_id}")
+        pass

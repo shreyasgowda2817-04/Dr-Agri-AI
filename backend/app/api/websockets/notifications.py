@@ -14,12 +14,15 @@ class ConnectionManager:
     def __init__(self):
         # Maps user_id to a list of active WebSocket connections
         self.active_connections: Dict[str, List[WebSocket]] = {}
+        self.user_roles: Dict[str, str] = {}
 
-    async def connect(self, websocket: WebSocket, user_id: str):
+    async def connect(self, websocket: WebSocket, user_id: str, role: Optional[str] = None):
         if user_id not in self.active_connections:
             self.active_connections[user_id] = []
         if websocket not in self.active_connections[user_id]:
             self.active_connections[user_id].append(websocket)
+        if role:
+            self.user_roles[user_id] = str(role).upper()
         logger.info(f"User {user_id} connected. Active connections: {len(self.active_connections[user_id])}")
 
     def disconnect(self, websocket: WebSocket, user_id: str):
@@ -28,6 +31,7 @@ class ConnectionManager:
                 self.active_connections[user_id].remove(websocket)
             if not self.active_connections[user_id]:
                 del self.active_connections[user_id]
+                self.user_roles.pop(user_id, None)
         logger.info(f"User {user_id} disconnected.")
 
     async def send_personal_message(self, message: dict, user_id: str):
@@ -37,6 +41,12 @@ class ConnectionManager:
                     await connection.send_json(message)
                 except Exception as e:
                     logger.warning(f"Error sending message to {user_id}: {e}")
+
+    async def send_to_admins(self, message: dict, exclude_user_ids=None):
+        excluded = set(exclude_user_ids or ())
+        for uid, role in list(self.user_roles.items()):
+            if role in {"ADMIN", "SUPER_ADMIN", "WAREHOUSE_MANAGER"} and uid not in excluded:
+                await self.send_personal_message(message, uid)
 
     async def broadcast(self, message: dict):
         for user_id, connections in list(self.active_connections.items()):
@@ -48,17 +58,22 @@ class ConnectionManager:
 
 manager = ConnectionManager()
 
-def verify_ws_token(token: Optional[str]) -> Optional[str]:
-    """Verify JWT for WebSocket connection and return user_id"""
+def verify_ws_token_with_role(token: Optional[str]):
+    """Verify JWT for WebSocket connection and return (user_id, role)."""
     if not token:
-        return None
+        return None, None
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[ALGORITHM])
-        user_id: str = payload.get("sub")
-        return user_id
+        return payload.get("sub"), payload.get("role")
     except Exception as e:
         logger.warning(f"WebSocket token validation error: {e}")
-        return None
+        return None, None
+
+
+def verify_ws_token(token: Optional[str]) -> Optional[str]:
+    """Verify JWT for WebSocket connection and return user_id"""
+    uid, _ = verify_ws_token_with_role(token)
+    return uid
 
 async def handle_notification_ws(
     websocket: WebSocket,
@@ -68,13 +83,10 @@ async def handle_notification_ws(
     """Unified handler for all notification WebSocket connection routes."""
     await websocket.accept()
 
-    # Resolve user_id from token or path parameter
-    resolved_user_id = None
-    if token:
-        resolved_user_id = verify_ws_token(token)
-
-    if not resolved_user_id and user_id:
-        resolved_user_id = str(user_id)
+    # Strictly verify JWT token; never trust unauthenticated path user_id
+    resolved_user_id, resolved_role = verify_ws_token_with_role(token) if token else (None, None)
+    if resolved_user_id and user_id and str(resolved_user_id) != str(user_id):
+        resolved_user_id = None
 
     if not resolved_user_id:
         try:
@@ -84,7 +96,19 @@ async def handle_notification_ws(
             pass
         return
 
-    await manager.connect(websocket, resolved_user_id)
+    # Always resolve live role from MongoDB so admin/partner revocations apply immediately
+    if not resolved_role:
+        try:
+            from app.core.database import get_mongo_db
+            db = get_mongo_db()
+            if db is not None:
+                user_doc = await db["users"].find_one({"id": str(resolved_user_id)})
+                if user_doc:
+                    resolved_role = user_doc.get("role")
+        except Exception:
+            pass
+
+    await manager.connect(websocket, resolved_user_id, role=resolved_role)
     try:
         # Welcome message
         await websocket.send_json({
@@ -115,12 +139,4 @@ async def ws_notifications_user(websocket: WebSocket, user_id: str, token: Optio
 
 @router.websocket("/api/v1/notifications/ws/{user_id}")
 async def ws_api_v1_notifications_user(websocket: WebSocket, user_id: str, token: Optional[str] = Query(None)):
-    await handle_notification_ws(websocket, user_id=user_id, token=token)
-
-@router.websocket("/notifications/ws/{user_id}")
-async def ws_notifications_alias(websocket: WebSocket, user_id: str, token: Optional[str] = Query(None)):
-    await handle_notification_ws(websocket, user_id=user_id, token=token)
-
-@router.websocket("/ws/{user_id}")
-async def ws_shorthand(websocket: WebSocket, user_id: str, token: Optional[str] = Query(None)):
     await handle_notification_ws(websocket, user_id=user_id, token=token)

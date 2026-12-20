@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { MessageSquare, PlusCircle, AlertCircle, CheckCircle, Clock, Send, ChevronLeft } from 'lucide-react';
+import {motion} from 'framer-motion';
+import {MessageSquare, PlusCircle, CheckCircle, Clock, Send, ChevronLeft} from 'lucide-react';
 import api from '../services/api';
 import { toast } from 'react-toastify';
 import { useSelector } from 'react-redux';
@@ -30,7 +30,7 @@ const Support = () => {
     try {
       const res = await api.get('/support/');
       setTickets(res.data);
-    } catch (err) {
+    } catch {
       toast.error('Failed to load tickets');
     } finally {
       setLoading(false);
@@ -56,7 +56,7 @@ const Support = () => {
       setSubject('');
       setDescription('');
       toast.success("Support ticket raised successfully!");
-    } catch (err) {
+    } catch {
       toast.error("Failed to create ticket.");
     }
   };
@@ -84,7 +84,7 @@ const Support = () => {
       } : t));
       
       setReplyMessage('');
-    } catch (err) {
+    } catch {
       toast.error("Failed to send message.");
     }
   };
@@ -97,7 +97,7 @@ const Support = () => {
       setActiveTicket({ ...activeTicket, status });
       setTickets(tickets.map(t => t.id === activeTicket.id ? { ...t, status } : t));
       toast.success(`Ticket marked as ${status}`);
-    } catch (err) {
+    } catch {
       toast.error("Failed to update status");
     }
   };

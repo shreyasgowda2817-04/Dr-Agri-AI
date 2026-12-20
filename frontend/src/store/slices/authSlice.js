@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import axios from 'axios';
 import api from '../../services/api';
+import { clearFetchCache } from '../../hooks/useFetchWithCache';
 
 const API_URL = import.meta.env.VITE_API_URL || 'https://dr-agri-ai.onrender.com/api/v1';
 
@@ -10,7 +11,7 @@ const getStoredItem = (key) => {
     if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.getItem === 'function') {
       return window.localStorage.getItem(key);
     }
-  } catch (e) {}
+  } catch {}
   return null;
 };
 
@@ -19,7 +20,7 @@ const setStoredItem = (key, val) => {
     if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.setItem === 'function') {
       window.localStorage.setItem(key, val);
     }
-  } catch (e) {}
+  } catch {}
 };
 
 const removeStoredItem = (key) => {
@@ -27,7 +28,7 @@ const removeStoredItem = (key) => {
     if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.removeItem === 'function') {
       window.localStorage.removeItem(key);
     }
-  } catch (e) {}
+  } catch {}
 };
 
 // Check if a JWT token is expired using local client timestamp with a 10s grace buffer
@@ -47,7 +48,7 @@ export const isTokenExpired = (token) => {
     const { exp } = JSON.parse(jsonPayload);
     if (!exp) return false;
     return Date.now() >= (exp * 1000) - 10000;
-  } catch (e) {
+  } catch {
     return false; // If unable to decode locally, let server validate
   }
 };
@@ -79,7 +80,7 @@ export const restoreSession = createAsyncThunk(
           let cachedUser = null;
           try {
             cachedUser = cachedUserStr ? JSON.parse(cachedUserStr) : null;
-          } catch (e) {}
+          } catch {}
           return { user: cachedUser, token, refreshToken, isOffline: true };
         }
         // 401 error indicates access token expired/invalid, proceed to refresh step
@@ -120,7 +121,7 @@ export const restoreSession = createAsyncThunk(
         let cachedUser = null;
         try {
           cachedUser = cachedUserStr ? JSON.parse(cachedUserStr) : null;
-        } catch (e) {}
+        } catch {}
         if (cachedUser || token || refreshToken) {
           return { user: cachedUser, token, refreshToken, isOffline: true };
         }
@@ -134,11 +135,12 @@ export const restoreSession = createAsyncThunk(
     }
   },
   {
-    condition: (_, { getState }) => {
-      const { auth } = getState();
-      if (auth && auth.isRestoring) {
-        return false;
-      }
+    condition: (arg, { getState }) => {
+      const { auth } = getState() || {};
+      if (!auth) return true;
+      if (auth.isRestoring) return false;
+      if (auth.hasResolvedInitialAuth && !arg?.force) return false;
+      return true;
     }
   }
 );
@@ -155,6 +157,15 @@ export const fetchUser = createAsyncThunk(
       return response.data;
     } catch (error) {
       return rejectWithValue(error.response?.data?.detail || 'Session expired');
+    }
+  },
+  {
+    condition: (_, { getState }) => {
+      const { auth } = getState() || {};
+      if (auth && auth.isFetchingUser) {
+        return false;
+      }
+      return true;
     }
   }
 );
@@ -176,9 +187,26 @@ export const logoutUser = createAsyncThunk(
     } catch (err) {
       console.warn("Server logout request error:", err);
     } finally {
+      try {
+        const { unregisterBrowserPushOnLogout } = await import('../../services/pushService');
+        await unregisterBrowserPushOnLogout();
+      } catch {}
+      try {
+        const { resetNotifications } = await import('./notificationSlice');
+        dispatch(resetNotifications());
+      } catch {}
+      clearFetchCache();
       removeStoredItem('token');
       removeStoredItem('refreshToken');
       removeStoredItem('user');
+      removeStoredItem('dr_agri_delivery_address');
+      removeStoredItem('agrivision_cart');
+      removeStoredItem('notificationsClearedAt');
+      try {
+        if (typeof window !== 'undefined' && window.sessionStorage) {
+          window.sessionStorage.removeItem('post_auth_redirect');
+        }
+      } catch {}
       dispatch(authSlice.actions.logout());
     }
   }
@@ -190,7 +218,7 @@ const savedUserStr = getStoredItem('user');
 let savedUser = null;
 try {
   savedUser = savedUserStr ? JSON.parse(savedUserStr) : null;
-} catch (e) {
+} catch {
   savedUser = null;
 }
 
@@ -199,8 +227,10 @@ const initialState = {
   token: savedToken,
   refreshToken: savedRefreshToken,
   isAuthenticated: !!(savedToken || savedRefreshToken),
-  isInitializing: true, // Application starts in initializing state until session check finishes
-  authLoading: true,    // Alias for isInitializing as required by prompt
+  isInitializing: true, // Application starts in initializing state until initial session check finishes
+  authLoading: true,    // Alias for isInitializing during initial boot
+  hasResolvedInitialAuth: false, // Prevents full-screen "Verifying session..." from ever re-appearing on route navigation
+  isFetchingUser: false,
   loading: false,       // Non-blocking: background session restoration
   isRestoring: false,
   error: null,
@@ -233,19 +263,32 @@ const authSlice = createSlice({
       }
       state.isInitializing = false;
       state.authLoading = false;
+      state.hasResolvedInitialAuth = true;
       state.loading = false;
       state.error = null;
     },
     logout: (state) => {
+      clearFetchCache();
       removeStoredItem('token');
       removeStoredItem('refreshToken');
       removeStoredItem('user');
+      removeStoredItem('dr_agri_delivery_address');
+      removeStoredItem('agrivision_cart');
+      removeStoredItem('notificationsClearedAt');
+      try {
+        if (typeof window !== 'undefined' && window.sessionStorage) {
+          window.sessionStorage.removeItem('post_auth_redirect');
+        }
+      } catch {}
       state.user = null;
       state.token = null;
       state.refreshToken = null;
       state.isAuthenticated = false;
       state.isInitializing = false;
       state.authLoading = false;
+      state.hasResolvedInitialAuth = true;
+      state.isRestoring = false;
+      state.isFetchingUser = false;
       state.loading = false;
       state.error = null;
     },
@@ -265,7 +308,18 @@ const authSlice = createSlice({
       state.isAuthenticated = true;
       state.isInitializing = false;
       state.authLoading = false;
+      state.hasResolvedInitialAuth = true;
       state.loading = false;
+    },
+    tokenRefreshedFromInterceptor: (state, action) => {
+      const payload = action.payload || {};
+      if (payload.token) state.token = payload.token;
+      if (payload.refreshToken) state.refreshToken = payload.refreshToken;
+      if (payload.user) state.user = payload.user;
+      state.isAuthenticated = true;
+      state.hasResolvedInitialAuth = true;
+      state.isInitializing = false;
+      state.authLoading = false;
     },
     setUser: (state, action) => {
       state.user = action.payload;
@@ -276,11 +330,13 @@ const authSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
-      // restoreSession runs seamlessly with explicit initialization tracking
+      // restoreSession runs once at initial startup without re-blocking navigation afterwards
       .addCase(restoreSession.pending, (state) => {
         state.isRestoring = true;
-        state.isInitializing = true;
-        state.authLoading = true;
+        if (!state.hasResolvedInitialAuth) {
+          state.isInitializing = true;
+          state.authLoading = true;
+        }
       })
       .addCase(restoreSession.fulfilled, (state, action) => {
         state.user = action.payload.user;
@@ -295,10 +351,12 @@ const authSlice = createSlice({
         state.isRestoring = false;
         state.isInitializing = false;
         state.authLoading = false;
+        state.hasResolvedInitialAuth = true;
         state.loading = false;
         state.error = null;
       })
       .addCase(restoreSession.rejected, (state) => {
+        clearFetchCache();
         state.user = null;
         state.token = null;
         state.refreshToken = null;
@@ -306,29 +364,40 @@ const authSlice = createSlice({
         state.isRestoring = false;
         state.isInitializing = false;
         state.authLoading = false;
+        state.hasResolvedInitialAuth = true;
         state.loading = false;
         removeStoredItem('token');
         removeStoredItem('refreshToken');
         removeStoredItem('user');
+        removeStoredItem('dr_agri_delivery_address');
+        removeStoredItem('agrivision_cart');
+        removeStoredItem('notificationsClearedAt');
       })
-      // fetchUser
+      // fetchUser runs silently in the background without triggering global auth loading screens
+      .addCase(fetchUser.pending, (state) => {
+        state.isFetchingUser = true;
+      })
       .addCase(fetchUser.fulfilled, (state, action) => {
         state.user = action.payload;
         if (action.payload) {
           setStoredItem('user', JSON.stringify(action.payload));
         }
         state.isAuthenticated = true;
+        state.isFetchingUser = false;
         state.isInitializing = false;
         state.authLoading = false;
+        state.hasResolvedInitialAuth = true;
         state.loading = false;
       })
       .addCase(fetchUser.rejected, (state) => {
+        state.isFetchingUser = false;
         state.isInitializing = false;
         state.authLoading = false;
+        state.hasResolvedInitialAuth = true;
         state.loading = false;
       });
   },
 });
 
-export const { loginSuccess, logout, setTokenFromOAuth, setUser } = authSlice.actions;
+export const { loginSuccess, logout, setTokenFromOAuth, tokenRefreshedFromInterceptor, setUser } = authSlice.actions;
 export default authSlice.reducer;

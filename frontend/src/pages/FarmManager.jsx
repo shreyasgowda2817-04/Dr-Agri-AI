@@ -1,9 +1,9 @@
 import { useTranslation } from "react-i18next";
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import ConfirmModal from '../components/ui/ConfirmModal';
 import { motion, AnimatePresence } from 'framer-motion';
-import { MapPin, Plus, Trash2, Edit3, Leaf, Droplets, Layers, Navigation, X, ChevronRight, Tractor, Target } from 'lucide-react';
-import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
+import {MapPin, Plus, Trash2, Edit3, Navigation, X, ChevronRight, Tractor, Target} from 'lucide-react';
+import { MapContainer, TileLayer, Marker, Popup, Polygon, useMap, useMapEvents } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import api from '../services/api';
@@ -24,7 +24,18 @@ const IRRIGATION_TYPES = ['Drip Irrigation', 'Sprinkler', 'Flood / Furrow', 'Man
 
 const EMPTY_FORM = {
   name: '', area_acres: '', crop: '', status: 'Active',
-  location_name: '', latitude: '', longitude: '', soil_type: '', water_source: '', irrigation_type: '', description: ''
+  location_name: '', latitude: '', longitude: '', soil_type: '', water_source: '', irrigation_type: '', description: '', boundary_points: null
+};
+
+const BoundaryClickHandler = ({ enabled, onAddPoint }) => {
+  useMapEvents({
+    click(e) {
+      if (enabled && e?.latlng) {
+        onAddPoint([Number(e.latlng.lat.toFixed(6)), Number(e.latlng.lng.toFixed(6))]);
+      }
+    },
+  });
+  return null;
 };
 
 // Component to programmatically fly to location
@@ -39,7 +50,7 @@ const MapController = ({ center }) => {
   return null;
 };
 
-const FarmManager = () => {
+const FarmManager = ({ embedded = false }) => {
   const { t } = useTranslation();
   
 
@@ -52,6 +63,39 @@ const FarmManager = () => {
   const [confirmModal, setConfirmModal] = useState({ isOpen: false, id: null });
   const [locating, setLocating] = useState(false);
   const [activeCenter, setActiveCenter] = useState([20.5937, 78.9629]); // Default to India center
+  const [tracingFarm, setTracingFarm] = useState(null);
+  const [draftBoundary, setDraftBoundary] = useState([]);
+
+  const handleSaveBoundary = async () => {
+    if (!tracingFarm) return;
+    if (draftBoundary.length < 3) {
+      toast.info('Tap at least 3 corner points on the map to outline your plot boundary.');
+      return;
+    }
+    try {
+      const payload = {
+        name: tracingFarm.name,
+        area_acres: Number(tracingFarm.area_acres || 1),
+        crop: tracingFarm.crop || 'Mixed',
+        status: tracingFarm.status || 'Active',
+        location_name: tracingFarm.location_name,
+        latitude: tracingFarm.latitude,
+        longitude: tracingFarm.longitude,
+        soil_type: tracingFarm.soil_type,
+        water_source: tracingFarm.water_source,
+        irrigation_type: tracingFarm.irrigation_type,
+        description: tracingFarm.description,
+        boundary_points: draftBoundary,
+      };
+      const res = await api.put(`/farms/${tracingFarm.id}`, payload);
+      setFarms((prev) => prev.map((f) => (f.id === tracingFarm.id ? res.data : f)));
+      toast.success(`Boundary saved for ${tracingFarm.name} (${draftBoundary.length} vertices).`);
+      setTracingFarm(null);
+      setDraftBoundary([]);
+    } catch {
+      toast.error('Failed to save plot boundary.');
+    }
+  };
 
   useEffect(() => { fetchFarms(); }, []);
 
@@ -68,7 +112,7 @@ const FarmManager = () => {
           setActiveCenter([parseFloat(validFarm.latitude), parseFloat(validFarm.longitude)]);
         }
       }
-    } catch (err) {
+    } catch {
       toast.error('Failed to load farms');
     } finally {
       setLoading(false);
@@ -99,6 +143,7 @@ const FarmManager = () => {
       water_source: farm.water_source || '',
       irrigation_type: farm.irrigation_type || '',
       description: farm.description || '',
+      boundary_points: farm.boundary_points || null,
     });
     setShowModal(true);
   };
@@ -117,7 +162,7 @@ const FarmManager = () => {
           const locName = data.address?.village || data.address?.town || data.address?.city || data.address?.county || 'GPS Location';
           setForm(prev => ({ ...prev, latitude: lat.toFixed(6), longitude: lng.toFixed(6), location_name: locName }));
           setActiveCenter([lat, lng]);
-        } catch (e) {
+        } catch {
           setForm(prev => ({ ...prev, latitude: lat.toFixed(6), longitude: lng.toFixed(6), location_name: 'GPS Location' }));
           setActiveCenter([lat, lng]);
         }
@@ -145,7 +190,7 @@ const FarmManager = () => {
       } else {
         toast.error('Location not found. Try adding city/state.');
       }
-    } catch (err) {
+    } catch {
       toast.error('Search failed.');
     }
   };
@@ -192,7 +237,7 @@ const FarmManager = () => {
         toast.success('Farm registered!');
       }
       setShowModal(false);
-    } catch (err) {
+    } catch {
       toast.error('Failed to save farm.');
     } finally {
       setSaving(false);
@@ -229,7 +274,7 @@ const FarmManager = () => {
   const totalCrops = farms.reduce((acc, f) => acc + (f.crops?.length || 0), 0);
 
   return (
-    <div className="flex flex-col md:flex-row h-auto md:h-[calc(100vh-6rem)] w-full overflow-hidden bg-gray-50 dark:bg-gray-950 transition-colors rounded-2xl border border-gray-200 dark:border-gray-800 shadow-sm">
+    <div className={`flex flex-col md:flex-row w-full overflow-hidden bg-gray-50 dark:bg-gray-950 transition-colors rounded-2xl border border-gray-200 dark:border-gray-800 shadow-sm ${embedded ? 'h-auto md:min-h-[640px]' : 'h-auto md:h-[calc(100vh-6rem)]'}`}>
       <ConfirmModal
         isOpen={confirmModal.isOpen}
         onClose={() => setConfirmModal({ isOpen: false, id: null })}
@@ -246,7 +291,7 @@ const FarmManager = () => {
         {/* Header */}
         <div className="p-4 sm:p-6 border-b border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-900 shrink-0">
           <div className="flex justify-between items-center mb-4 sm:mb-6">
-            <h1 className="text-xl sm:text-2xl font-black text-gray-900 dark:text-white flex items-center gap-2">
+            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
               <MapPin className="text-emerald-500 shrink-0" />{t("gps_manager")}</h1>
             <button
               onClick={openAddModal}
@@ -298,7 +343,7 @@ const FarmManager = () => {
                       <Target size={12} /> {farm.area_acres}{t("acres__")}{farm.crop || 'Mixed'}
                     </p>
                   </div>
-                  <span className={`px-2 py-1 rounded text-[10px] font-black uppercase tracking-wider ${farm.status === 'Active' ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-400' : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400'}`}>
+                  <span className={`px-2 py-1 rounded text-xs font-bold uppercase tracking-wider ${farm.status === 'Active' ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-400' : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400'}`}>
                     {farm.status}
                   </span>
                 </div>
@@ -315,10 +360,23 @@ const FarmManager = () => {
                     className="flex-1 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 text-xs font-bold py-2 rounded-lg text-center hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition flex items-center justify-center gap-1"
                   >{t("manage_crops")}<ChevronRight size={12} />
                   </Link>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setTracingFarm(farm);
+                      setDraftBoundary(Array.isArray(farm.boundary_points) ? farm.boundary_points : []);
+                      handleFarmClick(farm);
+                    }}
+                    className="px-2.5 bg-teal-50 dark:bg-teal-900/30 text-teal-700 dark:text-teal-300 rounded-lg text-xs font-bold hover:bg-teal-100 transition"
+                    title="Trace Plot Boundary"
+                  >
+                    Boundary
+                  </button>
                   <button onClick={(e) => { e.stopPropagation(); openEditModal(farm); }} className="p-2 bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-400 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition">
                     <Edit3 size={14} />
                   </button>
-                  <button onClick={(e) => { e.stopPropagation(); handleDelete(farm.id); }} className="p-2 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/40 transition">
+                  <button onClick={(e) => { e.stopPropagation(); handleDeleteClick(farm.id); }} className="p-2 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/40 transition">
                     <Trash2 size={14} />
                   </button>
                 </div>
@@ -332,31 +390,57 @@ const FarmManager = () => {
       <div className="flex-1 relative bg-gray-200 dark:bg-gray-800 z-0 h-[320px] sm:h-[400px] md:h-full min-h-[280px] w-full">
         {/* Map Overlay Controls */}
         <div className="absolute top-3 right-3 sm:top-4 sm:right-4 z-[400] flex flex-col gap-2">
-          <div className="bg-white/90 dark:bg-gray-900/90 backdrop-blur rounded-xl p-2.5 sm:p-3 shadow-lg border border-gray-200 dark:border-gray-700 text-xs font-bold text-gray-700 dark:text-gray-300">
-            <div className="flex items-center gap-2 mb-1.5"><span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>{t("telemetry_active")}</div>
-            <div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-blue-500"></span>{t("soil_moisture_normal")}</div>
+          <div className="bg-white/90 dark:bg-gray-900/90 backdrop-blur rounded-xl p-2.5 sm:p-3 shadow-lg border border-gray-200 dark:border-gray-700 text-xs font-bold text-gray-700 dark:text-gray-300 space-y-1.5">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+              {farms.filter((f) => f.latitude && f.longitude).length}/{farms.length} Geo-Mapped Plots
+            </div>
+            {tracingFarm && (
+              <div className="pt-1.5 border-t border-gray-200 dark:border-gray-700 space-y-1.5">
+                <p className="text-xs text-[#096B50] dark:text-[#D3F881]">
+                  Tap map corners for {tracingFarm.name} ({draftBoundary.length} pts)
+                </p>
+                <div className="flex gap-1.5">
+                  <button type="button" onClick={handleSaveBoundary} className="px-2 py-1 rounded bg-[#096B50] text-white text-xs">Save</button>
+                  <button type="button" onClick={() => setDraftBoundary([])} className="px-2 py-1 rounded bg-gray-200 dark:bg-gray-700 text-xs">Clear</button>
+                  <button type="button" onClick={() => { setTracingFarm(null); setDraftBoundary([]); }} className="px-2 py-1 rounded bg-red-100 text-red-700 text-xs">Cancel</button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
         <MapContainer center={activeCenter} zoom={13} style={{ height: '100%', width: '100%' }} zoomControl={false}>
           <MapController center={activeCenter} />
+          <BoundaryClickHandler
+            enabled={Boolean(tracingFarm)}
+            onAddPoint={(pt) => setDraftBoundary((prev) => [...prev, pt])}
+          />
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
             className="map-tiles"
           />
+          {draftBoundary.length >= 2 && (
+            <Polygon positions={draftBoundary} pathOptions={{ color: '#D3F881', fillColor: '#096B50', fillOpacity: 0.35 }} />
+          )}
           {farms.map(farm => {
             if (!farm.latitude || !farm.longitude) return null;
             return (
-              <Marker key={farm.id} position={[parseFloat(farm.latitude), parseFloat(farm.longitude)]}>
-                <Popup className="farm-popup">
-                  <div className="p-1">
-                    <h4 className="font-bold text-gray-900 mb-1">{farm.name}</h4>
-                    <p className="text-xs text-gray-600 mb-2">{farm.area_acres}{t("acres__")}{farm.crop}</p>
-                    <Link to={`/crops?farm_id=${farm.id}`} className="text-xs font-bold text-emerald-600 hover:underline">{t("view_telemetry__")}</Link>
-                  </div>
-                </Popup>
-              </Marker>
+              <React.Fragment key={farm.id}>
+                {Array.isArray(farm.boundary_points) && farm.boundary_points.length >= 3 && (
+                  <Polygon positions={farm.boundary_points} pathOptions={{ color: '#096B50', fillColor: '#10b981', fillOpacity: 0.25 }} />
+                )}
+                <Marker position={[parseFloat(farm.latitude), parseFloat(farm.longitude)]}>
+                  <Popup className="farm-popup">
+                    <div className="p-1">
+                      <h4 className="font-bold text-gray-900 mb-1">{farm.name}</h4>
+                      <p className="text-xs text-gray-600 mb-2">{farm.area_acres}{t("acres__")}{farm.crop}</p>
+                      <Link to={`/crops?farm_id=${farm.id}`} className="text-xs font-bold text-emerald-600 hover:underline">{t("view_telemetry__")}</Link>
+                    </div>
+                  </Popup>
+                </Marker>
+              </React.Fragment>
             );
           })}
         </MapContainer>

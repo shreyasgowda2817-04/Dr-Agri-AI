@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useEffect, useState } from 'react';
+import {useState} from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { CheckCircle, FileText, Truck, ArrowRight } from 'lucide-react';
@@ -49,7 +49,7 @@ const OrderSuccess = () => {
           >
             <CheckCircle size={80} />
           </motion.div>
-          <h1 className="text-4xl font-extrabold mt-6">{t("order_successful_")}</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold mt-6">{t("order_successful_")}</h1>
           <p className="text-green-100 mt-2 font-medium text-lg">{t("thank_you_for_shoppi")}</p>
         </div>
 

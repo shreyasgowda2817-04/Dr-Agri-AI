@@ -17,36 +17,6 @@ vi.mock('../services/api', () => ({
   },
 }));
 
-// Mock JitsiMeeting
-vi.mock('@jitsi/react-sdk', () => ({
-  JitsiMeeting: ({ roomName, userInfo, onApiReady }) => {
-    return (
-      <div data-testid="jitsi-meeting-mock">
-        <span data-testid="jitsi-room-name">{roomName}</span>
-        <span data-testid="jitsi-user-name">{userInfo?.displayName}</span>
-        <button
-          data-testid="end-call-btn"
-          onClick={() => {
-            if (onApiReady) {
-              const fakeApi = {
-                addListener: (event, handler) => {
-                  if (event === 'videoConferenceLeft') {
-                    fakeApi._leaveHandler = handler;
-                  }
-                },
-              };
-              onApiReady(fakeApi);
-              if (fakeApi._leaveHandler) fakeApi._leaveHandler();
-            }
-          }}
-        >
-          End Call
-        </button>
-      </div>
-    );
-  },
-}));
-
 // Mock react-toastify
 vi.mock('react-toastify', () => ({
   toast: {

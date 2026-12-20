@@ -1,523 +1,1013 @@
-import { useTranslation } from "react-i18next";
-import { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { useSelector } from 'react-redux';
+import {
+  MapPin, Navigation, Phone, Play, CheckCircle2, AlertTriangle,
+  WifiOff, RefreshCw, List, Map as MapIcon, Eraser, Check, User,
+  ShieldCheck, Clock, Package, Compass, KeyRound, X, IndianRupee,
+  Power
+} from 'lucide-react';
+import { toast } from 'react-toastify';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
-import { Truck, WifiOff, Wifi, CheckCircle, Package, Camera, MapPin, Navigation, Map, X, PenTool, Check, AlertCircle } from 'lucide-react';
-import { toast } from 'react-toastify';
 import api from '../services/api';
 
-// Professional Custom Markers
-const createCustomIcon = (color) => {
-  
-  
-
-  return L.divIcon({
-    className: 'custom-icon',
-    html: `
-      <div style="background-color: ${color}; width: 24px; height: 24px; border-radius: 50%; border: 3px solid white; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.2);"></div>
-    `,
-    iconSize: [24, 24],
-    iconAnchor: [12, 12]
-  });
-};
-
-const activeIcon = createCustomIcon('#3B82F6'); // Blue
-const deliveredIcon = createCustomIcon('#10B981'); // Green
-const driverIcon = L.divIcon({
-  className: 'driver-icon',
-  html: `<div style="background-color: #F59E0B; width: 28px; height: 28px; border-radius: 50%; border: 4px solid white; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center;"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s-8-4.5-8-11.8A8 8 0 0 1 12 2a8 8 0 0 1 8 8.2c0 7.3-8 11.8-8 11.8z"/><circle cx="12" cy="10" r="3"/></svg></div>`,
-  iconSize: [28, 28],
-  iconAnchor: [14, 14]
+delete L.Icon.Default.prototype._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
+  iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
+  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
 });
 
-const MapUpdater = ({ points }) => {
-  const { t } = useTranslation();
-  
+const DEFAULT_TILE_URL =
+  import.meta.env.VITE_MAP_TILE_URL || 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+const OSRM_BASE_URL =
+  import.meta.env.VITE_OSRM_BASE_URL || 'https://router.project-osrm.org';
+const INDIA_FALLBACK_CENTER = [12.9716, 77.5946];
 
+const CANONICAL_ISSUE_REASONS = [
+  'Customer unavailable',
+  'Incorrect address',
+  'Customer refused delivery',
+  'Unable to contact customer',
+  'Vehicle problem',
+  'Damaged package',
+  'Weather conditions',
+  'Other',
+];
+
+function isValidCoordPair(lat, lng) {
+  if (typeof lat !== 'number' || typeof lng !== 'number') return false;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
+  if (Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6) return false;
+  return true;
+}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  if (!isValidCoordPair(lat1, lon1) || !isValidCoordPair(lat2, lon2)) return null;
+  const toRad = (v) => (v * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return Math.round(6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 10) / 10;
+}
+
+const MapRecenter = ({ bounds, center }) => {
   const map = useMap();
   useEffect(() => {
-    if (points && points.length > 0) {
-      const bounds = L.latLngBounds(points.map(p => [p.lat, p.lng]));
-      map.fitBounds(bounds, { padding: [50, 50], maxZoom: 15 });
-    }
-  }, [points, map]);
+    try {
+      if (Array.isArray(bounds) && bounds.length > 1) {
+        map.fitBounds(bounds, { padding: [36, 36], maxZoom: 14 });
+      } else if (Array.isArray(center) && center.length === 2) {
+        map.setView(center, 13);
+      }
+    } catch {}
+  }, [map, bounds, center]);
   return null;
 };
 
 const Deliveries = () => {
+  const { section } = useParams();
+  const activeSection = section || 'overview';
   const { t } = useTranslation();
-  
+  const { user } = useSelector((state) => state.auth);
 
-  const [routePoints, setRoutePoints] = useState([]);
-  const [isOffline, setIsOffline] = useState(false);
-  const [syncQueue, setSyncQueue] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [counts, setCounts] = useState({ requests: 0, pickups: 0, assigned: 0, active: 0, completed: 0, failed: 0, total: 0 });
+  const [profileData, setProfileData] = useState(null);
+  const [earningsData, setEarningsData] = useState({ earnings: [], summary: {} });
+  const [failureReasons, setFailureReasons] = useState(CANONICAL_ISSUE_REASONS);
+  const [isOnlineDuty, setIsOnlineDuty] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [isNetworkOnline, setIsNetworkOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
 
-  // POD (Proof of Delivery) Modal State
-  const [podModal, setPodModal] = useState({ isOpen: false, order: null });
-  const [signatureMode, setSignatureMode] = useState(true);
-  const [podImage, setPodImage] = useState(null);
-  const videoRef = useRef(null);
+  // Geolocation + OSRM Route (strictly non-zero verified coords only)
+  const [currentLocation, setCurrentLocation] = useState(null);
+  const [locationStatus, setLocationStatus] = useState('idle');
+  const [routeMetrics, setRouteMetrics] = useState({ geometry: [], distanceKm: null, etaMinutes: null, source: null });
+  const [tileFailed, setTileFailed] = useState(false);
+  const tileErrCountRef = useRef(0);
+  const lastPingRef = useRef(0);
+
+  const [mobilePanel, setMobilePanel] = useState(() => (activeSection === 'map' ? 'map' : 'orders'));
+  const [selectedOrderId, setSelectedOrderId] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusTab, setStatusTab] = useState('all');
+
+  // Action Modals: Reject, OTP Verify + POD + COD, Issue
+  const [rejectOrder, setRejectOrder] = useState(null);
+  const [rejectReason, setRejectReason] = useState('Too far from current route');
+
+  const [selectedPodOrder, setSelectedPodOrder] = useState(null);
+  const [otpInput, setOtpInput] = useState('');
+  const [codChecked, setCodChecked] = useState(false);
+  const [podNotes, setPodNotes] = useState('');
+  const [podSaving, setPodSaving] = useState(false);
   const canvasRef = useRef(null);
-  const sigCanvasRef = useRef(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [hasSignature, setHasSignature] = useState(false);
 
-  const [driverLocation, setDriverLocation] = useState(null);
+  const [issueOrder, setIssueOrder] = useState(null);
+  const [issueReason, setIssueReason] = useState(CANONICAL_ISSUE_REASONS[0]);
+  const [issueNotes, setIssueNotes] = useState('');
+  const [issueSaving, setIssueSaving] = useState(false);
 
-  // Nashik coordinates roughly
-  const defaultCenter = [19.9975, 73.7898];
-
-  useEffect(() => {
-    fetchRoutes();
-    const savedQueue = localStorage.getItem('agri_delivery_sync_queue');
-    if (savedQueue) setSyncQueue(JSON.parse(savedQueue));
-    
-    // Live Driver Location Tracking
-    if ("geolocation" in navigator) {
-      const watchId = navigator.geolocation.watchPosition(
-        (pos) => setDriverLocation([pos.coords.latitude, pos.coords.longitude]),
-        (err) => console.log("Driver location tracking denied", err),
-        { enableHighAccuracy: true }
+  const fetchDeliveries = useCallback(async () => {
+    setLoadError(null);
+    setIsSyncing(true);
+    try {
+      const [ordRes, profRes, earnRes] = await Promise.all([
+        api.get('/delivery/orders'),
+        api.get('/delivery/profile').catch(() => null),
+        api.get('/delivery/earnings').catch(() => null),
+      ]);
+      const payload = ordRes.data || {};
+      const nextOrders = Array.isArray(payload.orders) ? payload.orders : [];
+      setOrders(nextOrders);
+      if (Array.isArray(payload.failure_reasons) && payload.failure_reasons.length) {
+        setFailureReasons(payload.failure_reasons);
+      }
+      setCounts(
+        payload.counts || {
+          requests: nextOrders.filter((o) => o.delivery_status === 'Assigned').length,
+          pickups: nextOrders.filter((o) => o.delivery_status === 'Accepted').length,
+          assigned: nextOrders.filter((o) => ['Assigned', 'Accepted'].includes(o.delivery_status)).length,
+          active: nextOrders.filter((o) => ['Picked Up', 'Out for Delivery'].includes(o.delivery_status)).length,
+          completed: nextOrders.filter((o) => ['Delivered', 'Returned'].includes(o.delivery_status)).length,
+          failed: nextOrders.filter((o) => ['Delivery Failed', 'Cancelled'].includes(o.delivery_status)).length,
+          total: nextOrders.length,
+        }
       );
-      return () => navigator.geolocation.clearWatch(watchId);
+      if (profRes?.data) {
+        setProfileData(profRes.data);
+        setIsOnlineDuty(Boolean(profRes.data?.partner?.is_online));
+      }
+      if (earnRes?.data) setEarningsData(earnRes.data);
+    } catch (err) {
+      const status = err?.response?.status;
+      setLoadError(
+        err?.response?.data?.detail ||
+          (status === 403
+            ? 'Access denied: this account does not have delivery partner permissions.'
+            : 'Unable to load assigned deliveries. Please check your connection and retry.')
+      );
+    } finally {
+      setLoading(false);
+      setIsSyncing(false);
     }
   }, []);
 
-  const fetchRoutes = async () => {
-    
+  useEffect(() => {
+    fetchDeliveries();
+    const onLiveEvent = () => { fetchDeliveries(); };
+    window.addEventListener('dragri:delivery-event', onLiveEvent);
+    return () => window.removeEventListener('dragri:delivery-event', onLiveEvent);
+  }, [fetchDeliveries]);
 
-    setLoading(true);
-    try {
-      const res = await api.get('/delivery/routes/optimized');
-      setRoutePoints(res.data);
-    } catch (err) {
-      toast.error("Failed to fetch optimized routes");
-      setRoutePoints([
-        { order_id: '1', order_ref: 'ORD-A1', farmer_name: 'Farmer John', address: 'Plot 4, North Block', lat: 19.9975, lng: 73.7898, status: 'Pending' },
-        { order_id: '2', order_ref: 'ORD-A2', farmer_name: 'Farmer Smith', address: 'Plot 12, East Block', lat: 20.0050, lng: 73.7950, status: 'Pending' }
-      ]);
-    } finally {
-      setLoading(false);
-    }
-  };
+  useEffect(() => {
+    setMobilePanel(activeSection === 'map' ? 'map' : 'orders');
+    if (activeSection === 'requests') setStatusTab('requests');
+    else if (activeSection === 'pickups') setStatusTab('pickups');
+    else if (activeSection === 'assigned') setStatusTab('assigned');
+    else if (activeSection === 'active') setStatusTab('active');
+    else if (activeSection === 'completed') setStatusTab('completed');
+    else if (activeSection === 'history') setStatusTab('history');
+    else setStatusTab('all');
+  }, [activeSection]);
 
-  const toggleOfflineMode = () => {
-    
+  useEffect(() => {
+    const onOnline = () => { setIsNetworkOnline(true); fetchDeliveries(); };
+    const onOffline = () => setIsNetworkOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [fetchDeliveries]);
 
-    if (isOffline) syncOfflineData();
-    else toast.info("Switched to Offline Mode. Routes cached locally.");
-    setIsOffline(!isOffline);
-  };
+  // Real GPS ping strictly while online or actively delivering (stops automatically when offline!)
+  const hasActiveTransit = useMemo(
+    () => orders.some((o) => ['Picked Up', 'Out for Delivery'].includes(o.delivery_status || o.status)),
+    [orders]
+  );
 
-  const syncOfflineData = async () => {
-    
-
-    if (syncQueue.length === 0) {
-      setIsOffline(false);
-      toast.success("Online. Everything is up to date.");
+  const requestCurrentLocation = useCallback(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationStatus('unsupported');
       return;
     }
-    try {
-      toast.info(`Syncing ${syncQueue.length} deliveries...`);
-      await api.post('/delivery/sync-offline', syncQueue);
-      toast.success("Successfully Synced to Cloud!");
-      setSyncQueue([]);
-      localStorage.removeItem('agri_delivery_sync_queue');
-      fetchRoutes(); 
-    } catch (err) {
-      toast.error("Failed to sync. Server might be unreachable.");
-      return;
+    setLocationStatus('requesting');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        if (isValidCoordPair(lat, lng)) {
+          setCurrentLocation({ lat, lng });
+          setLocationStatus('granted');
+        } else {
+          setLocationStatus('denied');
+        }
+      },
+      () => setLocationStatus('denied'),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+    );
+  }, []);
+
+  useEffect(() => {
+    if ((!isOnlineDuty && !hasActiveTransit) || typeof navigator === 'undefined' || !navigator.geolocation?.watchPosition) {
+      return undefined;
     }
-    setIsOffline(false);
-  };
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        if (!isValidCoordPair(lat, lng)) return;
+        setCurrentLocation({ lat, lng });
+        setLocationStatus('granted');
+        const nowMs = Date.now();
+        if (nowMs - lastPingRef.current >= 15000 && navigator.onLine) {
+          lastPingRef.current = nowMs;
+          api.post('/delivery/location', {
+            lat,
+            lng,
+            accuracy_m: pos.coords.accuracy ? Math.round(pos.coords.accuracy) : undefined,
+          }).catch(() => {});
+        }
+      },
+      () => setLocationStatus('denied'),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
+    );
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [isOnlineDuty, hasActiveTransit]);
 
-  const openPODModal = (order) => {
-    
+  useEffect(() => {
+    requestCurrentLocation();
+  }, [requestCurrentLocation]);
 
-    setPodModal({ isOpen: true, order });
-    setSignatureMode(true);
-    setPodImage(null);
-    setHasSignature(false);
-  };
-
-  const closePODModal = () => {
-    
-
-    setPodModal({ isOpen: false, order: null });
-    stopCamera();
-  };
-
-  // ─── Camera Logic ───
-  const startCamera = async () => {
-    
-
-    setSignatureMode(false);
+  const handleToggleDuty = async () => {
+    const next = !isOnlineDuty;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.play();
+      await api.patch('/delivery/availability', { is_online: next });
+      setIsOnlineDuty(next);
+      toast.success(next ? 'You are now Online and eligible for deliveries' : 'You are now Offline');
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Failed to update availability');
+    }
+  };
+
+  // Filter visible orders cleanly
+  const visibleOrders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return orders.filter((o) => {
+      const st = o.delivery_status || o.status;
+      if (statusTab === 'requests' && st !== 'Assigned') return false;
+      if (statusTab === 'pickups' && !['Accepted', 'Picked Up'].includes(st)) return false;
+      if (statusTab === 'assigned' && !['Assigned', 'Accepted'].includes(st)) return false;
+      if (statusTab === 'active' && !['Picked Up', 'Out for Delivery'].includes(st)) return false;
+      if (statusTab === 'completed' && !['Delivered', 'Returned'].includes(st)) return false;
+      if (statusTab === 'failed' && !['Delivery Failed', 'Cancelled'].includes(st)) return false;
+      if (statusTab === 'history' && !['completed', 'failed'].includes(o.bucket)) return false;
+      if (!q) return true;
+      return (
+        String(o.order_ref || '').toLowerCase().includes(q) ||
+        String(o.customer_name || '').toLowerCase().includes(q) ||
+        String(o.address || '').toLowerCase().includes(q) ||
+        String(st || '').toLowerCase().includes(q)
+      );
+    });
+  }, [orders, statusTab, searchQuery]);
+
+  // Route map strictly uses ACTIVE / ASSIGNED stops with valid non-zero coords (never completed!)
+  const mappedActiveStops = useMemo(
+    () =>
+      visibleOrders.filter(
+        (o) =>
+          ['Assigned', 'Accepted', 'Picked Up', 'Out for Delivery'].includes(o.delivery_status || o.status) &&
+          o.has_coordinates &&
+          isValidCoordPair(o.lat, o.lng)
+      ),
+    [visibleOrders]
+  );
+
+  // Real OSRM road route across active stops only
+  useEffect(() => {
+    const orderedStops = selectedOrderId
+      ? [
+          ...mappedActiveStops.filter((s) => s.order_id === selectedOrderId),
+          ...mappedActiveStops.filter((s) => s.order_id !== selectedOrderId),
+        ]
+      : mappedActiveStops;
+
+    const waypoints = [];
+    if (currentLocation && isValidCoordPair(currentLocation.lat, currentLocation.lng)) {
+      waypoints.push([currentLocation.lat, currentLocation.lng]);
+    }
+    orderedStops.forEach((s) => waypoints.push([s.lat, s.lng]));
+
+    if (waypoints.length < 2) {
+      setRouteMetrics({ geometry: [], distanceKm: null, etaMinutes: null, source: null });
+      return undefined;
+    }
+
+    const computeFallback = () => {
+      let totalKm = 0;
+      for (let i = 0; i < waypoints.length - 1; i++) {
+        const d = haversineKm(waypoints[i][0], waypoints[i][1], waypoints[i + 1][0], waypoints[i + 1][1]);
+        if (d !== null) totalKm += d;
       }
-    } catch (err) {
-      toast.error("Camera access denied or unavailable");
-    }
-  };
-
-  const stopCamera = () => {
-    
-
-    if (videoRef.current && videoRef.current.srcObject) {
-      videoRef.current.srcObject.getTracks().forEach(t => t.stop());
-    }
-  };
-
-  const capturePhoto = () => {
-    
-
-    if (!videoRef.current || !canvasRef.current) return;
-    const context = canvasRef.current.getContext('2d');
-    context.drawImage(videoRef.current, 0, 0, canvasRef.current.width, canvasRef.current.height);
-    setPodImage(canvasRef.current.toDataURL('image/jpeg'));
-    stopCamera();
-  };
-
-  // ─── Signature Logic ───
-  const startDrawing = ({ nativeEvent }) => {
-    
-
-    const { offsetX, offsetY } = nativeEvent;
-    const ctx = sigCanvasRef.current.getContext('2d');
-    ctx.beginPath();
-    ctx.moveTo(offsetX, offsetY);
-    setIsDrawing(true);
-  };
-
-  const draw = ({ nativeEvent }) => {
-    
-
-    if (!isDrawing) return;
-    const { offsetX, offsetY } = nativeEvent;
-    const ctx = sigCanvasRef.current.getContext('2d');
-    ctx.lineTo(offsetX, offsetY);
-    ctx.stroke();
-    setHasSignature(true);
-  };
-
-  const stopDrawing = () => {
-    
-
-    const ctx = sigCanvasRef.current.getContext('2d');
-    ctx.closePath();
-    setIsDrawing(false);
-  };
-
-  const clearSignature = () => {
-    
-
-    const ctx = sigCanvasRef.current.getContext('2d');
-    ctx.clearRect(0, 0, sigCanvasRef.current.width, sigCanvasRef.current.height);
-    setHasSignature(false);
-  };
-
-  // ─── Submit POD ───
-  const submitPOD = () => {
-    
-
-    const order = podModal.order;
-    setRoutePoints(prev => prev.map(p => p.order_id === order.order_id ? { ...p, status: 'Delivered' } : p));
-
-    // Use canvas signature or captured photo
-    const sigData = hasSignature ? sigCanvasRef.current.toDataURL('image/jpeg') : podImage;
-
-    const updatePayload = {
-      order_id: order.order_id,
-      status: "Delivered",
-      timestamp: new Date().toISOString(),
-      signature_hash: sigData || null
+      totalKm = Math.round(totalKm * 10) / 10;
+      setRouteMetrics({
+        geometry: waypoints,
+        distanceKm: totalKm,
+        etaMinutes: Math.max(1, Math.round((totalKm / 30) * 60)),
+        source: 'straight_line_fallback',
+      });
     };
 
-    if (isOffline) {
-      const newQueue = [...syncQueue, updatePayload];
-      setSyncQueue(newQueue);
-      localStorage.setItem('agri_delivery_sync_queue', JSON.stringify(newQueue));
-      toast.success("POD Captured. Saved locally (Offline).");
-    } else {
-      api.post('/delivery/sync-offline', [updatePayload])
-        .then(() => toast.success("POD Captured & Synced!"))
-        .catch(() => {
-           toast.error("Network error. Saving POD to local queue.");
-           const newQueue = [...syncQueue, updatePayload];
-           setSyncQueue(newQueue);
-           localStorage.setItem('agri_delivery_sync_queue', JSON.stringify(newQueue));
-        });
+    if (!isNetworkOnline) {
+      computeFallback();
+      return undefined;
     }
-    closePODModal();
+
+    const controller = new AbortController();
+    const coordStr = waypoints.map(([lat, lng]) => `${lng},${lat}`).join(';');
+    fetch(`${OSRM_BASE_URL}/route/v1/driving/${coordStr}?overview=full&geometries=geojson`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('OSRM failed'))))
+      .then((data) => {
+        const route = data?.routes?.[0];
+        if (!route?.geometry?.coordinates?.length) throw new Error('No geometry');
+        setRouteMetrics({
+          geometry: route.geometry.coordinates.map(([lng, lat]) => [lat, lng]),
+          distanceKm: Math.round((Number(route.distance || 0) / 1000) * 10) / 10,
+          etaMinutes: Math.max(1, Math.round(Number(route.duration || 0) / 60)),
+          source: 'osrm',
+        });
+      })
+      .catch((err) => {
+        if (err?.name === 'AbortError') return;
+        computeFallback();
+      });
+
+    return () => controller.abort();
+  }, [mappedActiveStops, currentLocation, isNetworkOnline, selectedOrderId]);
+
+  const mapBounds = useMemo(() => {
+    const pts = [];
+    if (currentLocation && isValidCoordPair(currentLocation.lat, currentLocation.lng)) pts.push([currentLocation.lat, currentLocation.lng]);
+    mappedActiveStops.forEach((s) => pts.push([s.lat, s.lng]));
+    return pts;
+  }, [currentLocation, mappedActiveStops]);
+
+  const mapCenter = useMemo(() => {
+    if (selectedOrderId) {
+      const sel = mappedActiveStops.find((s) => s.order_id === selectedOrderId);
+      if (sel) return [sel.lat, sel.lng];
+    }
+    if (currentLocation && isValidCoordPair(currentLocation.lat, currentLocation.lng)) return [currentLocation.lat, currentLocation.lng];
+    if (mappedActiveStops.length > 0) return [mappedActiveStops[0].lat, mappedActiveStops[0].lng];
+    return INDIA_FALLBACK_CENTER;
+  }, [selectedOrderId, currentLocation, mappedActiveStops]);
+
+  const handleOpenExternalNavigation = (order) => {
+    const url = order.has_coordinates && isValidCoordPair(order.lat, order.lng)
+      ? `https://www.google.com/maps/dir/?api=1&destination=${order.lat},${order.lng}`
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.address || '')}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  const activePoints = routePoints.filter(p => p.status === 'Pending');
-  const pathCoordinates = activePoints.map(p => [p.lat, p.lng]);
+  // Lifecycle Action Handlers
+  const runAction = async (fn, successMsg) => {
+    setIsSyncing(true);
+    try {
+      await fn();
+      toast.success(successMsg);
+      await fetchDeliveries();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Action failed');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
-  return (
-    <div className="max-w-[1600px] mx-auto py-4 sm:py-8 px-2 sm:px-4 min-h-[calc(100vh-5rem)] flex flex-col min-w-0">
+  const handleConfirmReject = async (e) => {
+    e.preventDefault();
+    if (!rejectOrder) return;
+    await runAction(
+      () => api.post(`/delivery/orders/${rejectOrder.order_id}/reject`, { reason: rejectReason }),
+      `Rejected ${rejectOrder.order_ref} and returned to dispatch`
+    );
+    setRejectOrder(null);
+  };
 
-      {/* ─── Premium Header ─── */}
-      <div className="bg-gray-900 rounded-2xl sm:rounded-3xl p-5 sm:p-8 mb-4 sm:mb-6 shadow-2xl flex flex-col lg:flex-row justify-between items-start lg:items-center text-white relative overflow-hidden gap-4">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-blue-500 rounded-full mix-blend-multiply filter blur-3xl opacity-20 transform translate-x-1/3 -translate-y-1/2"></div>
-        <div className="absolute bottom-0 left-0 w-96 h-96 bg-emerald-500 rounded-full mix-blend-multiply filter blur-3xl opacity-20 transform -translate-x-1/2 translate-y-1/2"></div>
-        
-        <div className="relative z-10">
-          <h1 className="text-2xl sm:text-3xl font-extrabold flex items-center gap-3 tracking-tight">
-            <Truck className="w-7 h-7 sm:w-8 h-8 text-blue-400 shrink-0" />
-            <span>{t("logistics_command_ce")}</span>
-          </h1>
-          <p className="text-sm sm:text-base text-gray-400 mt-1 font-medium">{t("ai_optimized_farm_ga")}</p>
+  // Signature Canvas Helpers
+  const getCanvasPoint = (e) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  };
+  const startDrawing = (e) => {
+    const ctx = canvasRef.current?.getContext('2d');
+    if (!ctx) return;
+    const { x, y } = getCanvasPoint(e);
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    setIsDrawing(true);
+    setHasSignature(true);
+  };
+  const draw = (e) => {
+    if (!isDrawing) return;
+    const ctx = canvasRef.current?.getContext('2d');
+    if (!ctx) return;
+    const { x, y } = getCanvasPoint(e);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  };
+  const clearSignature = () => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (ctx && canvas) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    setHasSignature(false);
+  };
+
+  const handleVerifyAndDeliver = async (e) => {
+    e.preventDefault();
+    if (!selectedPodOrder) return;
+    setPodSaving(true);
+    try {
+      const signatureHash = hasSignature && canvasRef.current ? canvasRef.current.toDataURL('image/png') : undefined;
+      await api.post(`/delivery/orders/${selectedPodOrder.order_id}/verify-otp`, {
+        otp: otpInput.trim(),
+        cod_collected: selectedPodOrder.cod_amount_due > 0 ? codChecked : false,
+        notes: podNotes.trim() || undefined,
+        signature_hash: signatureHash,
+      });
+      toast.success(`Order ${selectedPodOrder.order_ref} verified & delivered!`);
+      setSelectedPodOrder(null);
+      setOtpInput('');
+      setCodChecked(false);
+      setPodNotes('');
+      await fetchDeliveries();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'OTP verification failed');
+    } finally {
+      setPodSaving(false);
+    }
+  };
+
+  const handleReportIssue = async (e) => {
+    e.preventDefault();
+    if (!issueOrder) return;
+    setIssueSaving(true);
+    try {
+      await api.patch(`/delivery/orders/${issueOrder.order_id}/issue`, {
+        reason: issueReason,
+        notes: issueNotes.trim() || undefined,
+      });
+      toast.success(`Reported delivery issue for ${issueOrder.order_ref}`);
+      setIssueOrder(null);
+      setIssueNotes('');
+      await fetchDeliveries();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Failed to report delivery issue');
+    } finally {
+      setIssueSaving(false);
+    }
+  };
+
+  // ── EARNINGS VIEW ──
+  if (activeSection === 'earnings') {
+    const sum = earningsData.summary || {};
+    return (
+      <div className="space-y-5">
+        <div>
+          <h1 className="agri-page-title text-[#0F172A] dark:text-white">Earnings & COD Ledger</h1>
+          <p className="agri-page-subtitle text-[#64748B] dark:text-slate-400 mt-0.5">
+            Real payout fees and cash-on-delivery reconciliation calculated from completed orders
+          </p>
         </div>
-        
-        <div className="relative z-10 w-full lg:w-auto flex flex-col sm:flex-row gap-3">
-          <div className="bg-gray-800/50 backdrop-blur border border-gray-700 px-4 py-2 rounded-xl flex items-center justify-around sm:justify-start gap-4">
-            <div className="text-center sm:text-right">
-              <p className="text-xs text-gray-400 font-bold uppercase tracking-widest">{t("pending")}</p>
-              <p className="text-xl font-black text-white">{activePoints.length}</p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {[
+            { label: "Today's Earnings", value: `₹${Number(sum.today_earnings_inr || 0).toFixed(2)}` },
+            { label: 'Total Earnings', value: `₹${Number(sum.total_earnings_inr || 0).toFixed(2)}` },
+            { label: 'COD Pending Deposit', value: `₹${Number(sum.cod_pending_reconciliation_inr || 0).toFixed(2)}` },
+          ].map((k) => (
+            <div key={k.label} className="bg-white dark:bg-slate-900 rounded-xl border border-[#E2E8F0] dark:border-slate-800 p-4">
+              <p className="agri-kpi-label text-[#64748B] dark:text-slate-400">{k.label}</p>
+              <p className="agri-kpi-value text-[#0F172A] dark:text-white mt-1">{k.value}</p>
             </div>
-            <div className="w-px h-8 bg-gray-700"></div>
-            <div className="text-center sm:text-left">
-              <p className="text-xs text-gray-400 font-bold uppercase tracking-widest">{t("delivered")}</p>
-              <p className="text-xl font-black text-emerald-400">{routePoints.length - activePoints.length}</p>
+          ))}
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-[#E2E8F0] dark:border-slate-800 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-[#F8FAFC] dark:bg-slate-800/60 border-b border-[#E2E8F0] dark:border-slate-800 text-xs uppercase text-[#64748B] font-bold">
+              <tr>
+                <th className="px-4 py-3">Order Ref</th>
+                <th className="px-4 py-3">Delivery Fee</th>
+                <th className="px-4 py-3">COD Collected</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Date</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E2E8F0] dark:divide-slate-800">
+              {!earningsData.earnings?.length ? (
+                <tr><td colSpan={5} className="p-8 text-center text-[#64748B]">No completed delivery earnings yet.</td></tr>
+              ) : earningsData.earnings.map((e) => (
+                <tr key={e.id}>
+                  <td className="px-4 py-3 font-bold text-[#0F172A] dark:text-white">{e.order_ref}</td>
+                  <td className="px-4 py-3">₹{Number(e.total_earning || 0).toFixed(2)}</td>
+                  <td className="px-4 py-3">₹{Number(e.cod_collected_amount || 0).toFixed(2)}</td>
+                  <td className="px-4 py-3"><span className="px-2 py-0.5 rounded-full text-xs font-semibold border border-[#E2E8F0] dark:border-slate-700">{e.cod_reconciled ? 'Settled' : 'Pending Cash Deposit'}</span></td>
+                  <td className="px-4 py-3 text-xs text-[#64748B]">{e.earned_at ? new Date(e.earned_at).toLocaleDateString() : ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
+  // ── PROFILE VIEW ──
+  if (activeSection === 'profile') {
+    const pUser = profileData?.user || user || {};
+    const partner = profileData?.partner || {};
+    const stats = profileData?.stats || counts;
+    return (
+      <div className="space-y-6 max-w-4xl">
+        <div>
+          <h1 className="agri-page-title text-[#0F172A] dark:text-white">Partner Profile</h1>
+          <p className="agri-page-subtitle text-[#64748B] dark:text-slate-400 mt-0.5">
+            Account details, vehicle info, and cumulative performance from MongoDB
+          </p>
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-[#E2E8F0] dark:border-slate-800 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="w-14 h-14 rounded-xl bg-[#047857] text-white flex items-center justify-center"><User size={24} /></div>
+            <div>
+              <h2 className="agri-section-title text-[#0F172A] dark:text-white">{pUser.name || 'Delivery Partner'}</h2>
+              <p className="text-sm text-[#64748B]">{pUser.email}</p>
+              <p className="text-xs text-[#64748B] mt-0.5">{partner.vehicle_type || 'Bike'} {partner.vehicle_number ? `• ${partner.vehicle_number}` : ''} • Capacity: {partner.max_capacity || 8}</p>
             </div>
           </div>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-[#047857] dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold">
+            <ShieldCheck size={14} /> {partner.is_verified ? 'Verified Partner' : 'Pending Verification'}
+          </span>
+        </div>
 
-          <button 
-            onClick={toggleOfflineMode}
-            className={`flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold transition-all shadow-lg text-sm sm:text-base ${
-              isOffline 
-              ? 'bg-gradient-to-r from-orange-500 to-red-500 text-white shadow-orange-500/20 hover:shadow-orange-500/40' 
-              : 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-emerald-500/20 hover:shadow-emerald-500/40'
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {[
+            { label: 'Assigned Orders', value: stats.assigned ?? 0 },
+            { label: 'Active Deliveries', value: stats.active ?? 0 },
+            { label: 'Completed', value: stats.completed ?? 0 },
+            { label: 'Completion Rate', value: `${stats.completion_rate_pct ?? 0}%` },
+          ].map((k) => (
+            <div key={k.label} className="bg-white dark:bg-slate-900 rounded-xl border border-[#E2E8F0] dark:border-slate-800 p-4">
+              <p className="agri-kpi-label text-[#64748B] dark:text-slate-400">{k.label}</p>
+              <p className="agri-kpi-value text-[#0F172A] dark:text-white mt-1">{k.value}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // ── MAIN OPERATIONS WORKSPACE (Home / Requests / Pickups / Active / Map / History) ──
+  const pageTitle =
+    activeSection === 'requests' ? 'Delivery Requests'
+      : activeSection === 'pickups' ? 'Pending Pickups'
+        : activeSection === 'active' ? 'Active Deliveries'
+          : activeSection === 'history' || activeSection === 'completed' ? 'Delivery History'
+            : activeSection === 'map' ? 'Route Map'
+              : t('my_deliveries') || 'My Deliveries';
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="agri-page-title text-[#0F172A] dark:text-white">{pageTitle}</h1>
+          <p className="agri-page-subtitle text-[#64748B] dark:text-slate-400 mt-0.5">
+            Assigned farm deliveries, real-time route map, OTP handoff, and COD fulfillment.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleToggleDuty}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-semibold border transition cursor-pointer ${
+              isOnlineDuty
+                ? 'bg-[#047857] text-white border-[#047857]'
+                : 'bg-white dark:bg-slate-900 text-[#64748B] border-[#E2E8F0] dark:border-slate-700'
             }`}
           >
-            {isOffline ? <WifiOff size={18} /> : <Wifi size={18} />}
-            {isOffline ? 'Offline Mode Active' : 'Live Syncing'}
+            <Power size={14} /> {isOnlineDuty ? 'Online' : 'Offline'}
+          </button>
+
+          <span className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border ${!isNetworkOnline ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-emerald-50 text-[#047857] border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'}`}>
+            {!isNetworkOnline ? <WifiOff size={13} /> : <CheckCircle2 size={13} />}
+            <span>{!isNetworkOnline ? 'Offline' : isSyncing ? 'Syncing...' : 'Synced'}</span>
+          </span>
+
+          <button
+            type="button"
+            onClick={fetchDeliveries}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium text-[#0F172A] dark:text-slate-200 cursor-pointer"
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin text-[#047857]' : ''} />
+            <span>Refresh</span>
           </button>
         </div>
       </div>
 
-      {syncQueue.length > 0 && (
-        <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} 
-          className="mb-4 sm:mb-6 p-4 bg-orange-500/10 border border-orange-500/20 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 font-bold text-orange-600">
-            <AlertCircle size={20} />
-            {syncQueue.length}{t("offline_deliveries_p")}</div>
-          {!isOffline && (
-            <button onClick={syncOfflineData} className="w-full sm:w-auto bg-orange-600 hover:bg-orange-700 text-white px-5 py-2 rounded-xl font-bold transition shadow-md shadow-orange-600/20">{t("sync_to_cloud_now")}</button>
-          )}
-        </motion.div>
-      )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 flex-1 min-h-0">
-        
-        {/* ─── Route Sequence List ─── */}
-        <div className="lg:col-span-4 flex flex-col h-[380px] sm:h-[450px] lg:h-auto bg-white rounded-2xl sm:rounded-3xl shadow-xl border border-gray-100 overflow-hidden">
-          <div className="p-4 sm:p-5 border-b border-gray-100 bg-gray-50/50 flex justify-between items-center">
-            <h3 className="font-extrabold text-gray-900 flex items-center gap-2">
-              <Navigation size={20} className="text-blue-600" />{t("optimal_sequence")}</h3>
-            <span className="bg-blue-100 text-blue-800 text-xs font-bold px-3 py-1 rounded-full">{t("ai_sorted")}</span>
-          </div>
-          
-          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 custom-scrollbar">
-            {loading ? (
-               <div className="flex justify-center p-10"><div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600"></div></div>
-            ) : routePoints.length === 0 ? (
-               <div className="text-center text-gray-400 py-10 font-medium">{t("no_pending_deliverie")}</div>
-            ) : (
-              routePoints.map((point, index) => (
-                <motion.div 
-                  key={point.order_id}
-                  layout
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  className={`relative border-2 rounded-2xl p-5 transition-all ${point.status === 'Delivered' ? 'bg-gray-50 border-gray-100 opacity-60' : 'bg-white border-blue-100 hover:border-blue-300 shadow-sm'}`}
-                >
-                  <div className="flex justify-between items-start mb-3">
-                    <div className="flex items-center gap-2">
-                      <span className={`w-6 h-6 flex items-center justify-center rounded-full text-xs font-bold ${point.status === 'Delivered' ? 'bg-gray-200 text-gray-500' : 'bg-blue-600 text-white shadow-md'}`}>
-                        {index + 1}
-                      </span>
-                      {point.status === 'Delivered' ? (
-                        <span className="text-emerald-600 font-bold flex items-center gap-1 text-sm"><CheckCircle size={16}/>{t("delivered")}</span>
-                      ) : (
-                        <span className="text-blue-600 font-bold text-sm tracking-wide">{point.order_ref}</span>
-                      )}
-                    </div>
-                  </div>
-                  
-                  <h3 className="font-extrabold text-lg text-gray-900 mb-1">{point.farmer_name}</h3>
-                  <p className="text-sm text-gray-500 font-medium flex items-start gap-2 mb-5">
-                    <MapPin size={16} className="mt-0.5 text-gray-400 flex-shrink-0" />
-                    {point.address}
-                  </p>
-                  
-                  {point.status !== 'Delivered' && (
-                    <button 
-                      onClick={() => openPODModal(point)}
-                      className="w-full bg-gray-900 hover:bg-gray-800 text-white py-3.5 rounded-xl text-sm font-bold transition shadow-xl shadow-gray-900/20 flex items-center justify-center gap-2"
-                    >
-                      <Check size={18} strokeWidth={3} />{t("record_proof_of_deli")}</button>
-                  )}
-                </motion.div>
-              ))
-            )}
-          </div>
-        </div>
-
-        {/* ─── Premium Map ─── */}
-        <div className="lg:col-span-8 h-[360px] sm:h-[450px] lg:h-auto min-h-[320px] rounded-2xl sm:rounded-3xl overflow-hidden border border-gray-200 shadow-xl relative bg-gray-100 z-0">
-          <MapContainer 
-            center={activePoints.length > 0 ? [activePoints[0].lat, activePoints[0].lng] : defaultCenter} 
-            zoom={13} 
-            scrollWheelZoom={true} 
-            className="w-full h-full"
-            zoomControl={false}
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {[
+          { key: 'requests', label: 'New Requests', count: counts.requests ?? 0 },
+          { key: 'pickups', label: 'Pending Pickups', count: counts.pickups ?? 0 },
+          { key: 'active', label: 'Out for Delivery', count: counts.active ?? 0 },
+          { key: 'completed', label: 'Delivered', count: counts.completed ?? 0 },
+        ].map((card) => (
+          <button
+            key={card.key}
+            type="button"
+            onClick={() => setStatusTab((prev) => (prev === card.key ? 'all' : card.key))}
+            className={`text-left bg-white dark:bg-slate-900 rounded-xl border p-4 transition cursor-pointer ${
+              statusTab === card.key ? 'border-[#047857] ring-1 ring-[#047857]/30' : 'border-[#E2E8F0] dark:border-slate-800 hover:border-[#047857]/60'
+            }`}
           >
-            {/* Professional CartoDB Voyager Map Tiles */}
-            <TileLayer
-              attribution='&copy; <a href="https://carto.com/">CARTO</a>'
-              url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
-            />
-            
-            <MapUpdater points={activePoints} />
-            
-            {driverLocation && (
-              <Marker position={driverLocation} icon={driverIcon} zIndexOffset={2000}>
-                <Popup><strong>{t("you_are_here")}</strong></Popup>
-              </Marker>
-            )}
-            
-            {pathCoordinates.length > 1 && (
-              <Polyline positions={pathCoordinates} color="#3B82F6" weight={5} opacity={0.8} dashArray="10, 10" />
-            )}
-
-            {routePoints.map((point, index) => (
-              <Marker 
-                key={point.order_id} 
-                position={[point.lat, point.lng]} 
-                icon={point.status === 'Delivered' ? deliveredIcon : activeIcon}
-                zIndexOffset={point.status === 'Delivered' ? 0 : 1000}
-              >
-                <Popup className="custom-popup min-w-[200px]">
-                  <div className="p-2">
-                    <div className="flex justify-between items-center mb-2">
-                      <span className="bg-gray-100 text-gray-500 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">{t("stop")}{index + 1}
-                      </span>
-                      {point.status === 'Delivered' && <span className="text-[10px] font-bold text-green-600 uppercase">{t("delivered")}</span>}
-                    </div>
-                    <strong className="text-base text-gray-900 block mb-1">{point.farmer_name}</strong>
-                    <span className="text-xs text-gray-500 block mb-3 leading-relaxed">{point.address}</span>
-                    
-                    {point.status !== 'Delivered' && (
-                      <a 
-                        href={`https://www.google.com/maps/dir/?api=1&destination=${point.lat},${point.lng}`} 
-                        target="_blank" 
-                        rel="noreferrer"
-                        className="w-full bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold py-2 rounded-lg flex justify-center items-center gap-1 transition"
-                      >
-                        <Navigation size={14} />{t("get_directions")}</a>
-                    )}
-                  </div>
-                </Popup>
-              </Marker>
-            ))}
-          </MapContainer>
-          
-          {isOffline && (
-            <div className="absolute top-6 left-1/2 transform -translate-x-1/2 z-[1000] bg-gray-900/90 backdrop-blur text-white px-6 py-3 rounded-full text-sm font-bold shadow-2xl flex items-center gap-3">
-              <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse"></span>{t("working from cached ")}</div>
-          )}
-        </div>
-
+            <p className="agri-kpi-label text-[#64748B] dark:text-slate-400">{card.label}</p>
+            <p className="agri-kpi-value text-[#0F172A] dark:text-white mt-1">{card.count}</p>
+          </button>
+        ))}
       </div>
 
-      {/* ─── Proof of Delivery Modal ─── */}
-      <AnimatePresence>
-        {podModal.isOpen && (
-          <motion.div className="fixed inset-0 z-[1000] flex items-center justify-center p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <div className="absolute inset-0 bg-gray-900/80 backdrop-blur-sm" onClick={closePODModal} />
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95, y: 20 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative bg-white rounded-[2rem] shadow-2xl w-full max-w-lg overflow-hidden flex flex-col"
-            >
-              <div className="p-6 border-b border-gray-100 bg-gray-50/50 flex justify-between items-center">
-                <div>
-                  <h2 className="text-xl font-extrabold text-gray-900">{t("proof of delivery")}</h2>
-                  <p className="text-sm text-gray-500 font-medium">{podModal.order?.farmer_name} • {podModal.order?.order_ref}</p>
-                </div>
-                <button onClick={closePODModal} className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm border border-gray-200 hover:bg-gray-50 transition text-gray-500"><X size={18}/></button>
+      {/* Mobile Orders / Map Switcher */}
+      <div className="lg:hidden flex rounded-xl bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 p-1">
+        <button type="button" onClick={() => setMobilePanel('orders')} className={`flex-1 py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${mobilePanel === 'orders' ? 'bg-[#047857] text-white' : 'text-[#64748B]'}`}>
+          <List size={15} /> Orders ({visibleOrders.length})
+        </button>
+        <button type="button" onClick={() => setMobilePanel('map')} className={`flex-1 py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${mobilePanel === 'map' ? 'bg-[#047857] text-white' : 'text-[#64748B]'}`}>
+          <MapIcon size={15} /> Route Map ({mappedActiveStops.length})
+        </button>
+      </div>
+
+      {loadError ? (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-950/30 dark:border-rose-800 p-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <AlertTriangle size={18} className="text-rose-600 shrink-0" />
+            <p className="text-sm font-medium text-rose-800 dark:text-rose-200">{loadError}</p>
+          </div>
+          <button type="button" onClick={fetchDeliveries} className="px-3.5 py-2 rounded-lg bg-rose-700 text-white text-sm font-semibold cursor-pointer">Retry</button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Left: Scrollable Delivery Cards */}
+          <div className={`lg:col-span-5 space-y-3 ${mobilePanel === 'map' ? 'hidden lg:block' : 'block'}`}>
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-[#E2E8F0] dark:border-slate-800 p-3 flex flex-col sm:flex-row gap-2">
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search orders or address..."
+                className="flex-1 px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#0F172A] dark:text-white outline-none focus:border-[#047857]"
+              />
+              <select
+                aria-label="Filter delivery status"
+                value={statusTab}
+                onChange={(e) => setStatusTab(e.target.value)}
+                className="px-3 py-2 text-sm font-medium rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white cursor-pointer"
+              >
+                <option value="all">All ({counts.total})</option>
+                <option value="requests">Requests ({counts.requests ?? 0})</option>
+                <option value="pickups">Pickups ({counts.pickups ?? 0})</option>
+                <option value="active">Out for Delivery ({counts.active})</option>
+                <option value="completed">Delivered ({counts.completed})</option>
+                <option value="failed">Failed ({counts.failed})</option>
+              </select>
+            </div>
+
+            {loading ? (
+              <div className="space-y-3">
+                {[1, 2].map((i) => (
+                  <div key={i} className="bg-white dark:bg-slate-900 rounded-xl border border-[#E2E8F0] p-4 space-y-3 animate-pulse">
+                    <div className="h-4 w-32 bg-slate-200 dark:bg-slate-700 rounded" />
+                    <div className="h-3 w-full bg-slate-200 dark:bg-slate-700 rounded" />
+                  </div>
+                ))}
               </div>
+            ) : visibleOrders.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 rounded-xl border border-[#E2E8F0] dark:border-slate-800 p-8 text-center">
+                <Package size={24} className="mx-auto text-[#64748B] mb-2" />
+                <p className="text-sm font-semibold text-[#0F172A] dark:text-white">No deliveries match this view right now.</p>
+                <p className="text-xs text-[#64748B] mt-1">Only orders assigned to your partner account appear here.</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {visibleOrders.map((order) => {
+                  const st = order.delivery_status || order.status;
+                  const actions = order.allowed_actions || [];
+                  const distKm = currentLocation && order.has_coordinates
+                    ? haversineKm(currentLocation.lat, currentLocation.lng, order.lat, order.lng)
+                    : null;
+                  return (
+                    <div
+                      key={order.order_id}
+                      onClick={() => setSelectedOrderId(order.order_id)}
+                      className={`bg-white dark:bg-slate-900 rounded-xl border p-4 transition cursor-pointer space-y-3 ${
+                        selectedOrderId === order.order_id ? 'border-[#047857] ring-1 ring-[#047857]/30' : 'border-[#E2E8F0] dark:border-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-semibold px-2 py-0.5 rounded bg-[#F8FAFC] dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-700 text-[#0F172A] dark:text-white">
+                              {order.order_ref}
+                            </span>
+                            {distKm !== null ? (
+                              <span className="text-xs font-medium text-[#047857] dark:text-emerald-300">{distKm} km away</span>
+                            ) : (
+                              <span className="text-xs text-[#64748B]">Location unavailable</span>
+                            )}
+                          </div>
+                          <h3 className="agri-section-title text-[#0F172A] dark:text-white mt-1.5">{order.customer_name}</h3>
+                        </div>
+                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border shrink-0 ${
+                          order.bucket === 'completed' ? 'bg-emerald-50 text-[#047857] border-emerald-200'
+                            : order.bucket === 'failed' ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : order.bucket === 'active' ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}>
+                          {st}
+                        </span>
+                      </div>
 
-              <div className="p-6">
-                <div className="flex bg-gray-100 p-1 rounded-xl mb-6">
-                  <button onClick={() => { setSignatureMode(true); stopCamera(); }} className={`flex-1 py-2.5 text-sm font-bold rounded-lg transition-all flex justify-center items-center gap-2 ${signatureMode ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500'}`}>
-                    <PenTool size={16}/>{t("e_signature")}</button>
-                  <button onClick={() => { setSignatureMode(false); startCamera(); }} className={`flex-1 py-2.5 text-sm font-bold rounded-lg transition-all flex justify-center items-center gap-2 ${!signatureMode ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500'}`}>
-                    <Camera size={16}/>{t("capture_photo")}</button>
-                </div>
+                      <p className="text-sm text-[#64748B] dark:text-slate-300 flex items-start gap-1.5 leading-relaxed">
+                        <MapPin size={15} className="text-[#047857] shrink-0 mt-0.5" />
+                        <span>{order.address}{order.landmark ? ` (Landmark: ${order.landmark})` : ''}</span>
+                      </p>
 
-                {signatureMode ? (
-                  <div>
-                    <div className="bg-gray-50 border-2 border-dashed border-gray-300 rounded-2xl overflow-hidden relative h-48">
-                      <canvas 
-                        ref={sigCanvasRef}
-                        width={400}
-                        height={200}
-                        onMouseDown={startDrawing}
-                        onMouseMove={draw}
-                        onMouseUp={stopDrawing}
-                        onMouseOut={stopDrawing}
-                        className="w-full h-full cursor-crosshair touch-none"
-                        style={{ touchAction: 'none' }}
-                      />
-                      {!hasSignature && (
-                         <div className="absolute inset-0 pointer-events-none flex items-center justify-center text-gray-400 font-medium">{t("sign here")}</div>
+                      {order.cod_amount_due > 0 && (
+                        <p className="text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5">
+                          <IndianRupee size={13} /> Collect COD: ₹{order.cod_amount_due.toFixed(2)}
+                        </p>
                       )}
-                    </div>
-                    {hasSignature && (
-                      <button onClick={clearSignature} className="text-xs font-bold text-red-500 mt-2 hover:underline">{t("clear signature")}</button>
-                    )}
-                  </div>
-                ) : (
-                  <div>
-                    {!podImage ? (
-                      <div className="bg-gray-900 rounded-2xl overflow-hidden relative aspect-video flex items-center justify-center">
-                        <video ref={videoRef} className="w-full h-full object-cover" autoPlay playsInline muted />
-                        <button onClick={capturePhoto} className="absolute bottom-4 left-1/2 -translate-x-1/2 w-14 h-14 bg-white rounded-full border-4 border-gray-300 shadow-xl flex items-center justify-center hover:scale-105 transition active:scale-95">
-                          <div className="w-10 h-10 bg-red-500 rounded-full"></div>
+
+                      {order.issue_reason && (
+                        <p className="text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/30 px-2.5 py-1.5 rounded-lg">
+                          Issue: {order.issue_reason}
+                        </p>
+                      )}
+
+                      {/* Status-Gated Actions ONLY */}
+                      <div className="flex flex-wrap gap-2 pt-2 border-t border-[#E2E8F0] dark:border-slate-800" onClick={(e) => e.stopPropagation()}>
+                        <button type="button" onClick={() => handleOpenExternalNavigation(order)} className="inline-flex items-center gap-1.5 px-3 min-h-[38px] rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-sm font-medium text-[#0F172A] dark:text-slate-200 cursor-pointer">
+                          <Navigation size={14} /> Navigate
                         </button>
-                        <canvas ref={canvasRef} className="hidden" width={640} height={480} />
+                        {order.customer_phone && (
+                          <a href={`tel:${order.customer_phone}`} className="inline-flex items-center gap-1.5 px-3 min-h-[38px] rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-sm font-medium text-[#0F172A] dark:text-slate-200">
+                            <Phone size={14} /> Call
+                          </a>
+                        )}
+                        {actions.includes('accept') && (
+                          <button type="button" onClick={() => runAction(() => api.post(`/delivery/orders/${order.order_id}/accept`), `Accepted ${order.order_ref}`)} className="inline-flex items-center gap-1.5 px-3 min-h-[38px] rounded-lg bg-[#047857] text-white text-sm font-semibold cursor-pointer">
+                            <Check size={14} /> Accept
+                          </button>
+                        )}
+                        {actions.includes('reject') && (
+                          <button type="button" onClick={() => { setRejectOrder(order); setRejectReason('Too far from current route'); }} className="inline-flex items-center gap-1.5 px-3 min-h-[38px] rounded-lg border border-rose-200 text-rose-700 text-sm font-medium cursor-pointer">
+                            <X size={14} /> Reject
+                          </button>
+                        )}
+                        {actions.includes('pickup') && (
+                          <button type="button" onClick={() => runAction(() => api.post(`/delivery/orders/${order.order_id}/pickup`), `Picked up ${order.order_ref}`)} className="inline-flex items-center gap-1.5 px-3 min-h-[38px] rounded-lg bg-blue-600 text-white text-sm font-semibold cursor-pointer">
+                            <Package size={14} /> Confirm Pickup
+                          </button>
+                        )}
+                        {actions.includes('start_delivery') && (
+                          <button type="button" onClick={() => runAction(() => api.patch(`/delivery/orders/${order.order_id}/start`), `Started delivery for ${order.order_ref}`)} className="inline-flex items-center gap-1.5 px-3 min-h-[38px] rounded-lg bg-[#047857] text-white text-sm font-semibold cursor-pointer">
+                            <Play size={14} /> Start Delivery
+                          </button>
+                        )}
+                        {actions.includes('verify_otp_deliver') && (
+                          <button type="button" onClick={() => { setSelectedPodOrder(order); setOtpInput(''); setCodChecked(false); setPodNotes(''); setHasSignature(false); }} className="inline-flex items-center gap-1.5 px-3 min-h-[38px] rounded-lg bg-[#047857] text-white text-sm font-semibold cursor-pointer">
+                            <KeyRound size={14} /> Verify OTP & Deliver
+                          </button>
+                        )}
+                        {actions.includes('report_issue') && (
+                          <button type="button" onClick={() => { setIssueOrder(order); setIssueReason(failureReasons[0] || CANONICAL_ISSUE_REASONS[0]); setIssueNotes(''); }} className="inline-flex items-center gap-1.5 px-3 min-h-[38px] rounded-lg border border-rose-200 text-rose-700 text-sm font-medium cursor-pointer">
+                            <AlertTriangle size={14} /> Report Issue
+                          </button>
+                        )}
                       </div>
-                    ) : (
-                      <div className="relative rounded-2xl overflow-hidden shadow-inner border border-gray-200">
-                        <img src={podImage} className="w-full object-cover" />
-                        <button onClick={() => { setPodImage(null); startCamera(); }} className="absolute top-3 right-3 bg-white/90 backdrop-blur px-3 py-1.5 rounded-lg text-xs font-bold text-gray-700 shadow-sm">{t("retake")}</button>
-                      </div>
-                    )}
-                  </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Right: Sticky Map Showing Active Stops Only */}
+          <div className={`lg:col-span-7 bg-white dark:bg-slate-900 rounded-xl border border-[#E2E8F0] dark:border-slate-800 overflow-hidden lg:sticky lg:top-20 ${mobilePanel === 'orders' ? 'hidden lg:block' : 'block'}`}>
+            <div className="px-4 py-3 border-b border-[#E2E8F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-2 text-sm">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-semibold text-[#0F172A] dark:text-white flex items-center gap-1.5">
+                  <MapPin size={15} className="text-[#047857]" /> {mappedActiveStops.length} active stops
+                </span>
+                {routeMetrics.distanceKm !== null && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-[#047857] dark:text-emerald-300 border border-emerald-200 text-xs font-medium">
+                    <Clock size={12} /> {routeMetrics.distanceKm} km • ~{routeMetrics.etaMinutes} min {routeMetrics.source === 'straight_line_fallback' ? '(estimated)' : ''}
+                  </span>
                 )}
               </div>
+              {locationStatus !== 'granted' && (
+                <button type="button" onClick={requestCurrentLocation} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold cursor-pointer">
+                  <Compass size={12} className="text-[#047857]" /> {locationStatus === 'denied' ? 'GPS Denied — Retry' : 'Enable GPS'}
+                </button>
+              )}
+            </div>
 
-              <div className="p-6 bg-gray-50 border-t border-gray-100 mt-auto">
-                <button 
-                  onClick={submitPOD}
-                  disabled={signatureMode ? !hasSignature : !podImage}
-                  className="w-full bg-blue-600 text-white font-bold py-4 rounded-xl shadow-xl shadow-blue-600/20 hover:bg-blue-700 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                >
-                  <CheckCircle size={20} />{t("confirm sync delivery")}</button>
+            {tileFailed ? (
+              <div className="h-[420px] lg:h-[560px] p-6 flex flex-col items-center justify-center text-center">
+                <MapIcon size={28} className="text-[#64748B] mb-2" />
+                <p className="text-sm font-semibold text-[#0F172A] dark:text-white">Map tiles temporarily unreachable</p>
+                <p className="text-xs text-[#64748B] mt-1">Use Navigate on each order card for turn-by-turn directions.</p>
+                <button type="button" onClick={() => { tileErrCountRef.current = 0; setTileFailed(false); }} className="mt-4 px-4 py-2 rounded-lg bg-[#047857] text-white text-sm font-semibold cursor-pointer">Retry Map Tiles</button>
               </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            ) : (
+              <div className="h-[420px] lg:h-[560px] w-full relative z-0">
+                <MapContainer center={mapCenter} zoom={12} style={{ height: '100%', width: '100%' }}>
+                  <TileLayer
+                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+                    url={DEFAULT_TILE_URL}
+                    eventHandlers={{
+                      tileerror: () => {
+                        tileErrCountRef.current += 1;
+                        if (tileErrCountRef.current >= 4) setTileFailed(true);
+                      },
+                    }}
+                  />
+                  <MapRecenter bounds={mapBounds} center={mapCenter} />
+                  {currentLocation && isValidCoordPair(currentLocation.lat, currentLocation.lng) && (
+                    <Marker position={[currentLocation.lat, currentLocation.lng]}>
+                      <Popup><div className="text-xs font-sans"><p className="font-semibold text-[#047857]">Your Live Location</p><p>{currentLocation.lat}, {currentLocation.lng}</p></div></Popup>
+                    </Marker>
+                  )}
+                  {mappedActiveStops.map((stop) => (
+                    <Marker key={stop.order_id} position={[stop.lat, stop.lng]} eventHandlers={{ click: () => setSelectedOrderId(stop.order_id) }}>
+                      <Popup>
+                        <div className="text-xs font-sans space-y-1 max-w-[200px]">
+                          <p className="font-semibold text-[#0F172A]">{stop.order_ref} • {stop.customer_name}</p>
+                          <p className="text-slate-600">{stop.address}</p>
+                          <button type="button" onClick={() => handleOpenExternalNavigation(stop)} className="text-[#047857] font-semibold underline cursor-pointer">Open in Google Maps</button>
+                        </div>
+                      </Popup>
+                    </Marker>
+                  ))}
+                  {routeMetrics.geometry.length >= 2 && (
+                    <Polyline
+                      positions={routeMetrics.geometry}
+                      pathOptions={{ color: '#047857', weight: 4, dashArray: routeMetrics.source === 'straight_line_fallback' ? '6 8' : undefined }}
+                    />
+                  )}
+                </MapContainer>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
+      {/* Reject Assignment Modal */}
+      {rejectOrder && (
+        <div className="fixed inset-0 bg-slate-950/60 z-50 flex items-center justify-center p-4">
+          <form onSubmit={handleConfirmReject} className="bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 rounded-2xl max-w-md w-full p-5 space-y-4">
+            <h2 className="agri-section-title text-[#0F172A] dark:text-white">Reject {rejectOrder.order_ref}</h2>
+            <p className="text-sm text-[#64748B]">This returns the order immediately to dispatch so another eligible partner can accept it.</p>
+            <input required value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="Reason for rejection" className="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#0F172A] dark:text-white" />
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setRejectOrder(null)} className="flex-1 py-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 text-sm cursor-pointer">Cancel</button>
+              <button type="submit" className="flex-1 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold cursor-pointer">Confirm Reject</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Verify Delivery OTP + COD + POD Modal */}
+      {selectedPodOrder && (
+        <div className="fixed inset-0 bg-slate-950/60 z-50 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 rounded-2xl max-w-md w-full p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <h2 className="agri-section-title text-[#0F172A] dark:text-white">Verify OTP & Deliver — {selectedPodOrder.order_ref}</h2>
+            <p className="text-sm text-[#64748B] mt-0.5">Ask {selectedPodOrder.customer_name} for their 6-digit Delivery OTP.</p>
+
+            <form onSubmit={handleVerifyAndDeliver} className="space-y-4 mt-4">
+              <div>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-sm font-semibold text-[#0F172A] dark:text-slate-200">6-Digit Delivery OTP</label>
+                  <button
+                    type="button"
+                    onClick={() => api.post(`/delivery/orders/${selectedPodOrder.order_id}/generate-otp`).then((res) => toast.success(res.data?.message || 'Fresh OTP generated for customer')).catch(() => toast.error('Could not resend OTP'))}
+                    className="text-xs font-semibold text-[#047857] hover:underline cursor-pointer"
+                  >
+                    Resend OTP
+                  </button>
+                </div>
+                <input
+                  required
+                  inputMode="numeric"
+                  pattern="\d{6}"
+                  maxLength={6}
+                  value={otpInput}
+                  onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Enter 6-digit OTP"
+                  className="w-full px-3 py-2.5 text-base tracking-[0.3em] text-center font-bold rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#0F172A] dark:text-white"
+                />
+              </div>
+
+              {selectedPodOrder.cod_amount_due > 0 && (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-sm text-amber-900 dark:text-amber-200 cursor-pointer">
+                  <input type="checkbox" required checked={codChecked} onChange={(e) => setCodChecked(e.target.checked)} className="mt-1" />
+                  <span>I confirm I collected <strong>₹{selectedPodOrder.cod_amount_due.toFixed(2)}</strong> Cash on Delivery from the customer.</span>
+                </label>
+              )}
+
+              <div>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-sm font-semibold text-[#0F172A] dark:text-slate-200">Recipient Signature (Optional)</label>
+                  <button type="button" onClick={clearSignature} className="text-xs text-[#64748B] hover:text-rose-600 inline-flex items-center gap-1 cursor-pointer"><Eraser size={12} /> Clear</button>
+                </div>
+                <canvas
+                  ref={canvasRef}
+                  width={380}
+                  height={130}
+                  onMouseDown={startDrawing}
+                  onMouseMove={draw}
+                  onMouseUp={() => setIsDrawing(false)}
+                  onMouseLeave={() => setIsDrawing(false)}
+                  onTouchStart={startDrawing}
+                  onTouchMove={draw}
+                  onTouchEnd={() => setIsDrawing(false)}
+                  className="w-full h-32 bg-[#F8FAFC] dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-700 rounded-xl cursor-crosshair touch-none"
+                />
+              </div>
+
+              <textarea
+                rows={2}
+                value={podNotes}
+                onChange={(e) => setPodNotes(e.target.value)}
+                placeholder="Delivery notes (optional)..."
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#0F172A] dark:text-white"
+              />
+
+              <div className="flex gap-2.5">
+                <button type="button" onClick={() => setSelectedPodOrder(null)} className="flex-1 py-2.5 rounded-lg border border-[#E2E8F0] dark:border-slate-700 text-sm font-medium cursor-pointer">Cancel</button>
+                <button type="submit" disabled={podSaving || otpInput.length !== 6} className="flex-1 py-2.5 rounded-lg bg-[#047857] hover:bg-emerald-800 text-white text-sm font-semibold disabled:opacity-50 cursor-pointer">
+                  {podSaving ? 'Verifying...' : 'Confirm Delivered'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Report Issue Modal */}
+      {issueOrder && (
+        <div className="fixed inset-0 bg-slate-950/60 z-50 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 rounded-2xl max-w-md w-full p-5 shadow-2xl">
+            <h2 className="agri-section-title text-[#0F172A] dark:text-white">Report Issue — {issueOrder.order_ref}</h2>
+            <p className="text-sm text-[#64748B] mt-0.5">Logs failed attempt and notifies admin & customer.</p>
+            <form onSubmit={handleReportIssue} className="space-y-4 mt-4">
+              <select value={issueReason} onChange={(e) => setIssueReason(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#0F172A] dark:text-white">
+                {failureReasons.map((r) => <option key={r} value={r}>{r}</option>)}
+              </select>
+              <textarea rows={3} value={issueNotes} onChange={(e) => setIssueNotes(e.target.value)} placeholder="Describe what prevented delivery..." className="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#0F172A] dark:text-white" />
+              <div className="flex gap-2.5">
+                <button type="button" onClick={() => setIssueOrder(null)} className="flex-1 py-2.5 rounded-lg border border-[#E2E8F0] dark:border-slate-700 text-sm cursor-pointer">Cancel</button>
+                <button type="submit" disabled={issueSaving} className="flex-1 py-2.5 rounded-lg bg-rose-600 text-white text-sm font-semibold cursor-pointer">
+                  {issueSaving ? 'Submitting...' : 'Submit Issue'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

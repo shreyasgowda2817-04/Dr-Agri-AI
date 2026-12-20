@@ -1,18 +1,9 @@
 import React, { useState } from 'react';
-import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  GitCommit, 
-  PlusCircle, 
-  Calendar, 
-  CheckCircle2, 
-  AlertCircle, 
-  DollarSign, 
-  Pencil, 
-  Clock, 
-  Sparkles, 
+import {
+  PlusCircle,
+  Pencil,
   X,
-  FileCheck2,
   TrendingUp,
   Tag
 } from 'lucide-react';
@@ -20,7 +11,6 @@ import api from '../../services/api';
 import { toast } from 'react-toastify';
 
 const RecoveryTracker = ({ result, onUpdateReport, readOnly = false }) => {
-  const { t } = useTranslation();
   const [showLogModal, setShowLogModal] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -91,22 +81,19 @@ const RecoveryTracker = ({ result, onUpdateReport, readOnly = false }) => {
   };
 
   return (
-    <motion.div 
-      initial={{ opacity: 0, y: 15 }}
+    <motion.div
+      initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-gray-100 mt-6"
+      className="bg-white dark:bg-[#13261F] rounded-2xl p-5 sm:p-6 shadow-xs border border-gray-200/80 dark:border-[#1E3B2F]"
     >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
         <div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 mb-2">
-            <TrendingUp size={14} />
-            <span>Field Management & Verification</span>
-          </div>
-          <h3 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight">
-            Recovery History & Farmer Action Logs
+          <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
+            <TrendingUp size={18} className="text-[#047857] dark:text-[#D3F881]" />
+            Field Care Timeline
           </h3>
-          <p className="text-xs sm:text-sm text-gray-500 mt-1">
-            Track foliar applications, visual changes, and recovery progress over time.
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+            Log sprays, observations, and follow-up checks to track recovery over time.
           </p>
         </div>
 
@@ -114,7 +101,7 @@ const RecoveryTracker = ({ result, onUpdateReport, readOnly = false }) => {
           <button
             type="button"
             onClick={() => setShowLogModal(true)}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm transition hover:shadow-indigo-100"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#047857] hover:bg-[#065f46] text-white font-bold text-xs shadow-xs transition cursor-pointer"
           >
             <PlusCircle size={15} />
             <span>Log Treatment or Note</span>
@@ -123,69 +110,65 @@ const RecoveryTracker = ({ result, onUpdateReport, readOnly = false }) => {
       </div>
 
       {/* ── TIMELINE MILESTONES ── */}
-      <div className="relative pl-6 space-y-6 before:content-[''] before:absolute before:left-2.5 before:top-3 before:bottom-3 before:w-0.5 before:bg-gray-100">
+      <div className="relative pl-6 space-y-4 before:content-[''] before:absolute before:left-2.5 before:top-3 before:bottom-3 before:w-0.5 before:bg-gray-200 dark:before:bg-[#1E3B2F]">
         {timeline && timeline.length > 0 ? (
           timeline.map((event, idx) => (
             <div key={event.timeline_id || idx} className="relative group">
-              {/* Dot */}
-              <div className="absolute -left-6 top-1.5 w-5 h-5 rounded-full bg-white border-2 border-indigo-600 flex items-center justify-center shadow-xs">
-                <div className="w-2 h-2 rounded-full bg-indigo-600" />
+              <div className="absolute -left-6 top-1.5 w-5 h-5 rounded-full bg-white dark:bg-[#13261F] border-2 border-[#047857] flex items-center justify-center shadow-xs">
+                <div className="w-2 h-2 rounded-full bg-[#047857]" />
               </div>
 
-              {/* Event Card */}
-              <div className="bg-gray-50 rounded-2xl p-4 border border-gray-100 transition group-hover:border-indigo-200 group-hover:bg-indigo-50/20">
+              <div className="bg-[#F8FAFC] dark:bg-[#0D1A15] rounded-xl p-4 border border-gray-200/70 dark:border-[#1E3B2F]">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-gray-900">
+                    <span className="text-xs font-bold text-gray-900 dark:text-white">
                       {event.title}
                     </span>
                     {event.recovery_status && (
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border capitalize ${getStatusColor(event.recovery_status)}`}>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full border capitalize ${getStatusColor(event.recovery_status)}`}>
                         {event.recovery_status}
                       </span>
                     )}
                   </div>
-                  <span className="text-[11px] text-gray-400 font-mono">
+                  <span className="text-xs text-gray-500 dark:text-gray-400">
                     {new Date(event.timestamp || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 </div>
 
                 {event.description && (
-                  <p className="text-xs text-gray-600 leading-relaxed mb-2">
+                  <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed mb-2">
                     {event.description}
                   </p>
                 )}
 
                 {event.notes && (
-                  <p className="text-xs text-gray-600 italic bg-white/70 p-2.5 rounded-xl border border-gray-100 mb-2">
+                  <p className="text-xs text-gray-700 dark:text-gray-200 italic bg-white dark:bg-[#13261F] p-2.5 rounded-lg border border-gray-200/70 dark:border-[#1E3B2F] mb-2">
                     "{event.notes}"
                   </p>
                 )}
 
-                <div className="flex flex-wrap items-center gap-3 text-[11px] text-gray-500 font-medium">
+                <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500 dark:text-gray-400 font-medium">
                   {event.treatment_name && (
-                    <span className="inline-flex items-center gap-1 bg-white px-2 py-0.5 rounded-md border border-gray-100">
-                      <Tag size={11} className="text-indigo-500" />
+                    <span className="inline-flex items-center gap-1 bg-white dark:bg-[#13261F] px-2 py-0.5 rounded-md border border-gray-200/70 dark:border-[#1E3B2F]">
+                      <Tag size={11} className="text-[#047857]" />
                       <span>{event.treatment_name}</span>
                     </span>
                   )}
                   {event.cost !== undefined && event.cost !== null && (
-                    <span className="inline-flex items-center gap-1 bg-white px-2 py-0.5 rounded-md border border-gray-100 font-bold text-emerald-700">
+                    <span className="inline-flex items-center gap-1 bg-white dark:bg-[#13261F] px-2 py-0.5 rounded-md border border-gray-200/70 dark:border-[#1E3B2F] font-bold text-[#047857] dark:text-[#D3F881]">
                       <span>Expense: ₹{event.cost}</span>
                     </span>
                   )}
                   {event.recorded_by && (
-                    <span className="text-gray-400">
-                      By {event.recorded_by}
-                    </span>
+                    <span>By {event.recorded_by}</span>
                   )}
                 </div>
               </div>
             </div>
           ))
         ) : (
-          <div className="text-xs text-gray-400 italic py-4">
-            No recovery milestones recorded yet. Click "Log Treatment or Note" above to record your first field action.
+          <div className="text-xs text-gray-500 dark:text-gray-400 py-4">
+            No follow-up notes recorded yet. Click "Log Treatment or Note" to record your first field action.
           </div>
         )}
       </div>

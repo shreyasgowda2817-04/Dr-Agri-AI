@@ -49,7 +49,9 @@ vi.mock('../hooks/useFetchWithCache', () => ({
       retrieved_at: Math.floor(Date.now() / 1000)
     },
     loading: false
-  })
+  }),
+  fetchWithCache: () => Promise.resolve({ data: [] }),
+  clearFetchCache: () => {},
 }));
 
 const createMockStore = () => configureStore({

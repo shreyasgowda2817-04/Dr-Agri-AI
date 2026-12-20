@@ -43,6 +43,22 @@ async def create_ticket(
     insert_result = await db["tickets"].insert_one(new_ticket.model_dump())
     created = await db["tickets"].find_one({"_id": insert_result.inserted_id})
     created["_id"] = str(created["_id"])
+    try:
+        from app.services.notification_service import notify_admins
+        await notify_admins(
+            db,
+            category="support",
+            title_key="support.new.title",
+            body_key="support.new.body",
+            params={"subject": data.subject},
+            priority="high" if str(data.priority).upper() in ("HIGH", "URGENT") else "normal",
+            entity_id=created["id"],
+            entity_type="ticket",
+            action_url="/admin/tickets",
+            dedup_key=f"ticket_new:{created['id']}",
+        )
+    except Exception:
+        pass
     return MongoTicket(**created)
 
 @router.get("/", response_model=List[MongoTicket])
@@ -110,7 +126,29 @@ async def add_message(
             "$set": {"updated_at": datetime.now(timezone.utc)}
         }
     )
-    
+    if str(current_user.role).upper() in ["ADMIN", "SUPER_ADMIN"]:
+        try:
+            from app.api.routes.admin import record_admin_audit
+            await record_admin_audit(db, current_user, "ADMIN_REPLY_TICKET", "ticket", ticket_id)
+        except Exception:
+            pass
+        try:
+            from app.services.notification_service import send_notification
+            await send_notification(
+                db,
+                str(ticket.get("user_id")),
+                category="support",
+                title_key="support.reply.title",
+                body_key="support.reply.body",
+                params={"subject": ticket.get("subject") or "Support"},
+                priority="normal",
+                entity_id=ticket_id,
+                entity_type="ticket",
+                action_url="/support",
+                channels=["in_app", "push", "email"],
+            )
+        except Exception:
+            pass
     return new_message
 
 @router.put("/{ticket_id}/status", response_model=MongoTicket)
@@ -142,6 +180,10 @@ async def update_status(
         {"id": ticket_id},
         {"$set": update_data}
     )
-    
+    try:
+        from app.api.routes.admin import record_admin_audit
+        await record_admin_audit(db, current_user, "UPDATE_TICKET_STATUS", "ticket", ticket_id, {"previous_status": ticket.get("status"), "new_status": data.status})
+    except Exception:
+        pass
     updated = await db["tickets"].find_one({"id": ticket_id})
     return MongoTicket(**updated)

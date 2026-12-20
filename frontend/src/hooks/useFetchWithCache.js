@@ -1,8 +1,31 @@
 import { useState, useEffect } from 'react';
 import api from '../services/api';
 
-// Global cache map to persist data across route changes
+// Global cache map & in-flight deduplication across route changes
 const globalCache = new Map();
+const inFlightRequests = new Map();
+
+export const clearFetchCache = () => {
+  globalCache.clear();
+  inFlightRequests.clear();
+};
+
+export const fetchWithCache = (url) => {
+  if (!url) return Promise.resolve({ data: null });
+  let reqPromise = inFlightRequests.get(url);
+  if (!reqPromise) {
+    reqPromise = api.get(url)
+      .then((res) => {
+        globalCache.set(url, res.data);
+        return res;
+      })
+      .finally(() => {
+        inFlightRequests.delete(url);
+      });
+    inFlightRequests.set(url, reqPromise);
+  }
+  return reqPromise;
+};
 
 export default function useFetchWithCache(url, defaultValue = null) {
   // If data is in cache, return it immediately to prevent UI skeletons
@@ -13,18 +36,18 @@ export default function useFetchWithCache(url, defaultValue = null) {
 
   useEffect(() => {
     let isMounted = true;
-    
-    // Background stale-while-revalidate fetch
-    api.get(url)
+    if (!url) return () => { isMounted = false; };
+
+    // Background stale-while-revalidate fetch (shared in-flight deduplication)
+    fetchWithCache(url)
       .then(res => {
         if (isMounted) {
           const result = res.data;
           
-          // Only trigger re-render if data actually changed to prevent React cascading renders
-          if (JSON.stringify(globalCache.get(url)) !== JSON.stringify(result)) {
-            globalCache.set(url, result);
-            setData(result);
-          }
+          // Only update state if data actually changed to prevent redundant re-renders
+          setData((prev) =>
+            JSON.stringify(prev) === JSON.stringify(result) ? prev : result
+          );
           setLoading(false);
           setError(null);
         }

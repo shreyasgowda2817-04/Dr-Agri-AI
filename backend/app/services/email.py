@@ -1,8 +1,32 @@
+import asyncio
+import logging
+import os
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from datetime import datetime
+import httpx
 from app.core.config import settings
+from app.services.notification_service import NotificationService
+
+logger = logging.getLogger("dr_agri_ai.email")
+
+
+async def send_purchase_receipt(user_email: str, order_id: str, amount: float) -> bool:
+    """Send a marketplace purchase receipt email without blocking the event loop."""
+    subject = f"Dr Agri Marketplace Order #{order_id}"
+    body = (
+        f"Thank you for your purchase of ₹{amount:.2f} on Dr Agri AI.\n"
+        f"Order Reference: #{order_id}\n"
+        "Your items are being prepared for dispatch."
+    )
+    await asyncio.to_thread(
+        NotificationService.send_email,
+        user_email=user_email,
+        subject=subject,
+        body=body,
+    )
+    return True
 
 def send_reset_password_email(to_email: str, reset_link: str):
     if not settings.EMAIL_USER or not settings.EMAIL_PASS:
@@ -56,3 +80,104 @@ def send_reset_password_email(to_email: str, reset_link: str):
     except Exception as e:
         print(f"Error sending email: {e}")
         return False
+
+
+def _send_otp_via_smtp_sync(to_email: str, order_ref: str, subject: str, text_body: str, html_body: str) -> dict:
+    sender_email = (settings.EMAIL_USER or "").strip()
+    sender_password = (settings.EMAIL_PASS or "").strip()
+    if not (sender_email and sender_password):
+        return {"sent": False, "channel": "in_app_only", "reason": "SMTP credentials not configured"}
+
+    message = MIMEMultipart("alternative")
+    message["Subject"] = subject
+    message["From"] = sender_email
+    message["To"] = to_email
+    message.attach(MIMEText(text_body, "plain"))
+    message.attach(MIMEText(html_body, "html"))
+
+    try:
+        if int(settings.SMTP_PORT) == 465:
+            server = smtplib.SMTP_SSL(settings.SMTP_SERVER, int(settings.SMTP_PORT), timeout=10)
+        else:
+            server = smtplib.SMTP(settings.SMTP_SERVER, int(settings.SMTP_PORT), timeout=10)
+            server.starttls()
+        with server:
+            server.login(sender_email, sender_password)
+            server.sendmail(sender_email, to_email, message.as_string())
+        return {"sent": True, "channel": "email", "provider": "smtp"}
+    except smtplib.SMTPAuthenticationError:
+        logger.warning("SMTP authentication failed when sending Delivery OTP for %s", order_ref)
+        return {"sent": False, "channel": "in_app_only", "reason": "SMTP authentication failed"}
+    except Exception as exc:
+        logger.warning("SMTP Delivery OTP send error for %s: %s", order_ref, type(exc).__name__)
+        return {"sent": False, "channel": "in_app_only", "reason": "SMTP provider unreachable"}
+
+
+async def send_delivery_otp_email(
+    to_email: str | None,
+    order_ref: str,
+    otp_code: str,
+    expires_at_iso: str,
+) -> dict:
+    """
+    Sends a Delivery OTP email to the customer using:
+    1) SendGrid REST API if SENDGRID_API_KEY + sender email are configured, else
+    2) Configured SMTP (Gmail App Password, SendGrid SMTP, etc.) via EMAIL_USER/EMAIL_PASS.
+    Never logs or leaks the OTP code and returns an honest in_app_only fallback on error.
+    """
+    clean_email = str(to_email or "").strip()
+    if not clean_email or "@" not in clean_email:
+        return {"sent": False, "channel": "in_app_only", "reason": "Customer email unavailable"}
+
+    subject = f"Dr Agri AI Delivery OTP — Order {order_ref}"
+    text_body = (
+        f"Your Delivery OTP for order {order_ref} is: {otp_code}\n\n"
+        f"Only share this code with your assigned delivery partner once you receive your order.\n"
+        f"Valid until: {expires_at_iso}\n"
+    )
+    html_body = f"""
+    <html>
+      <body style="font-family: Arial, sans-serif; background-color: #f8fafc; padding: 24px;">
+        <div style="max-width: 520px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 28px;">
+          <h2 style="color: #047857; margin: 0 0 8px 0;">Dr Agri AI</h2>
+          <p style="color: #0f172a; font-size: 16px; font-weight: bold; margin: 0 0 12px 0;">Your Order {order_ref} is Out for Delivery</p>
+          <p style="color: #475569; font-size: 14px; line-height: 1.5; margin: 0 0 20px 0;">
+            Share the one-time verification code below with your assigned delivery partner <strong>only after</strong> you receive your package.
+          </p>
+          <div style="background-color: #ecfdf5; border: 2px solid #047857; border-radius: 10px; padding: 16px; text-align: center; margin-bottom: 18px;">
+            <span style="font-size: 30px; font-weight: 800; letter-spacing: 8px; color: #047857;">{otp_code}</span>
+          </div>
+          <p style="color: #64748b; font-size: 12px; margin: 0;">Expires: {expires_at_iso}</p>
+        </div>
+      </body>
+    </html>
+    """
+
+    sg_key = (os.getenv("SENDGRID_API_KEY") or getattr(settings, "SENDGRID_API_KEY", None) or "").strip()
+    sg_from = (os.getenv("SENDGRID_FROM_EMAIL") or getattr(settings, "SENDGRID_FROM_EMAIL", None) or settings.EMAIL_USER or "").strip()
+    if sg_key and sg_from:
+        payload = {
+            "personalizations": [{"to": [{"email": clean_email}]}],
+            "from": {"email": sg_from, "name": "Dr Agri AI"},
+            "subject": subject,
+            "content": [
+                {"type": "text/plain", "value": text_body},
+                {"type": "text/html", "value": html_body},
+            ],
+        }
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.post(
+                    "https://api.sendgrid.com/v3/mail/send",
+                    headers={"Authorization": f"Bearer {sg_key}", "Content-Type": "application/json"},
+                    json=payload,
+                )
+            if 200 <= resp.status_code < 300:
+                return {"sent": True, "channel": "email", "provider": "sendgrid"}
+            logger.warning("SendGrid Delivery OTP failed (%s) for %s", resp.status_code, order_ref)
+            return {"sent": False, "channel": "in_app_only", "reason": f"SendGrid returned HTTP {resp.status_code}"}
+        except Exception as exc:
+            logger.warning("SendGrid Delivery OTP error for %s: %s", order_ref, type(exc).__name__)
+            return {"sent": False, "channel": "in_app_only", "reason": "SendGrid unreachable"}
+
+    return await asyncio.to_thread(_send_otp_via_smtp_sync, clean_email, order_ref, subject, text_body, html_body)

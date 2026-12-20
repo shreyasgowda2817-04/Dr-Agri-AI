@@ -1,10 +1,9 @@
 import { useTranslation } from "react-i18next";
 import { useState, useEffect, useRef } from 'react';
-import { Search, Loader2, Sparkles, Navigation, Info, ArrowRight, Zap, Target, CreditCard, LayoutDashboard, Settings, ShoppingBagIcon, CropIcon, CornerUpLeftIcon, LeafIcon } from 'lucide-react';
+import {Search, Loader2, Sparkles, Navigation, Info, ArrowRight, Zap, Target, CreditCard, LayoutDashboard, ShoppingBagIcon, LeafIcon} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import api from '../../services/api';
 import { motion, AnimatePresence } from 'framer-motion';
-import CropManager from "../../pages/CropManager";
 
 const GlobalSearch = () => {
   const { t } = useTranslation();
@@ -20,9 +19,7 @@ const GlobalSearch = () => {
   // Handle Cmd+K / Ctrl+K shortcut
   useEffect(() => {
     const handleKeyDown = (e) => {
-      
-
-      if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsOpen((prev) => !prev);
       }

@@ -1,113 +1,330 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSelector } from 'react-redux';
 import api from '../services/api';
 import useFetchWithCache from '../hooks/useFetchWithCache';
-import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
-import { 
-  CloudRain, Activity, IndianRupee, Target, Bell, ArrowRight,
-  Zap, Calendar, Package, TrendingUp, AlertTriangle, ShieldCheck, HeartPulse, CheckCircle,
-  Sun, CloudSun, Cloud, CloudLightning, Snowflake, CloudFog, CloudDrizzle, Droplets, Wind, MapPin, Thermometer, Umbrella, CloudOff,
-  Sparkles
+import {
+  Activity, IndianRupee, Target, Bell, ArrowRight,
+  Zap, AlertTriangle, ShieldCheck, HeartPulse, CheckCircle,
+  Sun, CloudSun, Cloud, CloudLightning, Snowflake, CloudFog, CloudDrizzle, CloudRain,
+  MapPin, CloudOff, Sparkles, SlidersHorizontal, Sprout, CalendarDays, Video, TrendingUp, History,
+  Search, RefreshCw
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import SmartFarmAlerts from '../components/dashboard/SmartFarmAlerts';
 import PremiumWeatherWidget from '../components/weather/PremiumWeatherWidget';
-
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import GovernmentSchemes from '../components/GovernmentSchemes';
 import SponsoredAds from '../components/ads/SponsoredAds';
 
+const DEFAULT_WIDGET_PREFS = {
+  intelligence: true,
+  kpis: true,
+  health_chart: true,
+  tasks_crops: true,
+  reports_experts: true,
+  weather: true,
+  alerts_schemes: true,
+};
+
+const WIDGET_LABELS = [
+  { key: 'intelligence', label: 'AI Intelligence Brief' },
+  { key: 'kpis', label: 'KPI Summary Cards' },
+  { key: 'health_chart', label: 'Health Score & Trend Chart' },
+  { key: 'tasks_crops', label: 'Upcoming Tasks & My Crops' },
+  { key: 'reports_experts', label: 'Recent Scans & Experts' },
+  { key: 'weather', label: 'Weather & Spray Advisory' },
+  { key: 'alerts_schemes', label: 'Smart Alerts & Govt Schemes' },
+];
+
 const Dashboard = () => {
   const { t } = useTranslation();
   const { user } = useSelector((state) => state.auth);
-  
-  
-  // Stale-while-revalidate data fetching (INSTANT load on route return)
-  const { data: history, loading: loadingHistory } = useFetchWithCache('/reports/history', []);
-  const { data: orders, loading: loadingOrders } = useFetchWithCache('/payments/orders', []);
-  const { data: finance, loading: loadingFinance } = useFetchWithCache('/finance/summary', { total_revenue: 0, chart_data: [] });
-  const { data: farms, loading: loadingFarms } = useFetchWithCache('/finance/farms', []);
+
+  // Cached real API slices
+  const { data: historyData, loading: loadingHistory } = useFetchWithCache('/reports/history', []);
+  const { data: finance, loading: loadingFinance } = useFetchWithCache('/finance/summary', { total_revenue: 0, total_expense: 0, chart_data: [] });
+  const { data: farmsData, loading: loadingFarms } = useFetchWithCache('/finance/farms', []);
+  const { data: cropsData, loading: loadingCrops } = useFetchWithCache('/crops', []);
+
+  const history = useMemo(
+    () => (Array.isArray(historyData) ? historyData : (historyData?.items || [])),
+    [historyData]
+  );
+  const farms = Array.isArray(farmsData) ? farmsData : [];
+  const crops = Array.isArray(cropsData) ? cropsData : [];
+
+  // Widget customization
+  const [showCustomize, setShowCustomize] = useState(false);
+  const [widgetPrefs, setWidgetPrefs] = useState(() => {
+    try {
+      const saved = localStorage.getItem('dr_agri_dashboard_widgets');
+      return saved ? { ...DEFAULT_WIDGET_PREFS, ...JSON.parse(saved) } : DEFAULT_WIDGET_PREFS;
+    } catch {
+      return DEFAULT_WIDGET_PREFS;
+    }
+  });
+
+  const toggleWidgetPref = (key) => {
+    setWidgetPrefs((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem('dr_agri_dashboard_widgets', JSON.stringify(next));
+      } catch {
+        // ignore storage failure
+      }
+      return next;
+    });
+  };
 
   // Weather & Telemetry State
-  const cachedWeather = sessionStorage.getItem('dr_agri_weather');
+  const [searchParams] = useSearchParams();
+  const cachedWeather = (() => {
+    try {
+      return sessionStorage.getItem('dr_agri_weather');
+    } catch {
+      return null;
+    }
+  })();
   const [weather, setWeather] = useState(cachedWeather ? JSON.parse(cachedWeather) : null);
   const [loadingTelemetry, setLoadingTelemetry] = useState(!cachedWeather);
+  const [searchingCity, setSearchingCity] = useState(false);
   const [isGpsActive, setIsGpsActive] = useState(false);
   const [gpsLocationName, setGpsLocationName] = useState('Detecting area...');
+  const [selectedWeatherPlotId, setSelectedWeatherPlotId] = useState('');
+  const [fallbackCityQuery, setFallbackCityQuery] = useState('');
+  const lastWeatherUrlRef = useRef('');
 
-  // {t('health_score')} State (Mock ML)
-  const cachedHealth = sessionStorage.getItem('dr_agri_health');
-  const [healthScore, setHealthScore] = useState(cachedHealth ? JSON.parse(cachedHealth) : null);
-  const [loadingHealth, setLoadingHealth] = useState(!cachedHealth);
+  // Real Farm Health Score from /health-score
+  const [healthScore, setHealthScore] = useState(null);
+  const [loadingHealth, setLoadingHealth] = useState(true);
 
-  useEffect(() => {
-    // Generate {t('health_score')} once per session
-    if (!cachedHealth) {
-      setTimeout(() => {
-        const score = Math.floor(Math.random() * (980 - 750 + 1) + 750);
-        const healthObj = {
-          score: score,
-          details: [
-            "+ Optimal crop rotation detected",
-            "+ Consistent irrigation schedule",
-            "- Minor pest risk in Sector A"
-          ]
-        };
-        setHealthScore(healthObj);
-        sessionStorage.setItem('dr_agri_health', JSON.stringify(healthObj));
-        setLoadingHealth(false);
-      }, 500);
-    }
+  // Tasks, Notifications, Experts
+  const [tasks, setTasks] = useState([]);
+  const [loadingTasks, setLoadingTasks] = useState(true);
+  const [experts, setExperts] = useState([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
-    // Async Weather Fetching
-    const fetchWeather = (url) => {
-      
+  // Chart range ('7d' | '30d')
+  const [chartRange, setChartRange] = useState('7d');
 
-      api.get(url).then(res => {
-        if (res.data && !res.data.error) {
-          setWeather(res.data);
-          sessionStorage.setItem('dr_agri_weather', JSON.stringify(res.data));
+  const fetchWeather = async (url, customLabel = null) => {
+    if (customLabel) setSearchingCity(true);
+    lastWeatherUrlRef.current = url;
+    try {
+      const res = await api.get(url);
+      if (res?.data && !res.data.error && (res.data.current || res.data.temperature !== undefined)) {
+        const normalized = res.data.current
+          ? res.data
+          : {
+              ...res.data,
+              current: {
+                temperature_2m: res.data.temperature ?? 28,
+                relative_humidity_2m: res.data.humidity ?? 60,
+                apparent_temperature: res.data.feels_like ?? res.data.temperature ?? 28,
+                wind_speed_10m: res.data.wind_speed ?? 8,
+                weather_code: 1,
+                is_day: 1,
+              },
+              daily: {
+                time: [],
+                weather_code: [],
+                temperature_2m_max: [],
+                temperature_2m_min: [],
+                precipitation_probability_max: [res.data.rain_probability ?? 0],
+              },
+            };
+        setWeather(normalized);
+        if (customLabel) setGpsLocationName(normalized.location_name || customLabel);
+        try {
+          sessionStorage.setItem('dr_agri_weather', JSON.stringify(normalized));
+        } catch {
+          // ignore
         }
-      }).catch(err => console.error(err))
-        .finally(() => setLoadingTelemetry(false));
-    };
+      }
+    } catch {
+      // handled gracefully by fallback UI
+    } finally {
+      setLoadingTelemetry(false);
+      setSearchingCity(false);
+    }
+  };
 
-    if ("geolocation" in navigator) {
+  const requestGpsOrProfileWeather = (forceRefresh = false) => {
+    const suffix = forceRefresh ? '&refresh=true' : '';
+    setSelectedWeatherPlotId('');
+    if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
       navigator.geolocation.getCurrentPosition(
         (position) => {
           setIsGpsActive(true);
-          fetchWeather(`/weather/forecast?lat=${position.coords.latitude}&lon=${position.coords.longitude}`);
+          fetchWeather(`/weather/forecast?lat=${position.coords.latitude}&lon=${position.coords.longitude}${suffix}`);
           fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${position.coords.latitude}&lon=${position.coords.longitude}&accept-language=en`)
-            .then(res => res.json())
-            .then(data => {
-              if (data && data.address) {
+            .then((res) => res.json())
+            .then((data) => {
+              if (data?.address) {
                 const locality = data.address.suburb || data.address.neighbourhood || data.address.city_district || data.address.city || data.address.town || data.address.village || 'Current Location';
                 setGpsLocationName(locality);
               } else {
                 setGpsLocationName('Current Location');
               }
-            }).catch(() => setGpsLocationName('Current Location'));
+            })
+            .catch(() => setGpsLocationName('Current Location'));
         },
-        () => fetchWeather('/weather'),
+        () => {
+          setIsGpsActive(false);
+          const fallbackLoc = user?.location ? `/weather/forecast?city=${encodeURIComponent(user.location)}${suffix}` : '/weather';
+          fetchWeather(fallbackLoc);
+        },
         { timeout: 5000 }
       );
     } else {
-      fetchWeather('/weather');
+      setIsGpsActive(false);
+      const fallbackLoc = user?.location ? `/weather/forecast?city=${encodeURIComponent(user.location)}${suffix}` : '/weather';
+      fetchWeather(fallbackLoc);
     }
-  }, []);
+  };
 
-  const diseasesFound = history?.filter(h => h.disease_name && !h.disease_name.toLowerCase().includes('healthy') && !h.disease_name.toLowerCase().includes('background')).length || 0;
+  const handleSelectWeatherPlot = (plotId) => {
+    setSelectedWeatherPlotId(plotId);
+    if (!plotId) {
+      requestGpsOrProfileWeather();
+      return;
+    }
+    const chosen = farms.find((f) => String(f.id || f._id) === String(plotId));
+    if (!chosen) return;
+    setIsGpsActive(false);
+    const lat = chosen.latitude ?? chosen.location_lat;
+    const lon = chosen.longitude ?? chosen.location_lon;
+    if (lat != null && lon != null) {
+      fetchWeather(`/weather/forecast?lat=${lat}&lon=${lon}`, chosen.location_name || chosen.name);
+    } else if (chosen.location_name || chosen.village) {
+      const city = chosen.location_name || chosen.village;
+      fetchWeather(`/weather/forecast?city=${encodeURIComponent(city)}`, chosen.name);
+    } else {
+      fetchWeather(`/weather?farm_id=${encodeURIComponent(plotId)}`, chosen.name);
+    }
+  };
 
-  const dynamicChart = [
-    { name: 'Mon', health: 85, risk: 15 },
-    { name: 'Tue', health: 88, risk: 12 },
-    { name: 'Wed', health: 82, risk: 18 },
-    { name: 'Thu', health: 91, risk: 9 },
-    { name: 'Fri', health: 86, risk: 14 },
-    { name: 'Sat', health: 93, risk: 7 },
-    { name: 'Sun', health: healthScore?.score ? Math.round(healthScore.score / 10) : 90, risk: healthScore?.score ? 100 - Math.round(healthScore.score / 10) : 10 }
-  ];
+  const handleRefreshWeather = () => {
+    const base = lastWeatherUrlRef.current;
+    if (base && base.includes('/weather/forecast')) {
+      const sep = base.includes('?') ? '&' : '?';
+      fetchWeather(`${base.replace(/(&|\?)refresh=true/g, '')}${sep}refresh=true`, weather?.location_name || 'Updated');
+    } else {
+      requestGpsOrProfileWeather(true);
+    }
+  };
+
+  useEffect(() => {
+    // 1. Real Farm Health Score
+    api.get('/health-score')
+      .then((res) => {
+        if (res?.data && typeof res.data.score === 'number') {
+          setHealthScore(res.data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setLoadingHealth(false));
+
+    // 2. Tasks
+    api.get('/calendar/tasks')
+      .then((res) => {
+        setTasks(Array.isArray(res?.data) ? res.data : []);
+      })
+      .catch(() => {})
+      .finally(() => setLoadingTasks(false));
+
+    // 3. Experts
+    api.get('/consultations/experts')
+      .then((res) => {
+        setExperts(Array.isArray(res?.data) ? res.data : []);
+      })
+      .catch(() => {});
+
+    // 4. Unread notifications count
+    api.get('/notifications/unread-count')
+      .then((res) => {
+        if (typeof res?.data?.unread_count === 'number') {
+          setUnreadNotifications(res.data.unread_count);
+        }
+      })
+      .catch(() => {});
+
+    // 5. Weather / GPS
+    requestGpsOrProfileWeather();
+  }, [user?.location]);
+
+  useEffect(() => {
+    if (searchParams.get('focus') === 'weather') {
+      const el = document.getElementById('farm-weather-section');
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  }, [searchParams, loadingTelemetry]);
+
+  const handleCompleteTask = async (taskId) => {
+    try {
+      await api.put(`/calendar/tasks/${taskId}/complete`);
+      setTasks((prev) => prev.map((tk) => (tk.id === taskId ? { ...tk, is_completed: true } : tk)));
+    } catch {
+      // handled silently
+    }
+  };
+
+  const diseasesFound = history.filter(
+    (h) =>
+      !h.is_uncertain &&
+      h.disease_name &&
+      !h.disease_name.toLowerCase().includes('healthy') &&
+      !h.disease_name.toLowerCase().includes('background')
+  ).length;
+
+  // Non-random analytics derived directly from historical scan reports + current health score
+  const { dynamicChart, hasRealHistoryTrend } = useMemo(() => {
+    const days = chartRange === '30d' ? 30 : 7;
+    const baselineHealth = healthScore?.score ? Math.round(healthScore.score / 10) : 75;
+    const byDate = new Map();
+
+    for (const report of history) {
+      if (!report.created_at) continue;
+      const key = new Date(report.created_at).toISOString().slice(0, 10);
+      const isHealthy = (report.disease_name || '').toLowerCase().includes('healthy');
+      const severity = Number(report.severity_percentage ?? (report.severity === 'High' ? 65 : report.severity === 'Medium' ? 35 : 15));
+      const reportHealth = report.is_uncertain ? baselineHealth : (isHealthy ? 96 : Math.max(20, 100 - severity));
+      const existing = byDate.get(key) || [];
+      existing.push(reportHealth);
+      byDate.set(key, existing);
+    }
+
+    const points = [];
+    let lastKnown = baselineHealth;
+    const step = days === 30 ? 3 : 1;
+    for (let i = days - 1; i >= 0; i -= step) {
+      const dt = new Date(Date.now() - i * 86400000);
+      const isoKey = dt.toISOString().slice(0, 10);
+      const label = days === 7
+        ? dt.toLocaleDateString('en-US', { weekday: 'short' })
+        : dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const entries = byDate.get(isoKey);
+      if (entries && entries.length > 0) {
+        lastKnown = Math.round(entries.reduce((a, b) => a + b, 0) / entries.length);
+      }
+      points.push({
+        name: label,
+        health: lastKnown,
+        risk: Math.max(0, 100 - lastKnown),
+      });
+    }
+
+    return {
+      dynamicChart: points,
+      hasRealHistoryTrend: byDate.size > 0,
+    };
+  }, [history, chartRange, healthScore?.score]);
+
+  const pendingTasks = tasks.filter((tk) => !tk.is_completed).slice(0, 4);
+  const netBalance = (Number(finance?.total_revenue || 0) - Number(finance?.total_expense || 0)).toFixed(0);
 
   const renderWeatherIcon = (code = 0, size = 14) => {
     if ([0].includes(code)) return <Sun size={size} className="text-amber-400 shrink-0" />;
@@ -121,40 +338,29 @@ const Dashboard = () => {
   };
 
   return (
-    <div className="w-full max-w-7xl mx-auto py-2 sm:py-6 pb-24 md:pb-6 overflow-hidden">
-
+    <div className="w-full max-w-7xl mx-auto py-2 sm:py-6 pb-24 md:pb-8 overflow-hidden space-y-6">
       {/* ─── MOBILE-ONLY ILLUSTRATIVE HERO BANNER (< 768px) ─── */}
-      <div className="block md:hidden mb-4 sm:mb-6 w-full rounded-2xl sm:rounded-3xl overflow-hidden relative shadow-lg border border-emerald-900/20 dark:border-emerald-800/40 bg-gray-950">
-        {/* Agriculture Farm Landscape & Farmer Illustration Background */}
-        <img 
-          src="/dr_agri_banner.png" 
-          alt="Dr Agri AI Farmer and Crop Field" 
+      <div className="block md:hidden w-full rounded-2xl sm:rounded-3xl overflow-hidden relative shadow-lg border border-[#096B50]/30 bg-gray-950">
+        <img
+          src="/dr_agri_banner.png"
+          alt="Dr Agri AI Farmer and Crop Field"
           className="absolute inset-0 w-full h-full object-cover object-[78%_center] select-none"
         />
-        
-        {/* Subtle Dark Gradient Overlay for Maximum Readability */}
         <div className="absolute inset-0 bg-gradient-to-t from-gray-950 via-gray-950/80 to-gray-900/35"></div>
         <div className="absolute inset-0 bg-gradient-to-r from-gray-950/95 via-gray-950/70 to-transparent"></div>
 
-        {/* Ambient Top Glow */}
-        <div className="absolute -top-10 -right-10 w-40 h-40 bg-emerald-500/20 rounded-full blur-2xl pointer-events-none"></div>
-
-        {/* Content Container */}
         <div className="relative z-10 p-4 xs:p-5 flex flex-col justify-between min-h-[250px] xs:min-h-[265px]">
-          
-          {/* Top Row: Brand Tag & Compact Weather Overlay */}
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="inline-flex items-center gap-1.5 bg-emerald-950/80 backdrop-blur-md px-2.5 py-1 rounded-full border border-emerald-500/30 text-[11px] font-bold text-emerald-300 shadow-xs">
-              <Sparkles size={12} className="text-emerald-400" />
+            <div className="inline-flex items-center gap-1.5 bg-[#103D32]/90 backdrop-blur-md px-2.5 py-1 rounded-full border border-[#D3F881]/30 text-[11px] font-bold text-[#D3F881] shadow-xs">
+              <Sparkles size={12} />
               <span>Dr. Agri AI</span>
-              <span className="text-emerald-500/60">•</span>
-              <span className="text-emerald-200/90 font-medium">Smart Farm</span>
+              <span className="opacity-60">•</span>
+              <span className="text-emerald-100 font-medium">Smart Farm</span>
             </div>
 
-            {/* Compact Weather Overlay */}
             {loadingTelemetry ? (
               <div className="inline-flex items-center gap-1.5 bg-black/55 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/15 text-[11px] text-gray-300 animate-pulse">
-                <Cloud size={13} className="text-gray-400" />
+                <Cloud size={13} />
                 <span>Locating...</span>
               </div>
             ) : weather?.current ? (
@@ -162,20 +368,18 @@ const Dashboard = () => {
                 {renderWeatherIcon(weather.current.weather_code, 13)}
                 <span className="font-extrabold text-xs">{Math.round(weather.current.temperature_2m)}{t('_c')}</span>
                 <span className="text-white/30 text-[10px]">•</span>
-                <span className="text-emerald-300 text-[11px] font-medium truncate max-w-[95px] xs:max-w-[125px] flex items-center gap-0.5">
-                  <MapPin size={10} className="shrink-0 text-emerald-400" />
-                  {isGpsActive ? gpsLocationName : (user?.location || 'My Farm')}
+                <span className="text-[#D3F881] text-[11px] font-medium truncate max-w-[115px] flex items-center gap-0.5">
+                  <MapPin size={10} className="shrink-0" />
+                  {weather.location_name || (isGpsActive ? gpsLocationName : (user?.location || 'My Farm'))}
                 </span>
               </div>
             ) : null}
           </div>
 
-          {/* Bottom Area: Welcome Message, AI Scan Description & "Scan Now" Button */}
           <div className="mt-3 xs:mt-4 space-y-2">
             <div>
-              <p className="text-emerald-400 text-xs font-bold tracking-wide uppercase flex items-center gap-1">
+              <p className="text-[#D3F881] text-xs font-bold tracking-wide uppercase flex items-center gap-1">
                 <span>{t('welcome')}, {user?.name ? user.name.split(' ')[0] : 'Farmer'}</span>
-                <span className="inline-block animate-pulse">🌾</span>
               </p>
               <h2 className="text-xl xs:text-2xl font-black text-white tracking-tight leading-tight mt-0.5 drop-shadow-xs">
                 {t('live_crop_monitoring')}
@@ -187,226 +391,567 @@ const Dashboard = () => {
             </p>
 
             <div className="pt-1.5 flex items-center gap-2.5 flex-wrap">
-              <Link 
-                to="/scan" 
-                className="inline-flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 active:scale-95 text-white px-5 py-2.5 rounded-xl text-xs xs:text-sm font-bold shadow-lg shadow-emerald-950/60 border border-emerald-400/30 transition-all duration-150"
+              <Link
+                to="/scan"
+                className="inline-flex items-center justify-center gap-2 bg-[#096B50] hover:bg-[#103D32] active:scale-95 text-white px-5 py-2.5 rounded-xl text-xs xs:text-sm font-bold shadow-lg border border-[#D3F881]/40 transition-all duration-150"
               >
-                <Zap size={16} className="text-white fill-white/20" />
+                <Zap size={16} />
                 <span>Scan Now</span>
-                <ArrowRight size={14} className="text-emerald-100" />
+                <ArrowRight size={14} className="text-[#D3F881]" />
               </Link>
-              <span className="text-[11px] text-emerald-200/80 font-medium hidden xs:inline">
-                Instant crop triage
-              </span>
+              <Link
+                to="/notifications"
+                className="inline-flex items-center gap-1.5 bg-white/10 backdrop-blur-md text-white px-3 py-2 rounded-xl text-xs font-bold border border-white/15"
+              >
+                <Bell size={14} /> {unreadNotifications > 0 ? `${unreadNotifications} Alerts` : 'Alerts'}
+              </Link>
             </div>
           </div>
         </div>
       </div>
 
-      {/* ─── DESKTOP & TABLET BANNER HEADER (>= 768px) - Strictly Unchanged ─── */}
-      <div className="hidden md:flex mb-6 sm:mb-8 w-full min-h-[16rem] sm:h-72 md:h-80 rounded-2xl overflow-hidden relative shadow-sm border border-gray-200 dark:border-gray-700 flex-col justify-between">
-        <img 
-          src="/dashboard-banner.jpg" 
-          alt="Smart Farm Dashboard Banner" 
+      {/* ─── DESKTOP & TABLET BANNER HEADER (>= 768px) ─── */}
+      <div className="hidden md:flex w-full min-h-[16rem] sm:h-72 rounded-3xl overflow-hidden relative shadow-sm border border-gray-200 dark:border-[#1E3B2F] flex-col justify-between">
+        <img
+          src="/dashboard-banner.jpg"
+          alt="Smart Farm Dashboard Banner"
           className="absolute inset-0 w-full h-full object-cover object-[center_25%]"
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-gray-900/85 via-gray-900/30 to-gray-900/90"></div>
-        
-        {/* Top of Banner: Overview & Button */}
-        <div className="relative z-10 p-4 sm:p-6 md:p-8 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
+        <div className="absolute inset-0 bg-gradient-to-b from-gray-900/85 via-gray-900/35 to-gray-900/90"></div>
+
+        <div className="relative z-10 p-6 md:p-8 flex justify-between items-start gap-4">
           <div>
-            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-              <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight drop-shadow-sm">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-3xl font-bold text-white tracking-tight drop-shadow-sm">
                 {t('overview')}
               </h1>
               {weather?.current && (
-                <div className="flex items-center gap-1.5 bg-black/40 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/20 shadow-sm">
-                  {(() => {
-                    const code = weather.current.weather_code || 0;
-                    if ([0].includes(code)) return <Sun size={15} className="text-amber-400" />;
-                    if ([1,2,3].includes(code)) return <CloudSun size={15} className="text-amber-400" />;
-                    if ([45,48].includes(code)) return <CloudFog size={15} className="text-gray-300" />;
-                    if ([51,53,55,56,57].includes(code)) return <CloudDrizzle size={15} className="text-blue-300" />;
-                    if ([61,63,65,66,67,80,81,82].includes(code)) return <CloudRain size={15} className="text-blue-400" />;
-                    if ([71,73,75,77,85,86].includes(code)) return <Snowflake size={15} className="text-blue-200" />;
-                    if ([95,96,99].includes(code)) return <CloudLightning size={15} className="text-purple-400" />;
-                    return <Cloud size={15} className="text-gray-300" />;
-                  })()}
-                  <span className="text-white font-bold text-xs sm:text-sm">{Math.round(weather.current.temperature_2m)}{t("_c")}</span>
+                <div className="flex items-center gap-1.5 bg-black/45 backdrop-blur-md px-3 py-1 rounded-full border border-white/20 shadow-sm">
+                  {renderWeatherIcon(weather.current.weather_code, 15)}
+                  <span className="text-white font-bold text-sm">{Math.round(weather.current.temperature_2m)}{t('_c')}</span>
                 </div>
               )}
             </div>
-            <p className="text-gray-200 text-xs sm:text-sm mt-1 drop-shadow-sm font-medium">
+            <p className="text-gray-200 text-sm mt-1 drop-shadow-sm font-medium">
               {t('welcome')} {user?.name}. {t('heres_whats_happening')}
             </p>
           </div>
-          
-          <div className="flex items-center gap-3 w-full sm:w-auto">
-            <Link to="/scan" className="w-full sm:w-auto justify-center bg-emerald-600 text-white px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold hover:bg-emerald-700 transition flex items-center gap-2 shadow-lg border border-emerald-500/50 backdrop-blur-sm">
-              <Zap size={16} />{t("new_ai_scan")}</Link>
+
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setShowCustomize((s) => !s)}
+              className="bg-black/40 hover:bg-black/60 text-white px-4 py-2.5 rounded-xl text-sm font-semibold border border-white/20 backdrop-blur-sm flex items-center gap-2 transition"
+            >
+              <SlidersHorizontal size={15} /> Customize
+            </button>
+            <Link to="/scan" className="bg-[#096B50] hover:bg-[#103D32] text-white px-5 py-2.5 rounded-xl text-sm font-bold transition flex items-center gap-2 shadow-lg border border-[#D3F881]/40">
+              <Zap size={16} />{t("new_ai_scan")}
+            </Link>
           </div>
         </div>
 
-        {/* Bottom of Banner */}
-        <div className="relative z-10 p-4 sm:p-6 md:p-8 flex justify-between items-end mt-auto">
+        <div className="relative z-10 p-6 md:p-8 flex justify-between items-end mt-auto">
           <div className="text-white">
-            <p className="text-xs font-bold tracking-wider text-emerald-300 mb-0.5 drop-shadow-md uppercase">{t("dr_agri_1_0")}</p>
-            <h2 className="text-xl sm:text-2xl md:text-3xl font-semibold drop-shadow-md tracking-tight">{t('live_crop_monitoring')}</h2>
+            <p className="text-xs font-bold tracking-wider text-[#D3F881] mb-0.5 uppercase">{t("dr_agri_1_0")}</p>
+            <h2 className="text-2xl font-semibold tracking-tight">{t('live_crop_monitoring')}</h2>
           </div>
         </div>
       </div>
 
-      {/* Proactive Copilot Insight */}
-      <div className="mb-6 sm:mb-8 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-900/20 dark:to-teal-900/20 border border-emerald-100/50 dark:border-emerald-800/50 rounded-xl p-4 sm:p-5 flex items-start gap-3 sm:gap-4">
-        <div className="w-9 h-9 sm:w-10 sm:h-10 bg-white dark:bg-gray-800 rounded-full flex items-center justify-center flex-shrink-0 shadow-sm border border-emerald-100 dark:border-gray-700">
-          <ShieldCheck size={18} className="text-emerald-600 dark:text-emerald-400 sm:w-5 sm:h-5" />
-        </div>
-        <div className="w-full min-w-0">
-          <h3 className="text-xs sm:text-sm font-bold text-gray-900 dark:text-gray-100">{t('ai_intelligence_brief')}</h3>
-          <p className="text-gray-600 dark:text-gray-400 text-xs sm:text-sm mt-1">
-            {loadingTelemetry ? (
-              <span className="animate-pulse bg-gray-200 dark:bg-gray-700 h-4 w-48 sm:w-64 block rounded"></span>
-            ) : healthScore ? (
-              healthScore.score < 700 ? (
-                "Crop health has dipped below the 70% threshold. Recommended to schedule an expert drone scan to identify isolated stress factors."
-              ) : weather?.current?.relative_humidity_2m > 70 
-                ? "High humidity detected in your area. Fungal disease risk is elevated. Consider applying preventive bio-fungicides."
-                : t('ai_weather_brief')
-            ) : "Fetching intelligence..."}
-          </p>
-        </div>
+      {/* Mobile Customize Trigger */}
+      <div className="flex md:hidden justify-end">
+        <button
+          type="button"
+          onClick={() => setShowCustomize((s) => !s)}
+          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#096B50] dark:text-[#D3F881] bg-white dark:bg-[#13261F] border border-gray-200 dark:border-[#1E3B2F] px-3 py-1.5 rounded-xl shadow-xs"
+        >
+          <SlidersHorizontal size={13} /> Customize Widgets
+        </button>
       </div>
 
-      {/* KPI Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 mb-6 sm:mb-8">
-        <StatCard isLoading={loadingHealth} title={t('overall_risk_tier')} value={healthScore?.score >= 750 ? t('prime') : healthScore?.score >= 600 ? "Standard" : "Subprime"} trend={t('b2b_rating')} icon={<Activity className="text-emerald-500" />} />
-        <StatCard isLoading={loadingHistory} title={t('disease_alerts')} value={diseasesFound.toString()} trend={diseasesFound > 0 ? t('action_req') : "All Clear"} icon={<AlertTriangle className="text-amber-500" />} isAlert={diseasesFound > 0} />
-        <StatCard isLoading={loadingFinance} title={t("total_revenue")} value={`₹${finance?.total_revenue || '0.00'}`} trend={t('real_time')} icon={<IndianRupee className="text-purple-500" />} />
-        <StatCard isLoading={loadingFarms} title={t('active_farms')} value={farms.length.toString() || "0"} trend={t('connected')} icon={<Target className="text-blue-500" />} />
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 mb-6 sm:mb-8">
-        
-        {/* Farm {t('health_score')} Gauge */}
-        <div className="lg:col-span-1 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-3 sm:p-6 shadow-sm flex flex-col min-w-0">
-          <h2 className="text-xs sm:text-base font-semibold text-gray-900 dark:text-white flex items-center gap-1.5 sm:gap-2 mb-2 sm:mb-4">
-            <HeartPulse size={16} className="text-rose-500 sm:w-[18px] sm:h-[18px]" />{t("health_score")}</h2>
-          
-          <div className="flex-1 flex flex-col items-center justify-center">
-            {loadingHealth ? (
-              <div className="animate-pulse flex flex-col items-center w-full">
-                <div className="w-40 h-40 sm:w-44 sm:h-44 border-[10px] sm:border-[12px] border-gray-200 dark:border-gray-700 rounded-full mb-2 sm:mb-4"></div>
-                <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-24 mb-2 sm:mb-4"></div>
-              </div>
-            ) : healthScore ? (
-              <>
-                <div className="relative w-40 h-40 sm:w-44 sm:h-44 flex items-center justify-center rounded-full border-[10px] sm:border-[12px] shadow-inner dark:shadow-black/20 mb-2 sm:mb-4"
-                     style={{ borderColor: healthScore.score >= 750 ? '#10B981' : healthScore.score >= 600 ? '#F59E0B' : '#EF4444' }}>
-                  <div className="text-center">
-                    <span className="text-3xl sm:text-4xl font-black text-gray-900 dark:text-white">{healthScore.score}</span>
-                    <span className="block text-[10px] sm:text-xs font-bold text-gray-400 dark:text-gray-500 mt-0.5 sm:mt-1 uppercase tracking-wider">{t("out_of_1000")}</span>
-                  </div>
-                </div>
-                
-                <div className="w-full mt-1 sm:mt-4 space-y-1.5 sm:space-y-2">
-                  <p className="text-[10px] sm:text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1 sm:mb-2">{t("score_factors")}</p>
-                  {healthScore.details.map((detail, idx) => (
-                    <div key={idx} className="flex items-start gap-1.5 sm:gap-2 text-xs sm:text-sm">
-                      {detail.includes('+') ? (
-                        <CheckCircle size={14} className="text-emerald-500 flex-shrink-0 mt-0.5 sm:w-[15px] sm:h-[15px]" />
-                      ) : (
-                        <AlertTriangle size={14} className="text-rose-500 flex-shrink-0 mt-0.5 sm:w-[15px] sm:h-[15px]" />
-                      )}
-                      <span className="text-gray-700 dark:text-gray-300 leading-tight">{detail}</span>
-                    </div>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <div className="flex flex-col items-center text-gray-500 py-6 sm:py-10">
-                <HeartPulse size={28} className="mb-2 opacity-50 sm:w-8 sm:h-8" />
-                <p className="text-xs sm:text-sm">{t("no_health_data_avail")}</p>
-              </div>
-            )}
+      {/* Widget Customizer Drawer */}
+      {showCustomize && (
+        <div className="bg-white dark:bg-[#13261F] border border-[#096B50]/30 rounded-2xl p-4 shadow-sm">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-extrabold text-[#103D32] dark:text-white">Show or Hide Dashboard Widgets</h3>
+            <button
+              type="button"
+              onClick={() => setShowCustomize(false)}
+              className="text-xs font-bold text-[#096B50] dark:text-[#D3F881]"
+            >
+              Done
+            </button>
           </div>
-        </div>
-
-        {/* Main Analytics Chart */}
-        <div className="lg:col-span-2 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-3 sm:p-6 shadow-sm min-w-0">
-          <div className="flex justify-between items-center mb-2 sm:mb-6 gap-2">
-            <h2 className="text-xs sm:text-base font-semibold text-gray-900 dark:text-white truncate">{t('crop_health_index')}</h2>
-            <select className="bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-[11px] sm:text-sm font-medium text-gray-700 dark:text-gray-300 rounded-lg py-1 px-2 sm:py-1.5 sm:px-3 outline-none shrink-0">
-              <option>{t("last_7_days")}</option>
-              <option>{t("last_30_days")}</option>
-            </select>
+          <div className="flex flex-wrap gap-2">
+            {WIDGET_LABELS.map((w) => (
+              <button
+                key={w.key}
+                type="button"
+                onClick={() => toggleWidgetPref(w.key)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                  widgetPrefs[w.key]
+                    ? 'bg-[#096B50] text-white border-[#096B50]'
+                    : 'bg-[#F7F9F4] dark:bg-[#0D1A15] text-gray-600 dark:text-gray-300 border-gray-200 dark:border-[#1E3B2F]'
+                }`}
+              >
+                {widgetPrefs[w.key] ? '✓ ' : '+ '}
+                {w.label}
+              </button>
+            ))}
           </div>
-          <div className="h-[210px] sm:h-72 w-full min-w-0">
-            {loadingHistory ? (
-              <div className="w-full h-full bg-gray-100 dark:bg-gray-700 rounded-xl animate-pulse"></div>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={dynamicChart} margin={{ top: 4, right: 4, left: -22, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="colorHealth" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#059669" stopOpacity={0.1}/>
-                      <stop offset="95%" stopColor="#059669" stopOpacity={0}/>
-                    </linearGradient>
-                    <linearGradient id="colorRisk" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#EF4444" stopOpacity={0.1}/>
-                      <stop offset="95%" stopColor="#EF4444" stopOpacity={0}/>
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" className="text-gray-100 dark:text-gray-700" />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 11}} dy={6} />
-                  <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 11}} />
-                  <Tooltip 
-                    contentStyle={{ borderRadius: '8px', border: 'none', backgroundColor: 'rgba(31, 41, 55, 0.9)', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.2)' }}
-                    itemStyle={{ color: '#F9FAFB', fontSize: '13px', fontWeight: '500' }}
-                  />
-                  <Area type="monotone" dataKey="health" stroke="#059669" strokeWidth={2} fillOpacity={1} fill="url(#colorHealth)" name="Health %" />
-                  <Area type="monotone" dataKey="risk" stroke="#EF4444" strokeWidth={2} fillOpacity={1} fill="url(#colorRisk)" name="Risk %" />
-                </AreaChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Premium Animated Weather Widget */}
-      {loadingTelemetry ? (
-        <div className="w-full bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 overflow-hidden shadow-sm mb-8 min-h-[360px] p-8 flex flex-col justify-between animate-pulse">
-          <div className="space-y-4">
-            <div className="h-16 bg-gray-200 dark:bg-gray-700 rounded-lg w-32"></div>
-            <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-48"></div>
-          </div>
-          <div className="h-24 bg-gray-200 dark:bg-gray-700 rounded-2xl w-full"></div>
-        </div>
-      ) : weather && weather.current ? (
-        <PremiumWeatherWidget weather={weather} locationName={isGpsActive ? gpsLocationName : (user?.location || 'Bangalore')} />
-      ) : (
-        <div className="w-full bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm p-12 flex flex-col items-center justify-center text-center text-gray-500 mb-8">
-          <CloudOff size={48} className="mb-4 text-gray-300 dark:text-gray-600" />
-          <p className="text-sm font-medium">{t("weather_data_not_ava")}</p>
-          <p className="text-xs mt-1 opacity-70">{t("please_update_your_l")}</p>
         </div>
       )}
 
+      {/* Proactive Copilot Insight */}
+      {widgetPrefs.intelligence && (
+        <div className="bg-gradient-to-r from-[#096B50]/10 to-teal-50 dark:from-[#13261F] dark:to-[#0D1A15] border border-[#096B50]/20 dark:border-[#1E3B2F] rounded-2xl p-4 sm:p-5 flex items-start gap-3 sm:gap-4">
+          <div className="w-10 h-10 bg-white dark:bg-[#103D32] rounded-full flex items-center justify-center flex-shrink-0 shadow-sm border border-[#096B50]/20">
+            <ShieldCheck size={18} className="text-[#096B50] dark:text-[#D3F881]" />
+          </div>
+          <div className="w-full min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs sm:text-sm font-bold text-gray-900 dark:text-gray-100">{t('ai_intelligence_brief')}</h3>
+              <Link to="/notifications" className="text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline shrink-0">
+                Notification Centre ({unreadNotifications})
+              </Link>
+            </div>
+            <p className="text-gray-700 dark:text-gray-300 text-xs sm:text-sm mt-1">
+              {loadingHealth ? (
+                <span className="animate-pulse bg-gray-200 dark:bg-gray-700 h-4 w-56 block rounded"></span>
+              ) : healthScore ? (
+                healthScore.score < 700
+                  ? 'Crop health is below 700/1000. Review flagged disease alerts or schedule a field inspection.'
+                  : weather?.current?.relative_humidity_2m > 75
+                    ? 'High humidity detected around your plot. Inspect lower leaves for fungal blight before irrigating.'
+                    : t('ai_weather_brief')
+              ) : 'Add your farm plots and run your first crop scan to build tailored agronomic insights.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* KPI Grid */}
+      {widgetPrefs.kpis && (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+          <StatCard
+            isLoading={loadingHealth}
+            title={t('overall_risk_tier')}
+            value={healthScore ? (healthScore.score >= 750 ? t('prime') : healthScore.score >= 600 ? 'Standard' : 'Attention') : 'No Data'}
+            trend={healthScore ? `${healthScore.score}/1000` : 'Unscored'}
+            icon={<Activity className="text-[#096B50] dark:text-[#D3F881]" />}
+          />
+          <StatCard
+            isLoading={loadingHistory}
+            title={t('disease_alerts')}
+            value={diseasesFound.toString()}
+            trend={diseasesFound > 0 ? t('action_req') : 'All Clear'}
+            icon={<AlertTriangle className="text-amber-500" />}
+            isAlert={diseasesFound > 0}
+          />
+          <StatCard
+            isLoading={loadingFinance}
+            title="Net Farm Margin"
+            value={`₹${netBalance}`}
+            trend={`Rev ₹${finance?.total_revenue || 0}`}
+            icon={<IndianRupee className="text-purple-500" />}
+          />
+          <StatCard
+            isLoading={loadingFarms}
+            title="Plots & Crops"
+            value={`${farms.length} / ${crops.length}`}
+            trend={t('connected')}
+            icon={<Target className="text-blue-500" />}
+          />
+        </div>
+      )}
+
+      {/* Health Score Gauge + Crop Trend Chart */}
+      {widgetPrefs.health_chart && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
+          <div className="lg:col-span-1 bg-white dark:bg-[#13261F] rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F] p-4 sm:p-6 shadow-sm flex flex-col min-w-0">
+            <h2 className="text-sm sm:text-base font-bold text-gray-900 dark:text-white flex items-center gap-2 mb-4">
+              <HeartPulse size={18} className="text-rose-500" />{t("health_score")}
+            </h2>
+
+            <div className="flex-1 flex flex-col items-center justify-center">
+              {loadingHealth ? (
+                <div className="animate-pulse flex flex-col items-center w-full">
+                  <div className="w-40 h-40 border-[12px] border-gray-200 dark:border-gray-700 rounded-full mb-4"></div>
+                  <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-24 mb-2"></div>
+                </div>
+              ) : healthScore ? (
+                <>
+                  <div
+                    className="relative w-40 h-40 sm:w-44 sm:h-44 flex items-center justify-center rounded-full border-[12px] shadow-inner mb-4"
+                    style={{ borderColor: healthScore.score >= 750 ? '#096B50' : healthScore.score >= 600 ? '#F59E0B' : '#EF4444' }}
+                  >
+                    <div className="text-center">
+                      <span className="text-3xl sm:text-4xl font-black text-gray-900 dark:text-white">{healthScore.score}</span>
+                      <span className="block text-xs font-bold text-gray-400 mt-1 uppercase tracking-wider">{t("out_of_1000")}</span>
+                    </div>
+                  </div>
+
+                  <div className="w-full mt-2 space-y-1.5">
+                    <p className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1">{t("score_factors")}</p>
+                    {(healthScore.details || []).map((detail, idx) => (
+                      <div key={idx} className="flex items-start gap-2 text-xs sm:text-sm">
+                        {detail.includes('+') ? (
+                          <CheckCircle size={14} className="text-[#096B50] dark:text-[#D3F881] shrink-0 mt-0.5" />
+                        ) : (
+                          <AlertTriangle size={14} className="text-amber-500 shrink-0 mt-0.5" />
+                        )}
+                        <span className="text-gray-700 dark:text-gray-300 leading-tight">{detail}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <div className="flex flex-col items-center text-gray-500 py-8 text-center">
+                  <HeartPulse size={28} className="mb-2 opacity-50" />
+                  <p className="text-sm font-medium">{t("no_health_data_avail")}</p>
+                  <Link to="/crops?tab=plots" className="text-xs font-bold text-[#096B50] mt-2 hover:underline">Register farm plot</Link>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="lg:col-span-2 bg-white dark:bg-[#13261F] rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F] p-4 sm:p-6 shadow-sm min-w-0">
+            <div className="flex justify-between items-center mb-4 gap-2">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-gray-900 dark:text-white">{t('crop_health_index')}</h2>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                  {hasRealHistoryTrend
+                    ? `Derived from ${history.length} field scan report${history.length === 1 ? '' : 's'}`
+                    : 'Baseline from current farm telemetry (run crop scans to plot trend)'}
+                </p>
+              </div>
+              <select
+                value={chartRange}
+                onChange={(e) => setChartRange(e.target.value)}
+                aria-label="Chart time range"
+                className="bg-[#F7F9F4] dark:bg-[#0D1A15] border border-gray-200 dark:border-[#1E3B2F] text-xs sm:text-sm font-semibold text-gray-700 dark:text-gray-200 rounded-xl py-1.5 px-3 outline-none shrink-0"
+              >
+                <option value="7d">{t("last_7_days")}</option>
+                <option value="30d">{t("last_30_days")}</option>
+              </select>
+            </div>
+            <div className="h-[220px] sm:h-72 w-full min-w-0">
+              {loadingHistory ? (
+                <div className="w-full h-full bg-gray-100 dark:bg-gray-700 rounded-xl animate-pulse"></div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={dynamicChart} margin={{ top: 4, right: 4, left: -22, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="colorHealth" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#096B50" stopOpacity={0.22} />
+                        <stop offset="95%" stopColor="#096B50" stopOpacity={0} />
+                      </linearGradient>
+                      <linearGradient id="colorRisk" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#EF4444" stopOpacity={0.14} />
+                        <stop offset="95%" stopColor="#EF4444" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" className="text-gray-100 dark:text-gray-700" />
+                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#6B7280', fontSize: 11 }} dy={6} />
+                    <YAxis domain={[0, 100]} axisLine={false} tickLine={false} tick={{ fill: '#6B7280', fontSize: 11 }} />
+                    <Tooltip
+                      contentStyle={{ borderRadius: '10px', border: 'none', backgroundColor: 'rgba(16, 61, 50, 0.95)', boxShadow: '0 4px 12px rgba(0,0,0,0.2)' }}
+                      itemStyle={{ color: '#F9FAFB', fontSize: '13px', fontWeight: '500' }}
+                    />
+                    <Area type="monotone" dataKey="health" stroke="#096B50" strokeWidth={2.5} fillOpacity={1} fill="url(#colorHealth)" name="Health %" />
+                    <Area type="monotone" dataKey="risk" stroke="#EF4444" strokeWidth={2} fillOpacity={1} fill="url(#colorRisk)" name="Risk %" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Upcoming Tasks & Registered Crops */}
+      {widgetPrefs.tasks_crops && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+          {/* Tasks Card */}
+          <div className="bg-white dark:bg-[#13261F] rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F] p-5 shadow-sm flex flex-col justify-between">
+            <div className="flex items-center justify-between mb-4 gap-2">
+              <h2 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                <CalendarDays size={18} className="text-[#096B50] dark:text-[#D3F881]" />
+                {t('daily_tasks', 'Daily Farm Tasks')}
+              </h2>
+              <Link to="/crops?tab=tasks" className="text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline shrink-0">
+                {t('view_all', 'View All')}
+              </Link>
+            </div>
+            {loadingTasks ? (
+              <div className="space-y-2 animate-pulse">
+                <div className="h-10 bg-gray-100 dark:bg-gray-800 rounded-xl"></div>
+                <div className="h-10 bg-gray-100 dark:bg-gray-800 rounded-xl"></div>
+              </div>
+            ) : pendingTasks.length === 0 ? (
+              <div className="text-sm text-gray-500 dark:text-gray-400 py-4">
+                No pending farm tasks. <Link to="/crops?tab=tasks" className="text-[#096B50] font-bold hover:underline">Schedule next spray or irrigation</Link>.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {pendingTasks.map((task) => {
+                  const schedDt = task.scheduled_date ? new Date(task.scheduled_date) : null;
+                  const todayStart = new Date();
+                  todayStart.setHours(0, 0, 0, 0);
+                  const todayEnd = new Date(todayStart);
+                  todayEnd.setDate(todayEnd.getDate() + 1);
+                  const isOverdue = schedDt && schedDt < todayStart;
+                  const isToday = schedDt && schedDt >= todayStart && schedDt < todayEnd;
+                  return (
+                    <div key={task.id} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#F7F9F4] dark:bg-[#0D1A15] border border-gray-200/70 dark:border-[#1E3B2F]">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-gray-900 dark:text-white truncate">{task.title}</span>
+                          {isOverdue && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300">
+                              {t('overdue_tasks', 'Overdue')}
+                            </span>
+                          )}
+                          {isToday && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                              {t('due_today', 'Due Today')}
+                            </span>
+                          )}
+                          {task.ai_adjusted && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
+                              <CloudRain size={10} /> {t('ai_shifted', 'AI Shifted')}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate">
+                          {task.plot_name ? `${task.plot_name} • ` : ''}{task.task_type} • {schedDt ? schedDt.toLocaleDateString() : 'Scheduled'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCompleteTask(task.id)}
+                        className="px-3 py-1.5 rounded-lg bg-[#096B50] text-white text-xs font-bold hover:bg-[#103D32] shrink-0 cursor-pointer"
+                      >
+                        {t('done_filter', 'Done')}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Registered Crops Card */}
+          <div className="bg-white dark:bg-[#13261F] rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F] p-5 shadow-sm flex flex-col justify-between">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                <Sprout size={18} className="text-[#096B50] dark:text-[#D3F881]" />
+                Registered Crops & Acreage
+              </h2>
+              <Link to="/crops" className="text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline">
+                Manage Crops
+              </Link>
+            </div>
+            {loadingCrops ? (
+              <div className="space-y-2 animate-pulse">
+                <div className="h-10 bg-gray-100 dark:bg-gray-800 rounded-xl"></div>
+                <div className="h-10 bg-gray-100 dark:bg-gray-800 rounded-xl"></div>
+              </div>
+            ) : crops.length === 0 ? (
+              <div className="text-sm text-gray-500 dark:text-gray-400 py-4">
+                No crops logged yet. <Link to="/crops" className="text-[#096B50] font-bold hover:underline">Add crops sown this season</Link>.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {crops.slice(0, 4).map((c, idx) => (
+                  <div key={c.id || idx} className="p-3 rounded-xl bg-[#F7F9F4] dark:bg-[#0D1A15] border border-gray-200/70 dark:border-[#1E3B2F]">
+                    <div className="font-bold text-sm text-gray-900 dark:text-white truncate">{c.crop_name || c.name}</div>
+                    <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                      {c.variety || 'Standard'} {c.area_acres ? `• ${c.area_acres} ac` : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Recent Disease Reports + Experts & Mandi Link */}
+      {widgetPrefs.reports_experts && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+          <div className="bg-white dark:bg-[#13261F] rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F] p-5 shadow-sm">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                <History size={18} className="text-[#096B50] dark:text-[#D3F881]" />
+                Recent Disease Reports
+              </h2>
+              <Link to="/scan?tab=history" className="text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline">
+                View All ({history.length})
+              </Link>
+            </div>
+            {history.length === 0 ? (
+              <p className="text-sm text-gray-500 dark:text-gray-400 py-3">
+                No crop scans recorded yet. <Link to="/scan" className="text-[#096B50] font-bold hover:underline">Scan a leaf photo</Link>.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {history.slice(0, 3).map((rep) => {
+                  const id = rep.id || rep._id;
+                  return (
+                    <Link
+                      key={id}
+                      to={`/report/${id}`}
+                      className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#F7F9F4] dark:bg-[#0D1A15] border border-gray-200/70 dark:border-[#1E3B2F] hover:border-[#096B50] transition"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-gray-900 dark:text-white truncate">{rep.disease_name || 'Scan Report'}</div>
+                        <div className="text-xs text-gray-500">{rep.crop_name || 'Crop'} • {rep.created_at ? new Date(rep.created_at).toLocaleDateString() : ''}</div>
+                      </div>
+                      <span className="text-xs font-bold text-[#096B50] dark:text-[#D3F881] shrink-0">Open</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white dark:bg-[#13261F] rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F] p-5 shadow-sm flex flex-col justify-between gap-4">
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                  <Video size={18} className="text-[#096B50] dark:text-[#D3F881]" />
+                  Agronomy Experts & Mandi Prices
+                </h2>
+                <Link to="/consult" className="text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline">
+                  Book Consult
+                </Link>
+              </div>
+              {experts.length === 0 ? (
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  Connect live with certified agronomy specialists whenever scan confidence is low.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {experts.slice(0, 2).map((exp) => (
+                    <div key={exp.id || exp._id} className="flex items-center justify-between p-2.5 rounded-xl bg-[#F7F9F4] dark:bg-[#0D1A15]">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-gray-900 dark:text-white truncate">{exp.name}</div>
+                        <div className="text-xs text-gray-500 truncate">{exp.specialty || 'Crop Pathology Expert'}</div>
+                      </div>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+                        Available
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <Link
+              to="/prices"
+              className="flex items-center justify-between p-3.5 rounded-xl bg-[#103D32] text-white hover:bg-[#096B50] transition"
+            >
+              <div className="flex items-center gap-2.5">
+                <TrendingUp size={18} className="text-[#D3F881]" />
+                <div>
+                  <div className="text-sm font-bold">Mandi Price Predictor</div>
+                  <div className="text-[11px] text-emerald-100/80">Check live mandi prices &amp; APMC forecasts</div>
+                </div>
+              </div>
+              <ArrowRight size={16} className="text-[#D3F881]" />
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Premium Animated Weather Widget */}
+      {widgetPrefs.weather && (
+        loadingTelemetry ? (
+          <div className="w-full bg-white dark:bg-[#13261F] rounded-2xl border border-gray-200 dark:border-[#1E3B2F] overflow-hidden shadow-sm min-h-[300px] p-8 flex flex-col justify-between animate-pulse">
+            <div className="space-y-4">
+              <div className="h-16 bg-gray-200 dark:bg-gray-700 rounded-lg w-32"></div>
+              <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-48"></div>
+            </div>
+            <div className="h-24 bg-gray-200 dark:bg-gray-700 rounded-2xl w-full"></div>
+          </div>
+        ) : weather && weather.current ? (
+          <PremiumWeatherWidget
+            weather={weather}
+            locationName={isGpsActive ? gpsLocationName : (user?.location || 'Bangalore')}
+            searchingCity={searchingCity}
+            farms={farms}
+            selectedPlotId={selectedWeatherPlotId}
+            onSelectPlot={handleSelectWeatherPlot}
+            onRefresh={handleRefreshWeather}
+            onUseGps={() => requestGpsOrProfileWeather(true)}
+            isGpsActive={isGpsActive}
+            onSelectCity={(cityName) =>
+              fetchWeather(`/weather/forecast?city=${encodeURIComponent(cityName)}`, cityName)
+            }
+          />
+        ) : (
+          <div id="farm-weather-section" className="w-full bg-white dark:bg-[#13261F] rounded-2xl border border-gray-200 dark:border-[#1E3B2F] shadow-sm p-8 flex flex-col items-center justify-center text-center text-gray-500 space-y-4">
+            <CloudOff size={44} className="text-gray-300 dark:text-gray-600" />
+            <div>
+              <p className="text-sm font-bold text-gray-800 dark:text-gray-200">{t("weather_data_not_ava")}</p>
+              <p className="text-xs mt-1 opacity-80">{t("please_update_your_l")}</p>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!fallbackCityQuery.trim()) return;
+                fetchWeather(`/weather/forecast?city=${encodeURIComponent(fallbackCityQuery.trim())}`, fallbackCityQuery.trim());
+              }}
+              className="flex flex-wrap items-center justify-center gap-2 w-full max-w-md"
+            >
+              <div className="relative flex-1 min-w-[200px]">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input
+                  type="text"
+                  value={fallbackCityQuery}
+                  onChange={(e) => setFallbackCityQuery(e.target.value)}
+                  placeholder={t('weather_search_placeholder', 'Search village or town...')}
+                  className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#F7F9F4] dark:bg-[#0D1A15] border border-gray-200 dark:border-[#1E3B2F] text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#096B50]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={searchingCity || !fallbackCityQuery.trim()}
+                className="px-4 py-2 rounded-xl bg-[#096B50] text-white text-xs font-bold hover:bg-[#103D32] disabled:opacity-50 cursor-pointer"
+              >
+                {t('weather_update_btn', 'Update')}
+              </button>
+              <button
+                type="button"
+                onClick={() => requestGpsOrProfileWeather(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-gray-200 dark:border-[#1E3B2F] text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:bg-[#096B50]/10 cursor-pointer"
+              >
+                <RefreshCw size={13} /> {t('weather_retry', 'Retry Weather')}
+              </button>
+            </form>
+          </div>
+        )
+      )}
+
       {/* Sponsored Agricultural Innovations Banner */}
-      <SponsoredAds placement="dashboard" layout="banner" className="mb-8" />
+      <SponsoredAds placement="dashboard" layout="banner" />
 
-      <SmartFarmAlerts />
-      <GovernmentSchemes user={user} />
-
+      {widgetPrefs.alerts_schemes && (
+        <>
+          <SmartFarmAlerts />
+          <GovernmentSchemes user={user} />
+        </>
+      )}
     </div>
   );
 };
 
-// Clean UI Components
 const StatCard = ({ title, value, trend, icon, isAlert, isLoading }) => (
-  <div className="bg-white dark:bg-gray-800 p-5 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm flex flex-col justify-between hover:shadow-md transition">
+  <div className="bg-white dark:bg-[#13261F] p-5 rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F] shadow-sm flex flex-col justify-between hover:shadow-md transition">
     <div className="flex justify-between items-start mb-4">
       <div className="text-gray-500 dark:text-gray-400">{icon}</div>
-      <span className={`text-xs font-semibold px-2 py-0.5 rounded-md ${isAlert ? 'bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800' : 'bg-gray-50 dark:bg-gray-900 text-gray-600 dark:text-gray-400 border border-gray-200 dark:border-gray-700'}`}>
+      <span className={`text-xs font-semibold px-2 py-0.5 rounded-md ${isAlert ? 'bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800' : 'bg-[#F7F9F4] dark:bg-[#0D1A15] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-[#1E3B2F]'}`}>
         {trend}
       </span>
     </div>
@@ -423,7 +968,5 @@ const StatCard = ({ title, value, trend, icon, isAlert, isLoading }) => (
     )}
   </div>
 );
-
-
 
 export default Dashboard;

@@ -1,7 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from typing import Optional
-from datetime import datetime, timezone
+from typing import List, Optional
+from datetime import datetime, timedelta, timezone
+import httpx
+import urllib.parse
+import uuid
 
 from app.core.database import get_mongo_db
 from app.api.dependencies import get_current_user
@@ -24,6 +27,7 @@ class FarmCreate(BaseModel):
     water_source: Optional[str] = None    # Canal | Borewell | River | Rainwater | Tank
     irrigation_type: Optional[str] = None # Drip | Sprinkler | Flood | Manual
     description: Optional[str] = None
+    boundary_points: Optional[List[List[float]]] = None
 
 class FarmUpdate(FarmCreate):
     pass
@@ -40,6 +44,19 @@ class CropCreate(BaseModel):
 
 class CropUpdate(CropCreate):
     farm_id: str = ""
+
+
+class CropPhotoPayload(BaseModel):
+    image_url: str
+    stage: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class FarmActivityCreate(BaseModel):
+    farm_id: str
+    crop_id: Optional[str] = None
+    activity_type: str = "Inspection"
+    notes: str
 
 
 # ── Farm Routes ───────────────────────────────────────────────────────────────
@@ -132,11 +149,16 @@ async def create_farm(
         water_source=data.water_source,
         irrigation_type=data.irrigation_type,
         description=data.description,
+        boundary_points=data.boundary_points,
         created_at=datetime.now(timezone.utc)
     )
     farm_dict = farm.model_dump()
     await db["farm_plots"].insert_one(farm_dict)
-    return {"id": farm_dict["id"], "name": farm_dict["name"], "message": "Farm created successfully"}
+    farm_dict.pop("_id", None)
+    farm_dict["created_at"] = farm_dict["created_at"].isoformat()
+    farm_dict["crops"] = []
+    farm_dict["message"] = "Farm created successfully"
+    return farm_dict
 
 
 @router.put("/farms/{farm_id}")
@@ -158,7 +180,14 @@ async def update_farm(
             {"$set": update_data}
         )
 
-    return {"message": "Farm updated", "id": farm_id}
+    updated = await db["farm_plots"].find_one({"id": farm_id, "user_id": str(current_user.id)}) or farm
+    updated.pop("_id", None)
+    if isinstance(updated.get("created_at"), datetime):
+        updated["created_at"] = updated["created_at"].isoformat()
+    crops = await db["crops"].find({"farm_id": farm_id}).to_list(length=100)
+    updated["crops"] = [_serialize_crop(c) for c in crops]
+    updated["message"] = "Farm updated"
+    return updated
 
 
 @router.delete("/farms/{farm_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -177,31 +206,115 @@ async def delete_farm(
 
 @router.get("/geocode")
 async def geocode_location(q: str):
-    import urllib.request
-    import json
     try:
-        url = f"https://nominatim.openstreetmap.org/search?format=json&q={urllib.parse.quote(q)}"
-        req = urllib.request.Request(url, headers={"User-Agent": "Dr Agri-CropManager/1.0"})
-        with urllib.request.urlopen(req, timeout=5.0) as response:
-            data = json.loads(response.read().decode())
-            if data and len(data) > 0:
+        url = f"https://nominatim.openstreetmap.org/search?format=json&limit=1&q={urllib.parse.quote(q)}"
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            res = await client.get(url, headers={"User-Agent": "DrAgriAI-CropManager/1.0"})
+            data = res.json() if res.status_code == 200 else []
+            if data:
                 return {"lat": float(data[0]["lat"]), "lon": float(data[0]["lon"])}
             return {"error": "Not found"}
     except Exception as e:
         return {"error": str(e)}
 
 
-# ── Crop Routes ───────────────────────────────────────────────────────────────
+# ── Crop Stage, Timeline & Yield Helpers ──────────────────────────────────────
+
+_CROP_CYCLE_DAYS = {
+    "tomato": 80,
+    "rice": 120,
+    "paddy": 120,
+    "wheat": 125,
+    "maize": 105,
+    "corn": 105,
+    "potato": 90,
+    "cotton": 155,
+    "chilli": 130,
+    "onion": 110,
+    "soybean": 100,
+    "groundnut": 115,
+    "sugarcane": 300,
+}
+
+_YIELD_QTLS_PER_ACRE = {
+    "tomato": (90, 125),
+    "rice": (20, 28),
+    "paddy": (20, 28),
+    "wheat": (18, 24),
+    "maize": (22, 30),
+    "potato": (80, 110),
+    "onion": (70, 95),
+    "cotton": (8, 12),
+    "chilli": (12, 18),
+    "soybean": (9, 13),
+}
+
+
+def _compute_crop_telemetry(c: dict) -> dict:
+    planting = c.get("planting_date")
+    harvest = c.get("expected_harvest_date")
+    name_key = (c.get("crop_name") or "").strip().lower().split("/")[0].strip()
+    cycle_days = _CROP_CYCLE_DAYS.get(name_key, 100)
+
+    if planting and not harvest and isinstance(planting, datetime):
+        harvest = planting + timedelta(days=cycle_days)
+
+    progress_pct = 0
+    identified_stage = c.get("crop_stage") or "Seedling"
+
+    if planting and isinstance(planting, datetime):
+        now = datetime.now(timezone.utc)
+        p_aware = planting if planting.tzinfo else planting.replace(tzinfo=timezone.utc)
+        elapsed_days = max(0, (now - p_aware).days)
+        progress_pct = min(100, max(5, int((elapsed_days / max(1, cycle_days)) * 100)))
+        if progress_pct < 18:
+            auto_stage = "Seedling"
+        elif progress_pct < 48:
+            auto_stage = "Vegetative"
+        elif progress_pct < 68:
+            auto_stage = "Flowering"
+        elif progress_pct < 85:
+            auto_stage = "Fruiting"
+        elif progress_pct < 96:
+            auto_stage = "Ripening"
+        else:
+            auto_stage = "Harvest"
+        if not c.get("crop_stage"):
+            identified_stage = auto_stage
+
+    area = float(c.get("area_acres") or 0)
+    stage_validated = identified_stage in ("Vegetative", "Flowering", "Fruiting", "Ripening", "Harvest") or progress_pct >= 25
+    yield_estimate = None
+    if area > 0 and stage_validated:
+        low_q, high_q = _YIELD_QTLS_PER_ACRE.get(name_key, (12, 18))
+        yield_estimate = {
+            "is_validated": True,
+            "min_quintals": round(low_q * area, 1),
+            "max_quintals": round(high_q * area, 1),
+            "note": "Indicative yield estimate based on acreage & verified growth stage",
+        }
+
+    return {
+        "computed_harvest": harvest,
+        "growth_progress_pct": progress_pct,
+        "identified_growth_stage": identified_stage,
+        "yield_estimate": yield_estimate,
+    }
+
 
 def _serialize_crop(c: dict) -> dict:
+    tel = _compute_crop_telemetry(c)
+    harvest_dt = tel["computed_harvest"] or c.get("expected_harvest_date")
     return {
         "id": c.get("id"),
         "farm_id": c.get("farm_id"),
         "crop_name": c.get("crop_name"),
         "variety": c.get("variety"),
         "planting_date": c.get("planting_date").isoformat() if c.get("planting_date") and hasattr(c.get("planting_date"), "isoformat") else None,
-        "expected_harvest_date": c.get("expected_harvest_date").isoformat() if c.get("expected_harvest_date") and hasattr(c.get("expected_harvest_date"), "isoformat") else None,
-        "crop_stage": c.get("crop_stage"),
+        "expected_harvest_date": harvest_dt.isoformat() if harvest_dt and hasattr(harvest_dt, "isoformat") else None,
+        "crop_stage": tel["identified_growth_stage"],
+        "growth_progress_pct": tel["growth_progress_pct"],
+        "yield_estimate": tel["yield_estimate"],
         "area_acres": c.get("area_acres"),
         "notes": c.get("notes"),
         "images": c.get("images") or [],
@@ -259,6 +372,23 @@ async def create_crop(
     )
     crop_dict = crop.model_dump()
     await db["crops"].insert_one(crop_dict)
+    try:
+        from app.services.notification_service import send_notification
+        await send_notification(
+            db,
+            str(current_user.id),
+            category="crop",
+            title_key="crop.registered.title",
+            body_key="crop.registered.body",
+            params={"crop_name": crop_dict.get("crop_name") or "Crop"},
+            priority="low",
+            entity_id=str(crop_dict.get("id")),
+            entity_type="crop",
+            action_url="/crops",
+            dedup_key=f"crop_reg:{crop_dict.get('id')}",
+        )
+    except Exception:
+        pass
     return _serialize_crop(crop_dict)
 
 
@@ -305,5 +435,71 @@ async def delete_crop(
     crop = await db["crops"].find_one({"id": crop_id, "user_id": str(current_user.id)})
     if not crop:
         raise HTTPException(status_code=404, detail="Crop not found")
-        
+
     await db["crops"].delete_one({"id": crop_id})
+
+
+@router.post("/crops/{crop_id}/photos")
+async def add_crop_progress_photo(
+    crop_id: str,
+    payload: CropPhotoPayload,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Log before-and-after crop growth photos for visual progression comparison."""
+    crop = await db["crops"].find_one({"id": crop_id, "user_id": str(current_user.id)})
+    if not crop:
+        raise HTTPException(status_code=404, detail="Crop not found")
+
+    photo_entry = {
+        "id": str(uuid.uuid4()),
+        "image_url": payload.image_url,
+        "stage": payload.stage or crop.get("crop_stage") or "Observation",
+        "notes": payload.notes or "",
+        "captured_at": datetime.now(timezone.utc).isoformat(),
+    }
+    images = list(crop.get("images") or [])
+    images.append(photo_entry)
+    await db["crops"].update_one({"id": crop_id}, {"$set": {"images": images}})
+    return {"success": True, "photo": photo_entry, "total_photos": len(images)}
+
+
+@router.get("/farms/activities")
+async def list_farm_activities(
+    farm_id: Optional[str] = None,
+    crop_id: Optional[str] = None,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    query = {"user_id": str(current_user.id)}
+    if farm_id:
+        query["farm_id"] = farm_id
+    if crop_id:
+        query["crop_id"] = crop_id
+    logs = await db["farm_activities"].find(query).sort("logged_at", -1).to_list(length=100)
+    for row in logs:
+        row.pop("_id", None)
+    return logs
+
+
+@router.post("/farms/activities", status_code=status.HTTP_201_CREATED)
+async def create_farm_activity(
+    payload: FarmActivityCreate,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    farm = await db["farm_plots"].find_one({"id": payload.farm_id, "user_id": str(current_user.id)})
+    if not farm:
+        raise HTTPException(status_code=404, detail="Farm not found or access denied")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": str(current_user.id),
+        "farm_id": payload.farm_id,
+        "crop_id": payload.crop_id,
+        "activity_type": payload.activity_type,
+        "notes": payload.notes,
+        "logged_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db["farm_activities"].insert_one(doc)
+    doc.pop("_id", None)
+    return doc

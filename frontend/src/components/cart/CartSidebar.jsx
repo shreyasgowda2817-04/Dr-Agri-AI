@@ -1,12 +1,13 @@
 import { useTranslation } from "react-i18next";
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Trash2, Plus, Minus, ShoppingCart, CreditCard, Banknote, QrCode, Tag } from 'lucide-react';
+import { X, Trash2, Plus, Minus, ShoppingCart, CreditCard, Banknote, QrCode, Tag, MapPin, ChevronDown, ChevronUp, BookmarkPlus } from 'lucide-react';
 import { closeCart, removeItem, addItem, clearCart } from '../../store/slices/cartSlice';
 import api from '../../services/api';
 import { toast } from 'react-toastify';
 import { useNavigate } from 'react-router-dom';
+import AddressPinPickerModal from './AddressPinPickerModal';
 
 const CartSidebar = () => {
   const { t } = useTranslation();
@@ -20,26 +21,121 @@ const CartSidebar = () => {
   const [couponCode, setCouponCode] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const { user } = useSelector((state) => state.auth);
+  const { user, token } = useSelector((state) => state.auth);
+  const [shippingAddress, setShippingAddress] = useState(
+    () => localStorage.getItem('dr_agri_delivery_address') || user?.location || ''
+  );
+  const [village, setVillage] = useState(user?.village || '');
+  const [taluk, setTaluk] = useState('');
+  const [district, setDistrict] = useState(user?.district || '');
+  const [pincode, setPincode] = useState('');
+  const [landmark, setLandmark] = useState('');
+  const [deliveryInstructions, setDeliveryInstructions] = useState('');
+  const [showAddressDetails, setShowAddressDetails] = useState(false);
+  const [confirmedPin, setConfirmedPin] = useState(null);
+  const [showPinModal, setShowPinModal] = useState(false);
+  const [savedAddresses, setSavedAddresses] = useState([]);
+  const [selectedAddressId, setSelectedAddressId] = useState(null);
+  const [showSaveLabel, setShowSaveLabel] = useState(false);
+  const [addressLabel, setAddressLabel] = useState('Home');
+  const [savingAddress, setSavingAddress] = useState(false);
+
+  const applySavedAddress = useCallback((addr) => {
+    setSelectedAddressId(addr.id);
+    setShippingAddress(addr.street_address || '');
+    setVillage(addr.village || '');
+    setTaluk(addr.taluk || '');
+    setDistrict(addr.district || '');
+    setPincode(addr.pincode || '');
+    setLandmark(addr.landmark || '');
+    setDeliveryInstructions(addr.delivery_instructions || '');
+    setConfirmedPin(addr.has_coordinates ? { lat: addr.lat, lng: addr.lng } : null);
+  }, []);
+
+  const fetchSavedAddresses = useCallback(async () => {
+    if (!token) return;
+    try {
+      const res = await api.get('/addresses');
+      const list = Array.isArray(res?.data?.addresses) ? res.data.addresses : [];
+      setSavedAddresses(list);
+      const def = list.find((a) => a.is_default) || list[0];
+      if (def && !shippingAddress.trim()) {
+        applySavedAddress(def);
+      }
+    } catch {
+      // Keep manual checkout entry available even if saved addresses cannot be fetched
+    }
+  }, [token, shippingAddress, applySavedAddress]);
+
+  useEffect(() => {
+    if (isOpen && token) {
+      fetchSavedAddresses();
+    }
+  }, [isOpen, token, fetchSavedAddresses]);
+
+  const handleSaveCurrentAddress = async () => {
+    const cleanStreet = shippingAddress.trim() || [village, taluk, district].filter((v) => v && v.trim()).join(', ');
+    if (!cleanStreet || cleanStreet.length < 2) {
+      toast.error('Enter a street or village address before saving.');
+      return;
+    }
+    setSavingAddress(true);
+    try {
+      const res = await api.post('/addresses', {
+        label: addressLabel.trim() || 'Home',
+        street_address: cleanStreet,
+        village: village.trim() || undefined,
+        taluk: taluk.trim() || undefined,
+        district: district.trim() || undefined,
+        pincode: pincode.trim() || undefined,
+        landmark: landmark.trim() || undefined,
+        delivery_instructions: deliveryInstructions.trim() || undefined,
+        lat: confirmedPin?.lat ?? undefined,
+        lng: confirmedPin?.lng ?? undefined,
+        is_default: savedAddresses.length === 0,
+      });
+      const created = res.data;
+      setSavedAddresses((prev) => [created, ...prev.filter((a) => a.id !== created.id)]);
+      setSelectedAddressId(created.id);
+      setShowSaveLabel(false);
+      toast.success(`Saved "${created.label}" to your address book`);
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Could not save address.');
+    } finally {
+      setSavingAddress(false);
+    }
+  };
+
+  const handleDeleteSavedAddress = async (addrId) => {
+    try {
+      await api.delete(`/addresses/${addrId}`);
+      setSavedAddresses((prev) => prev.filter((a) => a.id !== addrId));
+      if (selectedAddressId === addrId) setSelectedAddressId(null);
+      toast.success('Address removed');
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Could not delete address.');
+    }
+  };
 
   const handleCheckout = async () => {
-    
-
     if (items.length === 0) return;
-    setLoading(true);
+    const cleanAddress = shippingAddress.trim() || [village, taluk, district, pincode].filter((v) => v && v.trim()).join(', ');
 
-    let baseLat = 19.9975 + (Math.random() * 0.05);
-    let baseLng = 73.7898 + (Math.random() * 0.05);
-
-    const processPayment = async (finalLat, finalLng) => {
-      
-
+    const processPayment = async (addressPayload, coords = null) => {
       try {
         const response = await api.post('/payments/create-checkout-session', { 
           items,
           payment_method: paymentMethod,
           coupon_code: couponCode,
-          shipping_address: `Farmer's Registered Plot|${finalLat}|${finalLng}`
+          shipping_address: addressPayload,
+          village: village.trim() || undefined,
+          taluk: taluk.trim() || undefined,
+          district: district.trim() || undefined,
+          pincode: pincode.trim() || undefined,
+          landmark: landmark.trim() || undefined,
+          delivery_instructions: deliveryInstructions.trim() || undefined,
+          delivery_lat: coords?.lat ?? undefined,
+          delivery_lng: coords?.lng ?? undefined,
         });
         
         if (response.data.payment_type === 'cod') {
@@ -47,6 +143,12 @@ const CartSidebar = () => {
           dispatch(closeCart());
           toast.success(response.data.message);
           navigate(`/order-success/${response.data.order_ref}`);
+          return;
+        }
+
+        if (!window.Razorpay || !response.data.razorpay_key_id) {
+          toast.error('Online payment gateway is currently unavailable. Please choose Cash on Delivery or configure Razorpay keys.');
+          setLoading(false);
           return;
         }
 
@@ -78,9 +180,9 @@ const CartSidebar = () => {
             }
           },
           prefill: {
-            name: user?.name || "Farmer",
-            email: user?.email || "farmer@dragri.ai",
-            contact: "9999999999"
+            name: user?.name || "",
+            email: user?.email || "",
+            contact: user?.phone || ""
           },
           theme: {
             color: "#059669"
@@ -101,41 +203,20 @@ const CartSidebar = () => {
 
       } catch (error) {
         console.error(error);
-        toast.error("Checkout failed. Please try again.");
+        toast.error(error.response?.data?.detail || "Checkout failed. Please try again.");
         setLoading(false);
       }
     };
 
-    if ("geolocation" in navigator) {
-      let resolved = false;
-      const fallbackTimeout = setTimeout(() => {
-        if (!resolved) {
-          resolved = true;
-          toast.info("Using default location (Permission prompt timed out)");
-          processPayment(baseLat, baseLng);
-        }
-      }, 3000);
-
-      navigator.geolocation.getCurrentPosition(
-        (pos) => { 
-          if (!resolved) {
-            resolved = true;
-            clearTimeout(fallbackTimeout);
-            processPayment(pos.coords.latitude, pos.coords.longitude); 
-          }
-        },
-        (err) => { 
-          if (!resolved) {
-            resolved = true;
-            clearTimeout(fallbackTimeout);
-            processPayment(baseLat, baseLng); 
-          }
-        },
-        { timeout: 3000 }
-      );
-    } else {
-      processPayment(baseLat, baseLng);
+    if (cleanAddress) {
+      localStorage.setItem('dr_agri_delivery_address', cleanAddress);
+      setLoading(true);
+      await processPayment(cleanAddress, confirmedPin);
+      return;
     }
+
+    toast.error("Please enter your delivery address (village, district, PIN) before placing the order.");
+    setShowAddressDetails(true);
   };
 
   return (
@@ -214,6 +295,108 @@ const CartSidebar = () => {
             {items.length > 0 && (
               <div className="p-5 border-t border-gray-100 bg-gray-50 flex flex-col gap-4">
                 
+                {/* Structured Delivery Address & Map Pin */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-bold text-gray-600 uppercase tracking-wide">Delivery Address</label>
+                    <div className="flex items-center gap-2">
+                      {token && (
+                        <button
+                          type="button"
+                          onClick={() => setShowSaveLabel((v) => !v)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-gray-600 hover:text-[#047857] cursor-pointer"
+                        >
+                          <BookmarkPlus size={13} /> Save
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowAddressDetails((v) => !v)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#047857] cursor-pointer"
+                      >
+                        Details {showAddressDetails ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                      </button>
+                    </div>
+                  </div>
+                  {savedAddresses.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {savedAddresses.map((addr) => (
+                        <div
+                          key={addr.id}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                            selectedAddressId === addr.id
+                              ? 'border-[#047857] bg-emerald-50 text-[#047857]'
+                              : 'border-gray-200 bg-white text-gray-700 hover:border-[#047857]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => applySavedAddress(addr)}
+                            className="cursor-pointer max-w-[140px] truncate"
+                            title={addr.street_address}
+                          >
+                            {addr.label}{addr.is_default ? ' • Default' : ''}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete address ${addr.label}`}
+                            onClick={() => handleDeleteSavedAddress(addr.id)}
+                            className="text-gray-400 hover:text-rose-600 cursor-pointer"
+                          >
+                            <X size={11} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {showSaveLabel && (
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        placeholder="Label (e.g. Home, North Farm)"
+                        value={addressLabel}
+                        onChange={(e) => setAddressLabel(e.target.value)}
+                        className="flex-1 px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingAddress}
+                        onClick={handleSaveCurrentAddress}
+                        className="px-3 py-1.5 rounded-lg bg-[#047857] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                      >
+                        {savingAddress ? 'Saving...' : 'Save'}
+                      </button>
+                    </div>
+                  )}
+                  <input
+                    type="text"
+                    placeholder="Street / Farm Plot / House No."
+                    value={shippingAddress}
+                    onChange={(e) => setShippingAddress(e.target.value)}
+                    className="w-full px-3 py-2 bg-white text-gray-900 placeholder-gray-400 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-green-500 outline-none"
+                  />
+                  {showAddressDetails && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <input type="text" placeholder="Village" value={village} onChange={(e) => setVillage(e.target.value)} className="px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
+                      <input type="text" placeholder="Taluk" value={taluk} onChange={(e) => setTaluk(e.target.value)} className="px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
+                      <input type="text" placeholder="District" value={district} onChange={(e) => setDistrict(e.target.value)} className="px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
+                      <input type="text" placeholder="PIN Code" value={pincode} onChange={(e) => setPincode(e.target.value)} className="px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
+                      <input type="text" placeholder="Landmark" value={landmark} onChange={(e) => setLandmark(e.target.value)} className="col-span-2 px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
+                      <input type="text" placeholder="Delivery instructions (e.g. call on arrival)" value={deliveryInstructions} onChange={(e) => setDeliveryInstructions(e.target.value)} className="col-span-2 px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowPinModal(true)}
+                    className={`w-full py-2 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+                      confirmedPin ? 'border-[#047857] bg-emerald-50 text-[#047857]' : 'border-gray-200 bg-white text-gray-700 hover:border-[#047857]'
+                    }`}
+                  >
+                    <MapPin size={14} />
+                    {confirmedPin ? `Pinned: ${confirmedPin.lat}, ${confirmedPin.lng}` : 'Pin Exact Location on Map (Optional)'}
+                  </button>
+                </div>
+
                 {/* Coupon Code */}
                 <div className="relative">
                   <Tag className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
@@ -242,7 +425,7 @@ const CartSidebar = () => {
                 {/* Subtotal */}
                 <div className="flex justify-between items-center pt-2">
                   <span className="text-gray-500 font-medium">{t("subtotal")}</span>
-                  <span className="text-2xl font-black text-gray-900">₹{totalAmount.toFixed(2)}</span>
+                  <span className="text-2xl font-black text-gray-900">₹{Number(totalAmount || 0).toFixed(2)}</span>
                 </div>
                 
                 <button 
@@ -257,6 +440,16 @@ const CartSidebar = () => {
           </motion.div>
         </>
       )}
+      <AddressPinPickerModal
+        isOpen={showPinModal}
+        initialCoords={confirmedPin}
+        onClose={() => setShowPinModal(false)}
+        onConfirm={(coords) => {
+          setConfirmedPin(coords);
+          setShowPinModal(false);
+          toast.success(`Delivery pin saved (${coords.lat}, ${coords.lng})`);
+        }}
+      />
     </AnimatePresence>
   );
 };

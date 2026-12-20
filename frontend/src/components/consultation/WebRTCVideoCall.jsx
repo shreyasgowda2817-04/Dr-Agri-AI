@@ -15,14 +15,8 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  Volume2,
-  VolumeX,
-  ExternalLink,
   AlertCircle,
-  Activity,
-  CheckCircle2,
-  Wifi,
-  WifiOff
+  Activity
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 
@@ -160,7 +154,7 @@ export const WebRTCVideoCall = ({
         setIsVideoMuted(true);
         setStatusMessage('Camera busy or unavailable. Audio consultation active.');
         return audioStream;
-      } catch (audioErr) {
+      } catch {
         if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
           setPermissionError('Camera/Microphone permission denied. Please allow camera and microphone in your browser address bar.');
         } else {
@@ -258,7 +252,7 @@ export const WebRTCVideoCall = ({
                 candidate: event.candidate,
               })
             );
-          } catch (e) {}
+          } catch {}
         }
       };
 
@@ -283,7 +277,7 @@ export const WebRTCVideoCall = ({
             const parsed = new URL(apiUrl);
             const proto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
             return `${proto}//${parsed.host}${path}`;
-          } catch (e) {}
+          } catch {}
         }
         const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
         const defaultHost = isLocal ? 'localhost:8000' : 'dr-agri-ai.onrender.com';
@@ -329,10 +323,10 @@ export const WebRTCVideoCall = ({
         setStatusMessage(`Connected to room. Waiting for ${remoteDisplayName} to answer...`);
         try {
           socket.send(JSON.stringify({ type: 'peer_ready', role: isExpert ? 'expert' : 'farmer' }));
-        } catch (e) {}
+        } catch {}
         pingTimer = setInterval(() => {
           if (socket.readyState === WebSocket.OPEN) {
-            try { socket.send("ping"); } catch (e) {}
+            try { socket.send("ping"); } catch {}
           }
         }, 10000);
       };
@@ -363,7 +357,7 @@ export const WebRTCVideoCall = ({
                 const candidate = iceCandidateQueue.current.shift();
                 try {
                   await pc.addIceCandidate(new RTCIceCandidate(candidate));
-                } catch (e) {}
+                } catch {}
               }
 
               const answer = await pc.createAnswer();
@@ -385,7 +379,7 @@ export const WebRTCVideoCall = ({
                 const candidate = iceCandidateQueue.current.shift();
                 try {
                   await pc.addIceCandidate(new RTCIceCandidate(candidate));
-                } catch (e) {}
+                } catch {}
               }
             }
           } else if (data.type === 'ice_candidate') {
@@ -457,13 +451,13 @@ export const WebRTCVideoCall = ({
       if (peerConnection.current) {
         try {
           peerConnection.current.close();
-        } catch (e) {}
+        } catch {}
       }
       // Close WebSocket
       if (ws.current) {
         try {
           ws.current.close();
-        } catch (e) {}
+        } catch {}
       }
     };
   }, [roomName, callType, initLocalMedia, isExpert, currentUser?.id, remoteDisplayName]);
@@ -632,7 +626,7 @@ export const WebRTCVideoCall = ({
     if (ws.current && ws.current.readyState === WebSocket.OPEN) {
       try {
         ws.current.send(JSON.stringify({ type: 'peer_left' }));
-      } catch (e) {}
+      } catch {}
     }
     if (onEndCall) {
       onEndCall();
@@ -666,7 +660,7 @@ export const WebRTCVideoCall = ({
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 bg-emerald-500/20 border border-emerald-500/30 px-2.5 py-1 rounded-full">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span className="text-[11px] font-bold text-emerald-300 uppercase tracking-wider flex items-center gap-1">
+            <span className="text-xs font-bold text-emerald-300 uppercase tracking-wider flex items-center gap-1">
               <ShieldCheck size={12} />
               Dr Agri AI Direct Call
             </span>
@@ -675,7 +669,7 @@ export const WebRTCVideoCall = ({
           <div className="hidden sm:flex items-center gap-2 text-xs text-gray-300">
             <span className="font-semibold text-white">{remoteDisplayName}</span>
             <span>•</span>
-            <span className="text-gray-400 font-mono text-[11px]">Room: {roomName.slice(0, 12)}...</span>
+            <span className="text-gray-400 font-mono text-xs">Room: {roomName.slice(0, 12)}...</span>
           </div>
         </div>
 
@@ -735,7 +729,7 @@ export const WebRTCVideoCall = ({
               <X size={14} />
             </button>
           </div>
-          <div className="grid grid-cols-2 gap-2 text-[11px]">
+          <div className="grid grid-cols-2 gap-2 text-xs">
             <div>
               <span className="text-gray-500 block">Room ID:</span>
               <span className="text-white truncate block">{roomName}</span>
@@ -905,11 +899,11 @@ export const WebRTCVideoCall = ({
           {isVideoMuted && (
             <div className="w-full h-full flex flex-col items-center justify-center bg-gray-800 text-gray-400 p-2 text-center">
               <VideoOff size={24} className="mb-1 text-gray-500" />
-              <span className="text-[11px] font-semibold text-gray-300">Camera Off</span>
+              <span className="text-xs font-semibold text-gray-300">Camera Off</span>
             </div>
           )}
           <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between pointer-events-none">
-            <span className="bg-black/60 backdrop-blur-md text-white text-[10px] font-bold px-2 py-0.5 rounded-md truncate max-w-[80px]">
+            <span className="bg-black/60 backdrop-blur-md text-white text-xs font-bold px-2 py-0.5 rounded-md truncate max-w-[80px]">
               You
             </span>
             {isAudioMuted && (
@@ -941,7 +935,7 @@ export const WebRTCVideoCall = ({
                 <div className="h-full flex flex-col items-center justify-center text-center text-gray-500 p-4">
                   <Sparkles size={24} className="mb-2 text-emerald-500/40" />
                   <p className="text-xs font-medium">No messages yet.</p>
-                  <p className="text-[11px] text-gray-600 mt-1">
+                  <p className="text-xs text-gray-600 mt-1">
                     Send chemical dosages, medicine names, or quick notes here during your call.
                   </p>
                 </div>
@@ -950,7 +944,7 @@ export const WebRTCVideoCall = ({
                   const isMe = msg.sender === displayName;
                   return (
                     <div key={msg.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                      <span className="text-[10px] text-gray-400 mb-0.5 px-1">{msg.sender}</span>
+                      <span className="text-xs text-gray-400 mb-0.5 px-1">{msg.sender}</span>
                       <div
                         className={`rounded-2xl px-3.5 py-2 text-xs max-w-[85%] break-words leading-relaxed ${
                           isMe
@@ -960,7 +954,7 @@ export const WebRTCVideoCall = ({
                       >
                         {msg.text}
                       </div>
-                      <span className="text-[9px] text-gray-500 mt-0.5 px-1">{msg.time}</span>
+                      <span className="text-xs text-gray-500 mt-0.5 px-1">{msg.time}</span>
                     </div>
                   );
                 })
@@ -1054,7 +1048,7 @@ export const WebRTCVideoCall = ({
         >
           <MessageSquare size={20} />
           {unreadCount > 0 && (
-            <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 text-white text-[10px] font-bold flex items-center justify-center animate-bounce">
+            <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 text-white text-xs font-bold flex items-center justify-center animate-bounce">
               {unreadCount}
             </span>
           )}

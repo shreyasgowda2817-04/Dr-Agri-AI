@@ -283,7 +283,7 @@ def test_safe_diagnostics_no_secret_leaks():
 
 
 # ============================================================================
-# 13. Localized Agronomy Fallback Engine
+# 13. Honest Service-Unavailable Fallback (Zero Fabricated Diagnosis)
 # ============================================================================
 def test_fallback_agronomy_inference_multilingual():
     fake_img = b"fake-leaf-bytes"
@@ -291,37 +291,48 @@ def test_fallback_agronomy_inference_multilingual():
     # English
     en_res = fallback_agronomy_inference(fake_img, language="en")
     assert en_res["is_fallback"] is True
-    assert "Crop Plant" in en_res["crop"]["name"]
-    assert len(en_res["organic_treatments"]) > 0
+    assert en_res["status"] == "service_unavailable"
+    assert en_res["crop"]["name"] is None
+    assert en_res["diagnosis"]["disease_name"] is None
+    assert en_res["diagnosis"]["confidence"] is None
+    assert en_res["recommended_products"] == []
+    assert "temporarily unavailable" in en_res["message"].lower()
 
     # Hindi
     hi_res = fallback_agronomy_inference(fake_img, language="hi")
     assert hi_res["is_fallback"] is True
-    assert "पहचानी गई फसल" in hi_res["crop"]["name"]
-    assert "नीम के तेल" in hi_res["organic_treatments"][0]
+    assert hi_res["status"] == "service_unavailable"
+    assert hi_res["diagnosis"]["confidence"] is None
+    assert "उपलब्ध नहीं" in hi_res["message"]
 
     # Kannada
     kn_res = fallback_agronomy_inference(fake_img, language="kn")
     assert kn_res["is_fallback"] is True
-    assert "ಗುರುತಿಸಲಾದ ಬೆಳೆ" in kn_res["crop"]["name"]
-    assert "ಬೇವಿನ ಎಣ್ಣೆ" in kn_res["organic_treatments"][0]
+    assert kn_res["status"] == "service_unavailable"
+    assert kn_res["diagnosis"]["confidence"] is None
+    assert "ಲಭ್ಯವಿಲ್ಲ" in kn_res["message"]
 
 
 # ============================================================================
-# 14. ML Service Predict Image End-to-End Fallback
+# 14. ML Service Predict Image End-to-End Honest Failure
 # ============================================================================
 def test_predict_image_full_fallback_chain():
     fake_img = b"\xff\xd8\xff" + b"1" * 50
 
-    # When Gemini fails and ML microservice is not configured, fallback_agronomy_inference is returned
-    with patch("app.services.gemini_service.gemini_fallback_service.generate_multimodal") as mock_gen:
+    # When Gemini fails and ML microservice is not configured, returns honest service_unavailable
+    with patch("app.services.gemini_service.gemini_fallback_service.generate_multimodal") as mock_gen, \
+         patch("app.core.config.settings.GEMINI_API_KEY", "test-key"), \
+         patch("app.core.config.settings.ML_SERVICE_URL", None):
         mock_gen.side_effect = GeminiAllModelsExhaustedError("All models down")
-        
+
         result = predict_image(fake_img, language="en")
         assert result is not None
         assert result["is_fallback"] is True
-        assert "crop" in result
-        assert "diagnosis" in result
+        assert result["status"] == "service_unavailable"
+        assert result["is_service_error"] is True
+        assert result["diagnosis"]["disease_name"] is None
+        assert result["diagnosis"]["confidence"] is None
+        assert result["recommended_products"] == []
 
 
 # ============================================================================
@@ -333,12 +344,34 @@ def test_emergency_fallback_diagnosis():
 
     res_en = get_emergency_fallback_diagnosis(language="en")
     assert res_en["is_fallback"] is True
-    assert "Crop Plant" in res_en["crop"]["name"]
+    assert res_en["status"] == "service_unavailable"
+    assert "temporarily unavailable" in res_en["message"].lower()
 
     res_hi = get_emergency_fallback_diagnosis(language="hi")
     assert res_hi["is_fallback"] is True
-    assert "पहचानी गई फसल" in res_hi["crop"]["name"]
+    assert "उपलब्ध नहीं" in res_hi["message"]
 
     res_kn = get_emergency_fallback_diagnosis(language="kn")
     assert res_kn["is_fallback"] is True
-    assert "ಗುರುತಿಸಲಾದ ಬೆಳೆ" in res_kn["crop"]["name"]
+    assert "ಲಭ್ಯವಿಲ್ಲ" in res_kn["message"]
+
+
+def test_404_deprecated_model_triggers_fallback_and_marks_unavailable():
+    mock_client = MagicMock()
+    fallback_chain = settings.get_gemini_model_chain()
+    primary_model = fallback_chain[0]
+    secondary_model = fallback_chain[1]
+
+    def side_effect(*args, **kwargs):
+        if kwargs.get("model") == primary_model:
+            raise MockGeminiAPIError("Model no longer available", code=404, status="NOT_FOUND")
+        return MockGenerateResponse("OK from replacement model")
+
+    mock_client.models.generate_content.side_effect = side_effect
+    service = GeminiFallbackService(mock_client=mock_client)
+    res, used = service.generate_text(prompt="Health check")
+    assert res == "OK from replacement model"
+    assert used == secondary_model
+    from app.services.gemini_service import model_health_tracker
+    diag = model_health_tracker.get_diagnostics()
+    assert diag["models"][primary_model]["status"] == "UNAVAILABLE"

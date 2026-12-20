@@ -18,6 +18,8 @@ vi.mock('../services/api', () => ({
 
 vi.mock('../hooks/useFetchWithCache', () => ({
   default: () => ({ data: [], loading: false }),
+  fetchWithCache: () => Promise.resolve({ data: [] }),
+  clearFetchCache: () => {},
 }));
 
 vi.mock('../components/dashboard/SmartFarmAlerts', () => ({

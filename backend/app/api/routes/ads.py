@@ -70,9 +70,12 @@ async def get_eligible_ads(
     returns empty list immediately. No ads served, zero bandwidth, zero impressions.
     """
     if current_user:
-        premium_active = await is_user_premium(db, current_user.id)
-        if premium_active:
-            return []
+        try:
+            premium_active = await is_user_premium(db, current_user.id)
+            if premium_active:
+                return []
+        except Exception:
+            pass
 
     now = datetime.now(timezone.utc)
     query: Dict[str, Any] = {
@@ -85,8 +88,12 @@ async def get_eligible_ads(
     if placement and placement != "all":
         query["placement"] = {"$in": [placement, "all"]}
 
-    cursor = db["ads"].find(query).limit(10)
-    ads = await cursor.to_list(length=10)
+    try:
+        cursor = db["ads"].find(query).limit(10)
+        ads = await cursor.to_list(length=10)
+    except Exception:
+        # Section 15: Advertising outage must never block farmer reports or core dashboard
+        return []
 
     results = []
     for ad in ads:
@@ -278,6 +285,22 @@ async def create_ad_campaign(
 
     doc = new_campaign.model_dump()
     await db["ads"].insert_one(doc)
+    try:
+        from app.services.notification_service import notify_admins
+        await notify_admins(
+            db,
+            category="ads",
+            title_key="ads.approval.title",
+            body_key="ads.approval.body",
+            params={"title": campaign_in.title},
+            priority="normal",
+            entity_id=doc.get("id"),
+            entity_type="ad_campaign",
+            action_url="/admin/ads",
+            dedup_key=f"ad_pending:{doc.get('id')}",
+        )
+    except Exception:
+        pass
     return _format_campaign_response(doc)
 
 @router.patch("/campaigns/{ad_id}/pause")
@@ -303,10 +326,16 @@ async def resume_my_campaign(
     current_user: UserResponse = Depends(get_current_advertiser),
     db = Depends(get_mongo_db)
 ):
-    """Allows advertiser to resume a paused campaign."""
+    """Allows advertiser to resume a previously approved, paused campaign."""
     campaign = await db["ads"].find_one({"id": ad_id, "advertiser_id": str(current_user.id)})
     if not campaign:
         raise HTTPException(status_code=404, detail="Campaign not found")
+
+    if campaign.get("status") != AdStatus.PAUSED.value:
+        raise HTTPException(
+            status_code=400,
+            detail="Only paused campaigns can be resumed. Pending or rejected campaigns require administrator approval."
+        )
 
     await db["ads"].update_one(
         {"id": ad_id},
@@ -413,6 +442,18 @@ async def admin_update_ad_status(
         update_doc["rejection_reason"] = update.rejection_reason
 
     await db["ads"].update_one({"id": ad_id}, {"$set": update_doc})
+    try:
+        from app.api.routes.admin import record_admin_audit
+        await record_admin_audit(
+            db,
+            admin_user,
+            action=f"AD_STATUS_{str(update.status).upper()}",
+            target_type="ad_campaign",
+            target_id=ad_id,
+            details={"rejection_reason": update.rejection_reason},
+        )
+    except Exception:
+        pass
     return {
         "message": f"Campaign status updated to {update.status}",
         "ad_id": ad_id,

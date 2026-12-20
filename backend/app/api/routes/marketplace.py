@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
-from typing import List
+from typing import List, Optional
+from app.services.delivery_engine import record_status_event, validate_coords, emit_delivery_event
 from app.api.dependencies import get_current_user
 from app.models.user import UserResponse
 from app.models.marketplace import Product, CropListing, Bid, ProductReview
@@ -52,7 +53,12 @@ async def place_bid(bid: Bid, current_user: UserResponse = Depends(get_current_u
 
 @router.get("/listings/{listing_id}/bids")
 async def get_listing_bids(listing_id: str, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
-    """Farmers view bids on their listings."""
+    """Farmers view bids on their own listings (admins allowed)."""
+    listing = await db["listings"].find_one({"_id": ObjectId(listing_id)})
+    if not listing:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if listing.get("farmer_id") != str(current_user.id) and current_user.role not in ["ADMIN", "SUPER_ADMIN"]:
+        raise HTTPException(status_code=403, detail="Not authorized to view bids for this listing")
     bids = await db["bids"].find({"listing_id": listing_id}).to_list(100)
     for b in bids:
         b["_id"] = str(b["_id"])
@@ -61,14 +67,14 @@ async def get_listing_bids(listing_id: str, current_user: UserResponse = Depends
 @router.post("/bids/{bid_id}/accept")
 async def accept_bid(bid_id: str, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
     """Farmers accept a bid."""
-    # Find the bid
     bid = await db["bids"].find_one({"_id": ObjectId(bid_id)})
     if not bid:
         raise HTTPException(status_code=404, detail="Bid not found")
         
-    # Find listing to ensure caller is the farmer
     listing = await db["listings"].find_one({"_id": ObjectId(bid["listing_id"])})
-    if listing["farmer_id"] != str(current_user.id):
+    if not listing:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if listing.get("farmer_id") != str(current_user.id):
         raise HTTPException(status_code=403, detail="Not authorized to accept this bid")
         
     # Mark bid as Accepted, all others as Rejected
@@ -127,45 +133,78 @@ class OrderRequest(BaseModel):
     items: List[OrderItem]
     total_amount: float
     shipping_address: str
-    lat: float = 19.9975
-    lng: float = 73.7898
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    village: Optional[str] = None
+    taluk: Optional[str] = None
+    district: Optional[str] = None
+    pincode: Optional[str] = None
+    landmark: Optional[str] = None
+    delivery_instructions: Optional[str] = None
 
 @router.post("/orders")
 async def create_order(order: OrderRequest, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
-    """Creates a new order from checkout cart and routes to logistics."""
+    """Creates a new order with verified optional coordinates (never defaults to fake GPS)."""
     ref_code = "ORD-" + "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
-    
-    # Pack lat/lng into address string to avoid schema migration
-    encoded_address = f"{order.shipping_address}|{order.lat}|{order.lng}"
-    
+    v_lat, v_lng, has_coords = validate_coords(order.lat, order.lng)
+    now_dt = datetime.now(timezone.utc)
+
     new_order = MongoOrder(
         user_id=str(current_user.id),
         order_ref=ref_code,
         items=[item.model_dump() for item in order.items],
         subtotal=order.total_amount,
         total_amount=order.total_amount,
-        status="completed",
-        shipping_address=encoded_address,
-        created_at=datetime.now(timezone.utc)
+        payment_method="cod",
+        status="pending",
+        shipping_address=order.shipping_address.strip(),
+        created_at=now_dt
     )
     order_dict = new_order.model_dump()
+    order_dict.update({
+        "delivery_status": "Order Placed",
+        "payment_status": "cod_pending",
+        "delivery_lat": v_lat if has_coords else None,
+        "delivery_lng": v_lng if has_coords else None,
+        "village": order.village,
+        "taluk": order.taluk,
+        "district": order.district,
+        "pincode": order.pincode,
+        "landmark": order.landmark,
+        "delivery_instructions": order.delivery_instructions,
+        "updated_at": now_dt,
+    })
     await db["orders"].insert_one(order_dict)
-    
+
     # Trigger Email Notification
-    email_body = f"Hello {current_user.name},\n\nYour order {ref_code} has been successfully placed!\nTotal: ${order.total_amount}\n\nThank you for shopping with Dr Agri."
+    email_body = f"Hello {current_user.name},\n\nYour order {ref_code} has been successfully placed!\nTotal: INR {order.total_amount}\n\nThank you for shopping with Dr Agri AI."
     NotificationService.send_email(
         user_email=current_user.email,
         subject=f"Dr Agri Order Confirmation - {ref_code}",
         body=email_body,
         user_prefs=current_user.notifications
     )
-    
+
     new_shipment = MongoShipment(
         order_id=order_dict["id"],
-        status="Pending",
-        updated_at=datetime.now(timezone.utc)
+        status="Order Placed",
+        updated_at=now_dt
     )
-    await db["shipments"].insert_one(new_shipment.model_dump())
+    sh_dict = new_shipment.model_dump()
+    sh_dict.update({
+        "delivery_status": "Order Placed",
+        "assignment_status": "unassigned",
+        "delivery_lat": v_lat if has_coords else None,
+        "delivery_lng": v_lng if has_coords else None,
+    })
+    await db["shipments"].insert_one(sh_dict)
+    await record_status_event(db, order_dict["id"], ref_code, None, "Order Placed", str(current_user.id), str(current_user.role), "Order placed")
+    await emit_delivery_event(
+        "DELIVERY_STATUS_CHANGED",
+        {"order_id": order_dict["id"], "order_ref": ref_code, "status": "Order Placed", "message": f"New order {ref_code} placed."},
+        target_user_ids=[str(current_user.id)],
+        notify_admins=True,
+    )
     
     # Auto-add purchased items to user's warehouse inventory
     inventory_items_to_insert = []

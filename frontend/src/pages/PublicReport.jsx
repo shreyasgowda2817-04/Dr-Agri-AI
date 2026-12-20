@@ -2,10 +2,9 @@ import { useTranslation } from "react-i18next";
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Loader2, ArrowLeft, ShieldCheck, Sparkles } from 'lucide-react';
+import { Loader2, ArrowLeft, Lock, Sparkles } from 'lucide-react';
 import api from '../services/api';
 import { defaultUIStrings } from '../utils/uiStrings';
-import { toast } from 'react-toastify';
 
 import AnalysisCard from '../components/scan/AnalysisCard';
 import VisualAnalysis from '../components/scan/VisualAnalysis';
@@ -18,22 +17,27 @@ import PreventionAndSafety from '../components/scan/PreventionAndSafety';
 
 const PublicReport = () => {
   const { t } = useTranslation();
-  
+
   const { id } = useParams();
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState(null);
-  const [originalResult, setOriginalResult] = useState(null);
-  const [uiStrings, setUiStrings] = useState(defaultUIStrings);
+  const [uiStrings] = useState(defaultUIStrings);
   const [error, setError] = useState(null);
+  const [isPrivateError, setIsPrivateError] = useState(false);
 
   useEffect(() => {
     const fetchReport = async () => {
       try {
-        const res = await api.get(`/reports/public/${id}`);
+        const search = typeof window !== 'undefined' ? window.location.search : '';
+        const res = await api.get(`/reports/public/${id}${search}`);
         setResult(res.data);
-        setOriginalResult(res.data);
       } catch (err) {
-        setError('Report not found or has been removed.');
+        if (err.response?.status === 403) {
+          setIsPrivateError(true);
+          setError('This crop diagnostic report is private and has not been shared by the owner.');
+        } else {
+          setError('Report not found or link has expired.');
+        }
       } finally {
         setLoading(false);
       }
@@ -43,25 +47,33 @@ const PublicReport = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center">
-        <Loader2 className="animate-spin text-indigo-600" size={48} />
+      <div className="min-h-screen bg-[#F7F9F4] flex items-center justify-center">
+        <Loader2 className="animate-spin text-[#096B50]" size={48} />
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="min-h-screen bg-[#FAFAFA] flex flex-col items-center justify-center p-4">
-        <h1 className="text-2xl font-black text-gray-900 mb-4">{error}</h1>
-        <Link to="/" className="bg-indigo-600 text-white px-6 py-2 rounded-xl font-bold">
-          {t("go_to_dr_agri")}
-        </Link>
+      <div className="min-h-screen bg-[#F7F9F4] flex flex-col items-center justify-center p-4 text-center">
+        <div className="max-w-md bg-white border border-gray-200 rounded-3xl p-8 shadow-sm space-y-4">
+          {isPrivateError && (
+            <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center mx-auto">
+              <Lock size={24} />
+            </div>
+          )}
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">{isPrivateError ? 'Private Report' : 'Report Unavailable'}</h1>
+          <p className="text-sm text-gray-600">{error}</p>
+          <Link to="/" className="inline-block bg-[#096B50] text-white px-6 py-2.5 rounded-xl font-bold text-sm hover:bg-[#103D32] transition">
+            {t("go_to_dr_agri")}
+          </Link>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] pt-8 pb-16 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F7F9F4] pt-8 pb-16 px-4 sm:px-6 lg:px-8">
       <div className="max-w-[1000px] mx-auto">
         {/* Top bar */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
@@ -70,7 +82,7 @@ const PublicReport = () => {
               <Sparkles size={14} />
               <span>Public Agronomy Diagnostic Report</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-black text-gray-900 tracking-tight flex items-center gap-3">
+            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight flex items-center gap-3">
               {t("shared_analysis_repo")}
             </h1>
             <p className="text-xs sm:text-sm text-gray-500 mt-1">

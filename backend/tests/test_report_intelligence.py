@@ -176,7 +176,7 @@ async def test_get_report_by_id_ownership_protection(mock_farmer, mock_other_far
 
 @pytest.mark.asyncio
 async def test_get_public_report_anonymizes_owner():
-    """Verify that the public sharing endpoint masks internal owner details."""
+    """Verify that the public sharing endpoint masks internal owner details and enforces share consent."""
     mock_db = MagicMock()
     sample_oid = ObjectId()
     mock_doc = {
@@ -188,6 +188,8 @@ async def test_get_public_report_anonymizes_owner():
         "disease_name": "Brown Spot",
         "confidence_score": 90.0,
         "severity": "Low",
+        "is_public": True,
+        "share_consent": True,
         "created_at": datetime.now(timezone.utc)
     }
     mock_db["disease_reports"].find_one = AsyncMock(return_value=mock_doc)
@@ -195,6 +197,13 @@ async def test_get_public_report_anonymizes_owner():
     public_res = await get_public_report(report_id=str(sample_oid), db=mock_db)
     assert public_res.user_id == "anonymous-shared"
     assert public_res.crop_name == "Rice"
+
+    # Private report without share consent must be blocked
+    private_doc = {**mock_doc, "is_public": False, "share_consent": False}
+    mock_db["disease_reports"].find_one = AsyncMock(return_value=private_doc)
+    with pytest.raises(HTTPException) as exc_info:
+        await get_public_report(report_id=str(sample_oid), db=mock_db)
+    assert exc_info.value.status_code == 403
 
 
 @pytest.mark.asyncio

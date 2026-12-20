@@ -1,181 +1,270 @@
-import { useTranslation } from "react-i18next";
+import { useTranslation } from 'react-i18next';
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { fetchUser } from '../store/slices/authSlice';
 import api from '../services/api';
 import { motion, AnimatePresence } from 'framer-motion';
-import { MapPin, Sprout, ArrowRight, CheckCircle, Leaf, Target, Sparkles, Building2, User } from 'lucide-react';
+import { MapPin, ArrowRight, CheckCircle, Leaf, Target, Sparkles, Building2, User, Navigation, Globe } from 'lucide-react';
+import { toast } from 'react-toastify';
 
 const Onboarding = () => {
-  const { t } = useTranslation();
-  
-
+  const { t, i18n } = useTranslation();
   const [step, setStep] = useState(1);
-  const [location, setLocation] = useState('');
-  const [farmType, setFarmType] = useState('');
+  const [preferredLanguage, setPreferredLanguage] = useState(i18n?.language || 'en');
+  const [district, setDistrict] = useState('');
+  const [village, setVillage] = useState('');
+  const [locationStr, setLocationStr] = useState('');
+  const [farmType, setFarmType] = useState('individual');
   const [crops, setCrops] = useState([]);
   const [farmSize, setFarmSize] = useState('');
   const [loading, setLoading] = useState(false);
+  const [locating, setLocating] = useState(false);
 
   const { user } = useSelector((state) => state.auth);
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const routeLocation = useLocation();
 
-  // If already onboarded, redirect
+  const resolveDestination = () => {
+    const stateFrom = routeLocation.state?.from?.pathname;
+    let storedFrom = null;
+    try {
+      storedFrom = sessionStorage.getItem('post_auth_redirect');
+    } catch {}
+    return stateFrom || storedFrom || '/dashboard';
+  };
+
   useEffect(() => {
     if (user && user.is_onboarded) {
-      navigate('/dashboard');
+      const dest = resolveDestination();
+      try { sessionStorage.removeItem('post_auth_redirect'); } catch {}
+      navigate(dest, { replace: true });
     }
   }, [user, navigate]);
 
-  const cropOptions = ['Wheat', 'Rice', 'Corn', 'Tomato', 'Potato', 'Cotton', 'Sugarcane', 'Soybean'];
+  const cropOptions = ['Tomato', 'Rice / Paddy', 'Wheat', 'Maize', 'Potato', 'Cotton', 'Sugarcane', 'Chilli', 'Onion', 'Soybean'];
 
   const toggleCrop = (crop) => {
-    
+    setCrops((prev) => (prev.includes(crop) ? prev.filter((c) => c !== crop) : [...prev, crop]));
+  };
 
-    if (crops.includes(crop)) {
-      setCrops(crops.filter(c => c !== crop));
-    } else {
-      setCrops([...crops, crop]);
+  const handleLanguagePick = (lang) => {
+    setPreferredLanguage(lang);
+    try { localStorage.setItem('selectedLanguage', lang); } catch {}
+    i18n?.changeLanguage?.(lang);
+  };
+
+  const detectGps = () => {
+    if (!navigator.geolocation) {
+      toast.info('GPS unavailable — enter your village and district manually.');
+      return;
     }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${pos.coords.latitude}&lon=${pos.coords.longitude}&accept-language=en`);
+          const data = await res.json();
+          const addr = data?.address || {};
+          const v = addr.village || addr.town || addr.suburb || addr.city || '';
+          const d = addr.state_district || addr.county || addr.city || '';
+          const s = addr.state || '';
+          if (v) setVillage(v);
+          if (d) setDistrict(d);
+          setLocationStr([v, d, s].filter(Boolean).join(', '));
+        } catch {
+          toast.info('Could not look up village name; please type it below.');
+        } finally {
+          setLocating(false);
+        }
+      },
+      () => {
+        setLocating(false);
+        toast.info('Location permission declined. Enter your village and district manually.');
+      },
+      { timeout: 6000 }
+    );
   };
 
   const handleComplete = async () => {
-    
-
     setLoading(true);
+    const fullLocation = locationStr.trim() || [village.trim(), district.trim()].filter(Boolean).join(', ');
+    const langCode = preferredLanguage.startsWith('kn') ? 'kn-IN' : preferredLanguage.startsWith('hi') ? 'hi-IN' : 'en-US';
     try {
-      // Send onboarding data to the correct dedicated endpoint
       await api.post('/auth/onboarding', {
-        location: location,
-        crops: crops,
-        farm_size: farmSize || '10'
+        location: fullLocation,
+        district: district.trim() || undefined,
+        village: village.trim() || undefined,
+        preferred_language: langCode,
+        crops,
+        farm_size: farmSize || '5',
       });
-      
-      // We can also optionally update the farm_details via profile if we want
       await api.put('/auth/profile', {
+        preferred_language: langCode,
+        district: district.trim() || undefined,
+        village: village.trim() || undefined,
         farm_details: {
           primary_crop: crops[0] || 'Mixed',
-          total_acreage: farmSize || '10',
-          type: farmType
-        }
+          crops,
+          total_acreage: farmSize || '5',
+          type: farmType,
+        },
       });
-
-      // Refresh user to get is_onboarded = true
       await dispatch(fetchUser());
-      navigate('/dashboard');
+      const dest = resolveDestination();
+      try { sessionStorage.removeItem('post_auth_redirect'); } catch {}
+      navigate(dest, { replace: true });
     } catch (error) {
-      console.error("Onboarding failed", error);
+      console.error('Onboarding failed', error);
+      toast.error('Could not save onboarding profile. Please retry.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-white dark:bg-gray-950 flex font-sans transition-colors duration-300">
-
-      {/* Left Panel: Form Wizard */}
-      <div className="w-full lg:w-[55%] flex flex-col justify-center px-8 sm:px-16 lg:px-24 xl:px-32 relative">
-        
-        {/* Brand Header */}
-        <div className="absolute top-8 left-8 sm:left-16 lg:left-24 xl:left-32 flex items-center gap-3">
-          <div className="bg-gradient-to-br from-green-400 to-emerald-600 p-2 rounded-xl shadow-lg shadow-green-200 dark:shadow-none">
-            <Leaf className="w-5 h-5 text-white" />
+    <div className="min-h-screen bg-[#F7F9F4] dark:bg-[#071A14] flex font-sans transition-colors duration-200">
+      <div className="w-full lg:w-[58%] flex flex-col justify-center px-6 sm:px-14 lg:px-20 py-10 relative">
+        <div className="flex items-center gap-3 mb-8">
+          <div className="bg-[#096B50] p-2 rounded-xl text-[#D3F881] shadow-sm">
+            <Leaf className="w-5 h-5" />
           </div>
-          <span className="text-xl font-black tracking-tight text-gray-900 dark:text-white">{t("dr_agri")}</span>
+          <span className="text-xl font-black tracking-tight text-[#103D32] dark:text-white">{t('dr_agri')}</span>
         </div>
 
-        {/* Step Indicators */}
-        <div className="flex items-center gap-2 mb-12 mt-20">
+        <div className="flex items-center gap-2 mb-8 max-w-lg">
           {[1, 2, 3].map((i) => (
-            <div key={i} className="flex-1 h-1.5 rounded-full overflow-hidden bg-gray-100 dark:bg-gray-800">
-              <motion.div 
-                className="h-full bg-emerald-500"
+            <div key={i} className="flex-1 h-2 rounded-full overflow-hidden bg-gray-200 dark:bg-gray-800">
+              <motion.div
+                className="h-full bg-[#096B50] dark:bg-[#D3F881]"
                 initial={{ width: 0 }}
                 animate={{ width: step >= i ? '100%' : '0%' }}
-                transition={{ duration: 0.5 }}
+                transition={{ duration: 0.25 }}
               />
             </div>
           ))}
         </div>
 
-        <div className="max-w-md w-full">
+        <div className="max-w-lg w-full bg-white dark:bg-[#0F2920] rounded-3xl p-6 sm:p-8 border border-[#096B50]/15 shadow-sm">
           <AnimatePresence mode="wait">
             {step === 1 && (
-              <motion.div
-                key="step1"
-                initial={{ opacity: 0, x: 20 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -20 }}
-                className="space-y-8"
-              >
+              <motion.div key="step1" initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} className="space-y-6">
                 <div>
-                  <h1 className="text-3xl font-black text-gray-900 dark:text-white mb-3">{t("welcome_to_dr_agri_")}</h1>
-                  <p className="text-gray-500 dark:text-gray-400 font-medium">{t("let_s_set_up_your_wo")}</p>
+                  <h1 className="text-2xl sm:text-3xl font-bold text-[#103D32] dark:text-white mb-2">{t('welcome_to_dr_agri_')}</h1>
+                  <p className="text-sm text-gray-600 dark:text-gray-300">{t('let_s_set_up_your_wo')}</p>
                 </div>
 
-                <div className="space-y-6">
-                  <div>
-                    <label className="block text-sm font-bold text-gray-900 dark:text-gray-200 mb-2">{t("workspace_type")}</label>
-                    <div className="grid grid-cols-2 gap-3">
-                      <button onClick={() => setFarmType('individual')} className={`p-4 rounded-2xl border-2 flex flex-col gap-2 transition-all ${farmType === 'individual' ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/20' : 'border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 hover:border-gray-300 dark:hover:border-gray-700'}`}>
-                        <User className={farmType === 'individual' ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400'} size={24} />
-                        <span className={`font-bold ${farmType === 'individual' ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-700 dark:text-gray-300'}`}>{t("individual_farm")}</span>
+                {/* 03.07 Language preference */}
+                <div>
+                  <label className="block text-sm font-bold text-[#103D32] dark:text-gray-200 mb-2 flex items-center gap-1.5">
+                    <Globe size={16} className="text-[#096B50]" /> Preferred Language
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { code: 'en', label: 'English' },
+                      { code: 'kn', label: 'ಕನ್ನಡ' },
+                      { code: 'hi', label: 'हिंदी' },
+                    ].map((lang) => (
+                      <button
+                        key={lang.code}
+                        type="button"
+                        onClick={() => handleLanguagePick(lang.code)}
+                        className={`min-h-[44px] rounded-2xl border-2 font-bold text-sm transition cursor-pointer ${
+                          preferredLanguage.startsWith(lang.code)
+                            ? 'border-[#096B50] bg-[#096B50] text-white'
+                            : 'border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200'
+                        }`}
+                      >
+                        {lang.label}
                       </button>
-                      <button onClick={() => setFarmType('enterprise')} className={`p-4 rounded-2xl border-2 flex flex-col gap-2 transition-all ${farmType === 'enterprise' ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/20' : 'border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 hover:border-gray-300 dark:hover:border-gray-700'}`}>
-                        <Building2 className={farmType === 'enterprise' ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400'} size={24} />
-                        <span className={`font-bold ${farmType === 'enterprise' ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-700 dark:text-gray-300'}`}>{t("enterprise___co_op")}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-bold text-gray-900 dark:text-gray-200 mb-2">{t("primary_location")}</label>
-                    <div className="relative">
-                      <MapPin className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={20} />
-                      <input 
-                        type="text" 
-                        placeholder="State, Country (e.g. California, US)" 
-                        className="w-full pl-12 pr-4 py-4 bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition text-gray-900 dark:text-white font-medium"
-                        value={location}
-                        onChange={(e) => setLocation(e.target.value)}
-                      />
-                    </div>
+                    ))}
                   </div>
                 </div>
 
-                <button 
+                <div>
+                  <label className="block text-sm font-bold text-[#103D32] dark:text-gray-200 mb-2">{t('workspace_type')}</label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button type="button" onClick={() => setFarmType('individual')} className={`p-4 rounded-2xl border-2 flex flex-col gap-1.5 transition cursor-pointer ${farmType === 'individual' ? 'border-[#096B50] bg-[#F7F9F4] dark:bg-[#103D32]' : 'border-gray-200 dark:border-gray-700'}`}>
+                      <User className="text-[#096B50] dark:text-[#D3F881]" size={22} />
+                      <span className="font-bold text-sm">{t('individual_farm') || 'Individual Farm'}</span>
+                    </button>
+                    <button type="button" onClick={() => setFarmType('enterprise')} className={`p-4 rounded-2xl border-2 flex flex-col gap-1.5 transition cursor-pointer ${farmType === 'enterprise' ? 'border-[#096B50] bg-[#F7F9F4] dark:bg-[#103D32]' : 'border-gray-200 dark:border-gray-700'}`}>
+                      <Building2 className="text-[#096B50] dark:text-[#D3F881]" size={22} />
+                      <span className="font-bold text-sm">{t('enterprise___co_op') || 'FPO / Co-op'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 03.09 Farm location selection (GPS + manual village/district) */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-bold text-[#103D32] dark:text-gray-200">Farm Location</label>
+                    <button
+                      type="button"
+                      onClick={detectGps}
+                      disabled={locating}
+                      className="text-xs font-bold text-[#096B50] dark:text-[#D3F881] inline-flex items-center gap-1 hover:underline cursor-pointer"
+                    >
+                      <Navigation size={13} /> {locating ? 'Detecting...' : 'Use GPS'}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      placeholder="Village / Town"
+                      value={village}
+                      onChange={(e) => setVillage(e.target.value)}
+                      className="px-3.5 py-3 bg-[#F7F9F4] dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl text-sm font-medium outline-none focus:ring-2 focus:ring-[#096B50]"
+                    />
+                    <input
+                      type="text"
+                      placeholder="District"
+                      value={district}
+                      onChange={(e) => setDistrict(e.target.value)}
+                      className="px-3.5 py-3 bg-[#F7F9F4] dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl text-sm font-medium outline-none focus:ring-2 focus:ring-[#096B50]"
+                    />
+                  </div>
+                  <div className="relative">
+                    <MapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
+                    <input
+                      type="text"
+                      placeholder="Full location (e.g. Mandya, Karnataka)"
+                      value={locationStr}
+                      onChange={(e) => setLocationStr(e.target.value)}
+                      className="w-full pl-10 pr-4 py-3 bg-[#F7F9F4] dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl text-sm font-medium outline-none focus:ring-2 focus:ring-[#096B50]"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="button"
                   onClick={() => setStep(2)}
-                  disabled={!location || !farmType}
-                  className="w-full bg-gray-900 dark:bg-white text-white dark:text-gray-900 py-4 rounded-xl font-bold hover:scale-[1.02] transition-transform shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 disabled:hover:scale-100 mt-4"
-                >{t("continue")}<ArrowRight size={20} />
+                  disabled={!locationStr.trim() && !village.trim() && !district.trim()}
+                  className="w-full min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3.5 rounded-2xl font-bold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                >
+                  {t('continue') || 'Continue'} <ArrowRight size={18} />
                 </button>
               </motion.div>
             )}
 
             {step === 2 && (
-              <motion.div
-                key="step2"
-                initial={{ opacity: 0, x: 20 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -20 }}
-                className="space-y-8"
-              >
+              <motion.div key="step2" initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} className="space-y-6">
                 <div>
-                  <h1 className="text-3xl font-black text-gray-900 dark:text-white mb-3">{t("crop_configuration")}</h1>
-                  <p className="text-gray-500 dark:text-gray-400 font-medium">{t("select the primary crop")}</p>
+                  <h1 className="text-2xl sm:text-3xl font-bold text-[#103D32] dark:text-white mb-1">{t('crop_configuration') || 'Select Your Crops'}</h1>
+                  <p className="text-sm text-gray-600 dark:text-gray-300">Pick one or more crops you grow this season.</p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  {cropOptions.map(crop => (
+                <div className="grid grid-cols-2 gap-2.5">
+                  {cropOptions.map((crop) => (
                     <button
                       key={crop}
+                      type="button"
                       onClick={() => toggleCrop(crop)}
-                      className={`p-4 rounded-xl border-2 font-bold text-sm transition-all ${
-                        crops.includes(crop) 
-                          ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 shadow-sm' 
-                          : 'border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-400 hover:border-gray-300 dark:hover:border-gray-700'
+                      className={`min-h-[44px] p-3 rounded-2xl border-2 font-bold text-sm transition cursor-pointer ${
+                        crops.includes(crop)
+                          ? 'border-[#096B50] bg-[#096B50]/10 text-[#096B50] dark:text-[#D3F881]'
+                          : 'border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300'
                       }`}
                     >
                       {crop}
@@ -184,54 +273,51 @@ const Onboarding = () => {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-bold text-gray-900 dark:text-gray-200 mb-2 mt-4">{t("total_acreage__optio")}</label>
-                  <input 
-                    type="number" 
-                    placeholder="e.g. 50" 
-                    className="w-full px-4 py-4 bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition text-gray-900 dark:text-white font-medium"
+                  <label className="block text-sm font-bold mb-1.5">Total Farm Size (Acres, optional)</label>
+                  <input
+                    type="number"
+                    min="0.5"
+                    step="0.5"
+                    placeholder="e.g. 5"
+                    className="w-full px-4 py-3 bg-[#F7F9F4] dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl text-sm font-medium outline-none focus:ring-2 focus:ring-[#096B50]"
                     value={farmSize}
                     onChange={(e) => setFarmSize(e.target.value)}
                   />
                 </div>
 
-                <div className="flex gap-4 pt-4">
-                  <button 
-                    onClick={() => setStep(1)}
-                    className="w-1/3 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 py-4 rounded-xl font-bold hover:bg-gray-200 dark:hover:bg-gray-700 transition"
-                  >{t("back")}</button>
-                  <button 
+                <div className="flex gap-3">
+                  <button type="button" onClick={() => setStep(1)} className="w-1/3 min-h-[48px] bg-gray-100 dark:bg-gray-800 rounded-2xl font-bold text-sm cursor-pointer">
+                    {t('back') || 'Back'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setStep(3)}
                     disabled={crops.length === 0}
-                    className="w-2/3 bg-gray-900 dark:bg-white text-white dark:text-gray-900 py-4 rounded-xl font-bold hover:scale-[1.02] transition-transform shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 disabled:hover:scale-100"
-                  >{t("next_step")}<ArrowRight size={20} />
+                    className="w-2/3 min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white rounded-2xl font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                  >
+                    {t('next_step') || 'Next Step'} <ArrowRight size={18} />
                   </button>
                 </div>
               </motion.div>
             )}
 
             {step === 3 && (
-              <motion.div
-                key="step3"
-                initial={{ opacity: 0, x: 20 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -20 }}
-                className="space-y-8 text-center mt-10"
-              >
-                <div className="flex justify-center mb-6 relative">
-                  <div className="absolute inset-0 bg-emerald-400/20 blur-2xl rounded-full scale-150 animate-pulse"></div>
-                  <div className="bg-gradient-to-br from-emerald-400 to-green-600 p-5 rounded-3xl shadow-xl relative z-10 text-white">
-                    <CheckCircle className="w-12 h-12" />
-                  </div>
+              <motion.div key="step3" initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} className="space-y-6 text-center py-4">
+                <div className="w-16 h-16 rounded-3xl bg-[#096B50] text-[#D3F881] mx-auto flex items-center justify-center shadow-lg">
+                  <CheckCircle size={32} />
                 </div>
-                <h2 className="text-3xl font-black text-gray-900 dark:text-white mb-2 tracking-tight">{t("workspace_ready")}</h2>
-                <p className="text-gray-500 dark:text-gray-400 font-medium mb-12 max-w-sm mx-auto">{t("your_ecosystem_is_co")}</p>
-                
-                <button 
+                <h2 className="text-2xl sm:text-3xl font-black text-[#103D32] dark:text-white">{t('workspace_ready') || 'Farm Profile Ready'}</h2>
+                <p className="text-sm text-gray-600 dark:text-gray-300">
+                  Selected: {crops.join(', ')} • {locationStr || [village, district].filter(Boolean).join(', ')}
+                </p>
+                <button
+                  type="button"
                   onClick={handleComplete}
                   disabled={loading}
-                  className="w-full bg-emerald-500 text-white py-4 rounded-xl font-bold text-lg hover:bg-emerald-600 hover:scale-[1.02] transition-all shadow-xl shadow-emerald-200 dark:shadow-none flex items-center justify-center gap-2"
+                  className="w-full min-h-[52px] bg-[#096B50] hover:bg-[#103D32] text-white rounded-2xl font-bold text-base flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  {loading ? 'Initializing Core...' : <><Sparkles size={20} />{t("enter_command_center")}</>}
+                  <Sparkles size={18} />
+                  <span>{loading ? 'Saving Profile...' : 'Continue to App'}</span>
                 </button>
               </motion.div>
             )}
@@ -239,22 +325,17 @@ const Onboarding = () => {
         </div>
       </div>
 
-      {/* Right Panel: Artistic/Brand Graphic */}
-      <div className="hidden lg:flex w-[45%] bg-gray-900 relative overflow-hidden items-center justify-center">
-        {/* Dynamic Abstract Background */}
-        <div className="absolute inset-0 w-full h-full bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-emerald-900/40 via-gray-900 to-gray-950"></div>
-        <div className="absolute top-1/4 -right-20 w-96 h-96 bg-emerald-500/20 rounded-full blur-[100px] animate-pulse"></div>
-        <div className="absolute bottom-1/4 -left-20 w-80 h-80 bg-blue-500/20 rounded-full blur-[100px]"></div>
-
-        <div className="relative z-10 max-w-md text-center">
-          <div className="w-24 h-24 bg-white/5 backdrop-blur-xl border border-white/10 rounded-3xl mx-auto flex items-center justify-center mb-8 shadow-2xl">
-            <Target className="w-10 h-10 text-emerald-400" />
+      <div className="hidden lg:flex w-[42%] bg-[#103D32] text-white items-center justify-center p-12 relative overflow-hidden">
+        <div className="relative z-10 max-w-md text-center space-y-6">
+          <div className="w-20 h-20 rounded-3xl bg-white/10 border border-[#D3F881]/30 mx-auto flex items-center justify-center text-[#D3F881]">
+            <Target size={36} />
           </div>
-          <h2 className="text-3xl font-black text-white mb-4 leading-tight">{t("data_driven_agricult")}</h2>
-          <p className="text-gray-400 font-medium leading-relaxed">{t("join_thousands_of_co")}</p>
+          <h2 className="text-3xl font-black leading-tight">Personalized in Your Language</h2>
+          <p className="text-emerald-100/90 text-sm leading-relaxed">
+            Your language, farm location, and crop selection power local weather advisories, task reminders, and crop scan guidance.
+          </p>
         </div>
       </div>
-
     </div>
   );
 };

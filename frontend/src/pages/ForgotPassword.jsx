@@ -39,8 +39,8 @@ const ForgotPassword = () => {
       transition={{ duration: 0.4 }}
     >
       <div className="mb-10 text-center lg:text-left">
-        <h2 className="text-4xl font-extrabold text-gray-900 tracking-tight mb-3">{t("reset_password")}</h2>
-        <p className="text-gray-500 text-lg">{t("enter_your_email_and")}</p>
+        <h2 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight leading-tight mb-3">{t("reset_password")}</h2>
+        <p className="text-gray-500 text-base leading-relaxed">{t("enter_your_email_and")}</p>
       </div>
 
       {error && (

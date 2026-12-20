@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { Building2, Handshake, ShieldCheck, Leaf, Tractor, Activity } from 'lucide-react';
 import api from '../services/api';
 import { motion } from 'framer-motion';
+import { toast } from 'react-toastify';
 
 const EnterpriseB2B = () => {
   const { t } = useTranslation();
@@ -10,6 +11,25 @@ const EnterpriseB2B = () => {
 
   const [partners, setPartners] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [submittingKey, setSubmittingKey] = useState(null);
+
+  const handleSubmitInquiry = async (partner, crop) => {
+    const key = `${partner.id}-${crop.name}`;
+    try {
+      setSubmittingKey(key);
+      await api.post('/b2b/inquiries', {
+        partner_id: partner.id,
+        partner_name: partner.name,
+        crop_name: crop.name,
+        volume_tons: Number(crop.volume_tons || 0),
+      });
+      toast.success(`Contract bid inquiry saved for ${crop.name} with ${partner.name}.`);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Please sign in or verify network to submit inquiry.');
+    } finally {
+      setSubmittingKey(null);
+    }
+  };
 
   useEffect(() => {
     const fetchB2BData = async () => {
@@ -31,7 +51,7 @@ const EnterpriseB2B = () => {
     <div className="max-w-7xl mx-auto py-8">
       {/* Header */}
       <div className="mb-10 text-center max-w-3xl mx-auto">
-        <h1 className="text-4xl font-extrabold text-gray-900 flex items-center justify-center gap-3">
+        <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 flex items-center justify-center gap-3">
           <Building2 className="w-10 h-10 text-emerald-600" />{t("enterprise_smart_con")}</h1>
         <p className="text-gray-500 mt-3 text-lg">{t("direct__transparent_")}</p>
       </div>
@@ -39,6 +59,14 @@ const EnterpriseB2B = () => {
       {loading ? (
         <div className="flex justify-center items-center h-64">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-emerald-500"></div>
+        </div>
+      ) : partners.length === 0 ? (
+        <div className="bg-white dark:bg-gray-800 rounded-3xl border border-dashed border-gray-300 dark:border-gray-700 p-12 text-center max-w-xl mx-auto">
+          <Building2 className="w-12 h-12 text-gray-400 mx-auto mb-3" />
+          <h3 className="text-lg font-bold text-gray-900 dark:text-white">No Registered FPO Partners Yet</h3>
+          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+            Verified Farmer Producer Organizations and their available bulk harvests will appear here once onboarded.
+          </p>
         </div>
       ) : (
         <div className="grid lg:grid-cols-2 gap-8">
@@ -58,7 +86,7 @@ const EnterpriseB2B = () => {
                 <div className="text-right">
                   <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">{t("farm_health_score")}</p>
                   <p className={`text-3xl font-black ${partner.farm_health_score >= 85 ? 'text-emerald-400' : 'text-orange-400'}`}>
-                    {partner.farm_health_score}/100
+                    {partner.farm_health_score != null ? `${partner.farm_health_score}/100` : 'No telemetry'}
                   </p>
                 </div>
               </div>
@@ -68,7 +96,11 @@ const EnterpriseB2B = () => {
                   <Leaf size={16} className="text-emerald-500" />{t("available_harvests")}</h3>
                 
                 <div className="space-y-4">
-                  {partner.available_crops.map((crop, cIdx) => (
+                  {(partner.available_crops || []).length === 0 ? (
+                    <p className="text-sm text-gray-500">No active harvest lots listed by member farms yet.</p>
+                  ) : partner.available_crops.map((crop, cIdx) => {
+                    const key = `${partner.id}-${crop.name}`;
+                    return (
                     <div key={cIdx} className="bg-gray-50 rounded-2xl p-4 border border-gray-100 flex justify-between items-center hover:shadow-md transition">
                       <div>
                         <p className="font-bold text-lg text-gray-900">{crop.name}</p>
@@ -78,11 +110,16 @@ const EnterpriseB2B = () => {
                       </div>
                       <div className="text-right">
                         <p className="font-black text-xl text-gray-900">{crop.volume_tons} <span className="text-sm text-gray-500 font-medium">{t("tons")}</span></p>
-                        <button className="mt-2 bg-emerald-100 text-emerald-700 px-4 py-1.5 rounded-full text-xs font-bold hover:bg-emerald-200 transition flex items-center gap-1">
-                          <Handshake size={14} />{t("bid_contract")}</button>
+                        <button
+                          type="button"
+                          disabled={submittingKey === key}
+                          onClick={() => handleSubmitInquiry(partner, crop)}
+                          className="mt-2 bg-emerald-100 text-emerald-700 px-4 py-1.5 rounded-full text-xs font-bold hover:bg-emerald-200 transition flex items-center gap-1 disabled:opacity-60"
+                        >
+                          <Handshake size={14} />{submittingKey === key ? 'Submitting...' : t("bid_contract")}</button>
                       </div>
                     </div>
-                  ))}
+                  );})}
                 </div>
               </div>
               

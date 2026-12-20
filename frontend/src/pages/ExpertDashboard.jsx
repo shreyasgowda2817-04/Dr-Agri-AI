@@ -2,17 +2,17 @@ import { useTranslation } from "react-i18next";
 import { useState, useEffect, useRef, useCallback } from 'react';
 import WebRTCVideoCall from '../components/consultation/WebRTCVideoCall';
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Video, 
-  PhoneCall, 
-  User, 
-  FileText, 
-  Activity, 
-  AlertCircle, 
-  ShoppingCart, 
-  CheckCircle, 
-  Clock, 
-  X, 
+import {
+  Video,
+  PhoneCall,
+  User,
+  FileText,
+  Activity,
+  AlertCircle,
+  ShoppingCart,
+  CheckCircle,
+  Clock,
+  X,
   Users,
   Calendar,
   Star,
@@ -22,11 +22,6 @@ import {
   RefreshCw,
   Image as ImageIcon,
   Check,
-  AlertTriangle,
-  ArrowUpRight,
-  ChevronRight,
-  Sliders,
-  Award,
   PhoneOff
 } from 'lucide-react';
 import { useSelector } from 'react-redux';
@@ -221,7 +216,7 @@ const ExpertDashboard = () => {
               fetchFarmerCrops(c.farmer_id);
             }
           }
-        } catch (e) {}
+        } catch {}
       };
       checkActiveConsultation();
     }
@@ -370,7 +365,7 @@ const ExpertDashboard = () => {
         gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.4);
         osc.start(ctx.currentTime);
         osc.stop(ctx.currentTime + 0.4);
-      } catch (e) {}
+      } catch {}
     }
   }, [fetchTriageData, fetchFarmerCrops]);
 
@@ -409,7 +404,7 @@ const ExpertDashboard = () => {
                     : null;
                   dismissIncomingCall(currentCall.id, msg);
                 }
-              } catch (e) {}
+              } catch {}
             }
           }
         }
@@ -452,7 +447,7 @@ const ExpertDashboard = () => {
             const parsed = new URL(import.meta.env.VITE_API_URL);
             const proto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
             wsUrl = `${proto}//${parsed.host}${path}`;
-          } catch (e) {}
+          } catch {}
         }
         if (!wsUrl) {
           const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
@@ -468,7 +463,7 @@ const ExpertDashboard = () => {
           if (pingInterval) clearInterval(pingInterval);
           pingInterval = setInterval(() => {
             if (ws && ws.readyState === WebSocket.OPEN) {
-              try { ws.send("ping"); } catch (e) {}
+              try { ws.send("ping"); } catch {}
             }
           }, 15000);
         };
@@ -492,7 +487,7 @@ const ExpertDashboard = () => {
               fetchAppointments();
               fetchOverviewData();
             }
-          } catch (e) {}
+          } catch {}
         };
 
         ws.onerror = () => {};
@@ -516,7 +511,7 @@ const ExpertDashboard = () => {
       if (pingInterval) clearInterval(pingInterval);
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
       if (ws) {
-        try { ws.close(); } catch (e) {}
+        try { ws.close(); } catch {}
       }
     };
   }, [user?.id, user?._id, registerIncomingCall, dismissIncomingCall, fetchAppointments, fetchOverviewData]);
@@ -592,7 +587,7 @@ const ExpertDashboard = () => {
       dismissIncomingCall(targetId, "Consultation request declined.");
       fetchAppointments();
       fetchOverviewData();
-    } catch (err) {
+    } catch {
       dismissIncomingCall(targetId);
       fetchAppointments();
     }
@@ -662,7 +657,7 @@ const ExpertDashboard = () => {
       setOverview(prev => ({ ...prev, is_available: newStatus }));
       setAvailabilityForm(prev => ({ ...prev, is_available: newStatus }));
       toast.success(newStatus ? "You are now ONLINE and accepting farmer consultations!" : "You are now OFFLINE. New call requests paused.");
-    } catch (err) {
+    } catch {
       toast.error("Failed to update availability status.");
     }
   };
@@ -684,7 +679,7 @@ const ExpertDashboard = () => {
         bio: availabilityForm.bio
       }));
       toast.success("Weekly availability schedule & working hours updated!");
-    } catch (err) {
+    } catch {
       toast.error("Failed to update schedule.");
     } finally {
       setSavingAvailability(false);
@@ -722,11 +717,11 @@ const ExpertDashboard = () => {
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2 mb-1.5">
-              <span className="bg-emerald-400/20 text-emerald-300 border border-emerald-400/30 text-[11px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1">
+              <span className="bg-emerald-400/20 text-emerald-300 border border-emerald-400/30 text-xs font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1">
                 <ShieldCheck size={12} className="text-emerald-300" />
                 Verified Agronomist
               </span>
-              <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1.5 ${
+              <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1.5 ${
                 activeCall ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' :
                 (overview?.is_available ?? true) ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30' : 'bg-gray-500/20 text-gray-300 border border-gray-500/30'
               }`}>
@@ -737,10 +732,10 @@ const ExpertDashboard = () => {
                 {activeCall ? 'In Live Call' : (overview?.is_available ?? true) ? 'Online • Accepting Calls' : 'Offline'}
               </span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white flex items-center gap-2">
-              Dr. {user?.name || 'Agronomy Specialist'}
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight leading-tight text-white flex items-center gap-2">
+              Dr. {(user?.name || 'Agronomy Specialist').replace(/^Dr\.\s*/i, '')}
             </h1>
-            <p className="text-xs sm:text-sm text-emerald-100/80 font-medium mt-1">
+            <p className="text-sm text-emerald-100/90 font-medium mt-1">
               {overview?.title || 'Senior Agricultural Consultant'} • {overview?.working_hours?.start || '09:00'} - {overview?.working_hours?.end || '18:00'} IST
             </p>
           </div>
@@ -762,8 +757,8 @@ const ExpertDashboard = () => {
           <div className="bg-black/30 backdrop-blur-md border border-white/10 rounded-xl px-4 py-2 flex items-center gap-3 text-white">
             <Users size={16} className={queueLength > 0 ? "text-emerald-400 animate-pulse" : "text-gray-400"} />
             <div>
-              <p className="text-[10px] text-gray-300 uppercase tracking-wider font-semibold">Incoming Queue</p>
-              <p className="text-xs sm:text-sm font-bold text-white">
+              <p className="text-xs text-gray-300 uppercase tracking-wider font-semibold">Incoming Queue</p>
+              <p className="text-sm font-bold text-white">
                 {queueLength === 0 ? "No farmers waiting" : queueLength === 1 ? "1 farmer waiting" : `${queueLength} farmers waiting`}
               </p>
             </div>
@@ -777,8 +772,8 @@ const ExpertDashboard = () => {
           <div className="flex items-center gap-3">
             <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
             <div>
-              <p className="text-xs sm:text-sm font-bold">You are currently OFFLINE</p>
-              <p className="text-[11px] sm:text-xs text-amber-700">Farmers see you as unavailable. Switch your status to Online to receive live calls.</p>
+              <p className="text-sm font-bold">You are currently OFFLINE</p>
+              <p className="text-xs text-amber-700 mt-0.5">Farmers see you as unavailable. Switch your status to Online to receive live calls.</p>
             </div>
           </div>
           <button
@@ -794,12 +789,12 @@ const ExpertDashboard = () => {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
         <div className="bg-white rounded-2xl p-4 sm:p-5 border border-emerald-100 shadow-sm hover:shadow-md transition">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Completed Sessions</span>
+            <span className="agri-kpi-label text-gray-500">Completed Sessions</span>
             <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold">
               <CheckCircle size={20} />
             </div>
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-gray-900">{overview?.total_consultations ?? 0}</div>
+          <div className="agri-kpi-value text-gray-900">{overview?.total_consultations ?? 0}</div>
           <p className="text-xs text-emerald-600 font-semibold mt-1 flex items-center gap-1">
             <Sparkles size={12} /> Real verified consultations
           </p>
@@ -807,12 +802,12 @@ const ExpertDashboard = () => {
 
         <div className="bg-white rounded-2xl p-4 sm:p-5 border border-emerald-100 shadow-sm hover:shadow-md transition">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Today's Appointments</span>
+            <span className="agri-kpi-label text-gray-500">Today's Appointments</span>
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
               <Calendar size={20} />
             </div>
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-gray-900">{overview?.today_appointments_count ?? 0}</div>
+          <div className="agri-kpi-value text-gray-900">{overview?.today_appointments_count ?? 0}</div>
           <p className="text-xs text-blue-600 font-semibold mt-1">
             {queueLength} in waiting queue
           </p>
@@ -820,13 +815,13 @@ const ExpertDashboard = () => {
 
         <div className="bg-white rounded-2xl p-4 sm:p-5 border border-emerald-100 shadow-sm hover:shadow-md transition">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Farmer Rating</span>
+            <span className="agri-kpi-label text-gray-500">Farmer Rating</span>
             <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-500 flex items-center justify-center font-bold">
               <Star size={20} className="fill-amber-400 text-amber-400" />
             </div>
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-gray-900 flex items-baseline gap-1">
-            {(overview?.average_rating ?? 5.0).toFixed(1)} <span className="text-xs text-gray-400 font-semibold">/ 5.0</span>
+          <div className="agri-kpi-value text-gray-900 flex items-baseline gap-1">
+            {(overview?.average_rating ?? 5.0).toFixed(1)} <span className="text-sm text-gray-400 font-medium">/ 5.0</span>
           </div>
           <p className="text-xs text-amber-600 font-semibold mt-1">
             Based on {overview?.total_reviews ?? 0} farmer reviews
@@ -835,12 +830,12 @@ const ExpertDashboard = () => {
 
         <div className="bg-white rounded-2xl p-4 sm:p-5 border border-emerald-100 shadow-sm hover:shadow-md transition">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Estimated Revenue</span>
+            <span className="agri-kpi-label text-gray-500">Estimated Revenue</span>
             <div className="w-10 h-10 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center font-bold">
               <DollarSign size={20} />
             </div>
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-gray-900">
+          <div className="agri-kpi-value text-gray-900">
             ₹{(overview?.total_earnings ?? 0).toLocaleString()}
           </div>
           <p className="text-xs text-teal-600 font-semibold mt-1">
@@ -871,7 +866,7 @@ const ExpertDashboard = () => {
             {tab.icon}
             {tab.label}
             {tab.badge && (
-              <span className="bg-emerald-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full ml-1">
+              <span className="bg-emerald-600 text-white text-xs font-bold px-2 py-0.5 rounded-full ml-1">
                 {tab.badge}
               </span>
             )}
@@ -898,19 +893,19 @@ const ExpertDashboard = () => {
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="bg-red-500 text-white text-[10px] font-black uppercase px-2 py-0.5 rounded-full animate-pulse tracking-wide">
+                    <span className="bg-red-500 text-white text-xs font-bold uppercase px-2 py-0.5 rounded-full animate-pulse tracking-wide">
                       Incoming Call
                     </span>
-                    <span className="text-xs text-emerald-300 font-mono font-bold">
+                    <span className="text-xs text-emerald-300 font-semibold">
                       Wait: {waitTimeStr}
                     </span>
                     {incomingCallsQueue.length > 1 && (
-                      <span className="bg-emerald-500/30 text-emerald-200 border border-emerald-400/30 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                      <span className="bg-emerald-500/30 text-emerald-200 border border-emerald-400/30 text-xs font-semibold px-2 py-0.5 rounded-full">
                         +{incomingCallsQueue.length - 1} in queue
                       </span>
                     )}
                   </div>
-                  <h3 className="text-base sm:text-lg font-black text-white mt-0.5">
+                  <h3 className="text-base sm:text-lg font-bold text-white mt-0.5">
                     {triageData?.farmer_name || incomingCall.farmerName || 'Farmer'} is calling ({incomingCall.callType === 'audio' ? 'Voice' : 'Video'})
                   </h3>
                   <p className="text-xs text-emerald-200/90 font-medium">
@@ -928,7 +923,7 @@ const ExpertDashboard = () => {
                 </button>
                 <button
                   onClick={() => acceptCall(incomingCall.id)}
-                  className="px-5 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-gray-950 transition shadow-xl flex items-center justify-center gap-2 tracking-wide font-sans cursor-pointer"
+                  className="px-5 py-2 rounded-xl text-sm font-bold bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-gray-950 transition shadow-xl flex items-center justify-center gap-2 tracking-wide font-sans cursor-pointer"
                 >
                   <Video size={15} /> Accept & Start Call
                 </button>
@@ -980,19 +975,19 @@ const ExpertDashboard = () => {
                             {incomingCall.callType === 'audio' ? <PhoneCall className="w-6 h-6 text-white" /> : <Video className="w-6 h-6 text-white" />}
                           </div>
                           <div>
-                            <h3 className="text-lg sm:text-xl font-black text-white tracking-tight">{t("farmer_consultation_")}</h3>
-                            <p className="text-xs sm:text-sm text-emerald-300 font-medium">
+                            <h3 className="text-lg sm:text-xl font-bold text-white tracking-tight">{t("farmer_consultation_")}</h3>
+                            <p className="text-sm text-emerald-300 font-medium">
                               {incomingCall.callType === 'audio' ? 'Voice Request' : 'Video Request'} • Wait: {waitTimeStr}
                             </p>
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
                           {incomingCallsQueue.length > 1 && (
-                            <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                            <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-semibold px-2 py-0.5 rounded-full">
                               +{incomingCallsQueue.length - 1} in queue
                             </span>
                           )}
-                          <span className="bg-red-500/20 text-red-300 border border-red-500/30 text-[10px] font-bold px-2 py-0.5 rounded-full animate-pulse">
+                          <span className="bg-red-500/20 text-red-300 border border-red-500/30 text-xs font-semibold px-2 py-0.5 rounded-full animate-pulse">
                             Ringing
                           </span>
                         </div>
@@ -1019,7 +1014,7 @@ const ExpertDashboard = () => {
 
                       {incomingCallsQueue.length > 1 && (
                         <div className="mb-4">
-                          <p className="text-[11px] text-gray-300 font-semibold mb-2">Other queued requests:</p>
+                          <p className="text-xs text-gray-300 font-semibold mb-2">Other queued requests:</p>
                           <div className="flex gap-2 overflow-x-auto pb-1">
                             {incomingCallsQueue.map(c => (
                               <button
@@ -1065,7 +1060,7 @@ const ExpertDashboard = () => {
                       <div className="w-20 h-20 bg-white/10 rounded-3xl flex items-center justify-center mx-auto mb-4 border border-white/15 backdrop-blur-md">
                         <Clock className="w-10 h-10 text-emerald-400 animate-pulse" />
                       </div>
-                      <h3 className="text-2xl font-black mb-2">Standing By For Farmers</h3>
+                      <h3 className="text-2xl font-bold tracking-tight mb-2">Standing By For Farmers</h3>
                       <p className="text-sm text-gray-300 leading-relaxed mb-6">
                         Your consultation channel is active and synced with Dr Agri AI triage. Incoming farmer requests will trigger real-time notifications here.
                       </p>
@@ -1096,7 +1091,7 @@ const ExpertDashboard = () => {
                 {farmerCrops.length > 0 && (
                   <button
                     onClick={() => setSelectedCropImage(farmerCrops[0])}
-                    className="text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1.5 rounded-lg flex items-center gap-1 transition"
+                    className="text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1.5 rounded-lg flex items-center gap-1 transition"
                   >
                     <ImageIcon size={13} /> View Scans ({farmerCrops.length})
                   </button>
@@ -1119,10 +1114,10 @@ const ExpertDashboard = () => {
                         </div>
                         <div>
                           <h4 className="text-sm font-bold text-gray-900">{triageData.farmer_name}</h4>
-                          <p className="text-[10px] text-gray-500">{triageData.total_scans} Total Crop Scans</p>
+                          <p className="text-xs text-gray-500">{triageData.total_scans} Total Crop Scans</p>
                         </div>
                       </div>
-                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                      <span className="text-xs font-semibold uppercase px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
                         {triageData.risk_level} Risk
                       </span>
                     </div>
@@ -1136,7 +1131,7 @@ const ExpertDashboard = () => {
                   {/* High-Resolution Scans Thumbnail Strip */}
                   {farmerCrops.length > 0 && (
                     <div>
-                      <p className="text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                      <p className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-2 flex items-center gap-1.5">
                         <ImageIcon size={13} className="text-emerald-600" /> Authorized Crop Photos
                       </p>
                       <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
@@ -1163,7 +1158,7 @@ const ExpertDashboard = () => {
 
                     <form onSubmit={submitPrescription} className="space-y-3">
                       <div>
-                        <label className="text-[11px] font-bold text-gray-700 block mb-1">
+                        <label className="text-xs font-semibold text-gray-700 block mb-1">
                           {t("confirmed_diagnosis")}
                         </label>
                         <input
@@ -1171,13 +1166,13 @@ const ExpertDashboard = () => {
                           type="text"
                           value={prescriptionForm.diagnosis}
                           onChange={(e) => setPrescriptionForm({ ...prescriptionForm, diagnosis: e.target.value })}
-                          className="w-full bg-white text-gray-900 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-emerald-500 outline-none"
+                          className="w-full bg-white text-gray-900 border border-gray-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 outline-none"
                           placeholder="e.g. Tomato Early Blight"
                         />
                       </div>
 
                       <div>
-                        <label className="text-[11px] font-bold text-gray-700 block mb-1">
+                        <label className="text-xs font-semibold text-gray-700 block mb-1">
                           {t("recommended_products")}
                         </label>
                         <div className="bg-white border border-gray-200 rounded-xl p-2 max-h-28 overflow-y-auto custom-scrollbar space-y-1">
@@ -1185,7 +1180,7 @@ const ExpertDashboard = () => {
                             <div
                               key={prod.id}
                               onClick={() => toggleProduct(prod.id)}
-                              className={`flex items-center gap-2 p-1.5 rounded-lg cursor-pointer transition text-xs border ${
+                              className={`flex items-center gap-2 p-1.5 rounded-lg cursor-pointer transition text-sm border ${
                                 selectedProducts.includes(prod.id)
                                   ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
                                   : 'hover:bg-gray-50 border-transparent text-gray-700'
@@ -1198,14 +1193,14 @@ const ExpertDashboard = () => {
                                 className="w-3.5 h-3.5 text-emerald-600 rounded"
                               />
                               <span className="font-semibold truncate flex-1">{prod.name}</span>
-                              <span className="text-[10px] text-gray-500 font-bold">₹{prod.price}</span>
+                              <span className="text-xs text-gray-500 font-semibold">₹{prod.price}</span>
                             </div>
                           ))}
                         </div>
                       </div>
 
                       <div>
-                        <label className="text-[11px] font-bold text-gray-700 block mb-1">
+                        <label className="text-xs font-semibold text-gray-700 block mb-1">
                           {t("treatment_notes")}
                         </label>
                         <textarea
@@ -1214,7 +1209,7 @@ const ExpertDashboard = () => {
                           value={prescriptionForm.notes}
                           onChange={(e) => setPrescriptionForm({ ...prescriptionForm, notes: e.target.value })}
                           placeholder="Apply 2L/acre in the evening or spray copper fungicide every 7 days..."
-                          className="w-full bg-white text-gray-900 placeholder-gray-400 border border-gray-200 rounded-xl p-2.5 text-xs focus:ring-2 focus:ring-emerald-500 outline-none resize-none"
+                          className="w-full bg-white text-gray-900 placeholder-gray-400 border border-gray-200 rounded-xl p-2.5 text-sm focus:ring-2 focus:ring-emerald-500 outline-none resize-none"
                         />
                       </div>
 
@@ -1252,8 +1247,8 @@ const ExpertDashboard = () => {
         <div className="bg-white rounded-3xl p-6 border border-emerald-100 shadow-sm space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
             <div>
-              <h2 className="text-xl font-black text-gray-900">Upcoming Consultations & Active Queue</h2>
-              <p className="text-xs text-gray-500 mt-0.5">Real-time consultation requests and appointments from farmers across India</p>
+              <h2 className="text-lg sm:text-xl font-bold text-gray-900">Upcoming Consultations & Active Queue</h2>
+              <p className="text-sm text-gray-500 mt-0.5">Real-time consultation requests and appointments from farmers across India</p>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -1279,10 +1274,10 @@ const ExpertDashboard = () => {
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="bg-red-500 text-white text-[10px] font-black uppercase px-2 py-0.5 rounded-full animate-pulse">
+                    <span className="bg-red-500 text-white text-xs font-bold uppercase px-2 py-0.5 rounded-full animate-pulse">
                       Live Ringing Call
                     </span>
-                    <span className="text-xs text-emerald-300 font-mono font-bold">
+                    <span className="text-xs text-emerald-300 font-semibold">
                       Wait: {waitTimeStr}
                     </span>
                   </div>
@@ -1303,7 +1298,7 @@ const ExpertDashboard = () => {
                 </button>
                 <button
                   onClick={() => acceptCall(incomingCall.id)}
-                  className="px-5 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-gray-950 transition shadow-lg flex items-center gap-2"
+                  className="px-5 py-2 rounded-xl text-sm font-bold bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-gray-950 transition shadow-lg flex items-center gap-2"
                 >
                   <Video size={14} /> Accept Consultation Now
                 </button>
@@ -1330,7 +1325,7 @@ const ExpertDashboard = () => {
                 }`}
               >
                 {tab.label}
-                <span className={`text-[10px] font-black px-1.5 py-0.2 rounded-full ${
+                <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
                   appointmentFilter === tab.id ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'
                 }`}>
                   {tab.count}
@@ -1369,7 +1364,7 @@ const ExpertDashboard = () => {
                     try {
                       const d = new Date(timeStr);
                       return isNaN(d.getTime()) ? String(timeStr) : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-                    } catch (e) {
+                    } catch {
                       return String(timeStr);
                     }
                   };
@@ -1382,13 +1377,13 @@ const ExpertDashboard = () => {
                             <img src={apt.farmer_avatar} alt={apt.farmer_name} className="w-12 h-12 rounded-xl object-cover border border-emerald-200" />
                             <div>
                               <h4 className="font-bold text-sm text-gray-900">{apt.farmer_name}</h4>
-                              <p className="text-[11px] text-gray-500">{apt.farmer_location}</p>
+                              <p className="text-xs text-gray-500">{apt.farmer_location}</p>
                               {apt.farmer_phone && (
-                                <p className="text-[10px] text-gray-400 font-mono">{apt.farmer_phone}</p>
+                                <p className="text-xs text-gray-400">{apt.farmer_phone}</p>
                               )}
                             </div>
                           </div>
-                          <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
+                          <span className={`text-xs font-semibold uppercase px-2 py-0.5 rounded-full ${
                             apt.status === 'calling' ? 'bg-red-500 text-white animate-pulse' :
                             apt.status === 'accepted' ? 'bg-emerald-100 text-emerald-800' :
                             ['scheduled', 'requested', 'pending'].includes(apt.status) ? 'bg-blue-100 text-blue-800' :
@@ -1416,7 +1411,7 @@ const ExpertDashboard = () => {
                           </div>
                           {apt.notes && (
                             <div className="pt-1 border-t border-gray-100">
-                              <span className="text-gray-400 text-[11px] block">Notes: {apt.notes}</span>
+                              <span className="text-gray-500 text-xs block">Notes: {apt.notes}</span>
                             </div>
                           )}
                         </div>
@@ -1490,8 +1485,8 @@ const ExpertDashboard = () => {
       {activeTab === 'availability' && (
         <div className="bg-white rounded-3xl p-6 sm:p-8 border border-emerald-100 shadow-sm max-w-4xl space-y-6">
           <div className="pb-4 border-b border-gray-100">
-            <h2 className="text-xl font-black text-gray-900">Working Hours & Availability Management</h2>
-            <p className="text-xs text-gray-500 mt-1">Configure your online presence, working shift hours, active days, and consultation fee.</p>
+            <h2 className="text-lg sm:text-xl font-bold text-gray-900">Working Hours & Availability Management</h2>
+            <p className="text-sm text-gray-500 mt-1">Configure your online presence, working shift hours, active days, and consultation fee.</p>
           </div>
 
           <form onSubmit={saveSchedule} className="space-y-6">
@@ -1576,7 +1571,7 @@ const ExpertDashboard = () => {
                   onChange={(e) => setAvailabilityForm({ ...availabilityForm, fee_per_consultation: parseFloat(e.target.value) || 0 })}
                   className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-sm font-semibold outline-none focus:ring-2 focus:ring-emerald-500"
                 />
-                <span className="text-[10px] text-gray-500 font-medium">Set 0 for free community agronomist sessions</span>
+                <span className="text-xs text-gray-500 font-medium">Set 0 for free community agronomist sessions</span>
               </div>
               <div>
                 <label className="text-xs font-bold text-gray-700 block mb-1.5">Professional Title</label>
@@ -1618,8 +1613,8 @@ const ExpertDashboard = () => {
         <div className="bg-white rounded-3xl p-6 border border-emerald-100 shadow-sm space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
             <div>
-              <h2 className="text-xl font-black text-gray-900">Historical Consultations & Treatments</h2>
-              <p className="text-xs text-gray-500 mt-0.5">Log of completed video sessions, issued prescriptions, and farmer outcomes</p>
+              <h2 className="text-lg sm:text-xl font-bold text-gray-900">Historical Consultations & Treatments</h2>
+              <p className="text-sm text-gray-500 mt-0.5">Log of completed video sessions, issued prescriptions, and farmer outcomes</p>
             </div>
             <button
               onClick={fetchHistory}
@@ -1659,7 +1654,7 @@ const ExpertDashboard = () => {
                   {history.map((item) => (
                     <tr key={item.id} className="hover:bg-gray-50/80 transition">
                       <td className="p-3.5 font-bold text-gray-900 flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-[10px]">
+                        <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-xs">
                           {item.farmer_name?.[0] || 'F'}
                         </div>
                         {item.farmer_name}
@@ -1677,7 +1672,7 @@ const ExpertDashboard = () => {
                         )}
                       </td>
                       <td className="p-3.5">
-                        <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
+                        <span className={`text-xs font-semibold uppercase px-2 py-0.5 rounded-full ${
                           item.status === 'completed' ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-700'
                         }`}>
                           {item.status}
@@ -1697,8 +1692,8 @@ const ExpertDashboard = () => {
         <div className="bg-white rounded-3xl p-6 border border-emerald-100 shadow-sm space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
             <div>
-              <h2 className="text-xl font-black text-gray-900">Farmer Reviews & Ratings</h2>
-              <p className="text-xs text-gray-500 mt-0.5">Authentic feedback submitted after completed video & voice consultations</p>
+              <h2 className="text-lg sm:text-xl font-bold text-gray-900">Farmer Reviews & Ratings</h2>
+              <p className="text-sm text-gray-500 mt-0.5">Authentic feedback submitted after completed video & voice consultations</p>
             </div>
             <div className="flex items-center gap-2">
               <div className="flex items-center text-amber-500">
@@ -1706,7 +1701,7 @@ const ExpertDashboard = () => {
                   <Star key={s} size={16} className={s <= Math.round(overview?.average_rating ?? 5.0) ? "fill-current" : "text-gray-300"} />
                 ))}
               </div>
-              <span className="font-black text-sm text-gray-900">{(overview?.average_rating ?? 5.0).toFixed(1)}</span>
+              <span className="font-bold text-sm text-gray-900">{(overview?.average_rating ?? 5.0).toFixed(1)}</span>
             </div>
           </div>
 
@@ -1734,13 +1729,13 @@ const ExpertDashboard = () => {
                           <Star key={st} size={14} className={st <= rev.rating ? "fill-current" : "text-gray-300"} />
                         ))}
                       </div>
-                      <span className="text-[10px] text-gray-400 font-semibold">{new Date(rev.created_at).toLocaleDateString()}</span>
+                      <span className="text-xs text-gray-400 font-medium">{new Date(rev.created_at).toLocaleDateString()}</span>
                     </div>
-                    <p className="text-xs text-gray-700 italic leading-relaxed mb-4">"{rev.comment}"</p>
+                    <p className="text-sm text-gray-700 italic leading-relaxed mb-4">"{rev.comment}"</p>
                   </div>
                   <div className="pt-3 border-t border-emerald-100/60 flex items-center justify-between text-xs">
                     <span className="font-bold text-gray-900">{rev.farmer_name}</span>
-                    <span className="text-[10px] text-gray-500">{rev.farmer_location}</span>
+                    <span className="text-xs text-gray-500">{rev.farmer_location}</span>
                   </div>
                 </div>
               ))}
@@ -1753,27 +1748,27 @@ const ExpertDashboard = () => {
       {activeTab === 'earnings' && (
         <div className="bg-white rounded-3xl p-6 sm:p-8 border border-emerald-100 shadow-sm space-y-6">
           <div className="pb-4 border-b border-gray-100">
-            <h2 className="text-xl font-black text-gray-900">Earnings & Financial Analytics</h2>
-            <p className="text-xs text-gray-500 mt-1">Real-time revenue metrics calculated directly from your completed consultations</p>
+            <h2 className="text-lg sm:text-xl font-bold text-gray-900">Earnings & Financial Analytics</h2>
+            <p className="text-sm text-gray-500 mt-1">Real-time revenue metrics calculated directly from your completed consultations</p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="bg-gradient-to-br from-emerald-800 to-teal-900 text-white rounded-2xl p-6 shadow-md">
               <span className="text-xs font-bold text-emerald-200 uppercase tracking-wider block mb-1">Total Payout Accumulated</span>
-              <div className="text-3xl font-black">₹{(overview?.total_earnings ?? 0).toLocaleString()}</div>
-              <p className="text-xs text-emerald-200 mt-2">Calculated from {overview?.total_consultations ?? 0} completed farmer sessions</p>
+              <div className="text-2xl sm:text-3xl font-bold tracking-tight">₹{(overview?.total_earnings ?? 0).toLocaleString()}</div>
+              <p className="text-sm text-emerald-100 mt-2">Calculated from {overview?.total_consultations ?? 0} completed farmer sessions</p>
             </div>
 
             <div className="bg-emerald-50 rounded-2xl p-6 border border-emerald-100">
               <span className="text-xs font-bold text-emerald-900 uppercase tracking-wider block mb-1">Standard Session Rate</span>
-              <div className="text-3xl font-black text-gray-900">₹{overview?.fee_per_consultation ?? 0}</div>
-              <p className="text-xs text-gray-600 mt-2">Adjustable anytime under Availability & Schedule</p>
+              <div className="text-2xl sm:text-3xl font-bold tracking-tight text-gray-900">₹{overview?.fee_per_consultation ?? 0}</div>
+              <p className="text-sm text-gray-600 mt-2">Adjustable anytime under Availability & Schedule</p>
             </div>
 
             <div className="bg-emerald-50 rounded-2xl p-6 border border-emerald-100">
               <span className="text-xs font-bold text-emerald-900 uppercase tracking-wider block mb-1">Prescriptions Authored</span>
-              <div className="text-3xl font-black text-gray-900">{overview?.total_prescriptions ?? 0}</div>
-              <p className="text-xs text-gray-600 mt-2">Treatment records linked to Dr Agri AI marketplace</p>
+              <div className="text-2xl sm:text-3xl font-bold tracking-tight text-gray-900">{overview?.total_prescriptions ?? 0}</div>
+              <p className="text-sm text-gray-600 mt-2">Treatment records linked to Dr Agri AI marketplace</p>
             </div>
           </div>
         </div>

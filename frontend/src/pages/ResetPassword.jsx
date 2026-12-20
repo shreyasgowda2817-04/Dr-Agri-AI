@@ -90,8 +90,8 @@ const ResetPassword = () => {
       transition={{ duration: 0.4 }}
     >
       <div className="mb-10 text-center lg:text-left">
-        <h2 className="text-4xl font-extrabold text-gray-900 tracking-tight mb-3">{t("create_new_password")}</h2>
-        <p className="text-gray-500 text-lg">{t("your_new_password_mu")}</p>
+        <h2 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight leading-tight mb-3">{t("create_new_password")}</h2>
+        <p className="text-gray-500 text-base leading-relaxed">{t("your_new_password_mu")}</p>
       </div>
 
       {error && (

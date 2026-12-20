@@ -1,26 +1,123 @@
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+import asyncio
+import logging
 import os
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
 from contextlib import asynccontextmanager
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-
-# Initialize Rate Limiter
-limiter = Limiter(key_func=get_remote_address, default_limits=["100/minute"])
+from slowapi.middleware import SlowAPIMiddleware
+from app.core.rate_limit import limiter
 
 from app.core.config import settings
-from app.core.database import connect_to_databases, close_database_connections
-from app.api.routes import auth, predict, reports, finance, chat, agronomy, marketplace, schemes, payments, admin, farms, invoices, shipping, consultations, delivery, organizations, b2b, calendar, drones, mlops, commodity, search, inventory, cms, support, notifications, weather, subscriptions, ads
+from app.core.database import connect_to_databases, close_database_connections, db_instance
+
+logger = logging.getLogger("dr_agri_ai")
+from app.api.routes import auth, predict, reports, finance, chat, agronomy, marketplace, schemes, payments, admin, farms, invoices, shipping, consultations, delivery, delivery_admin, addresses, organizations, b2b, calendar, drones, mlops, commodity, search, inventory, cms, support, notifications, weather, subscriptions, ads
+from app.services.delivery_engine import expire_stale_delivery_offers
+from app.services.forecasting import IST, forecasting_service
+from app.services.notification_service import notify_admins, run_scheduled_notifications
+
+
+async def _offer_expiry_worker(interval_seconds: int):
+    """Periodically expires timed-out delivery offers and cascades reassignment."""
+    while True:
+        try:
+            await asyncio.sleep(interval_seconds)
+            if db_instance.db is not None:
+                res = await expire_stale_delivery_offers(db_instance.db, actor_id="system", actor_role="SYSTEM")
+                if res.get("expired", 0) > 0:
+                    logger.info("Auto-expired %d timed-out delivery offer(s).", res["expired"])
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.warning("Delivery offer expiry worker error: %s", exc)
+
+
+async def _notification_scheduler_worker(interval_seconds: int):
+    """Periodically processes restart-safe scheduled farm, subscription, appointment & admin alerts."""
+    while True:
+        try:
+            await asyncio.sleep(interval_seconds)
+            if db_instance.db is not None:
+                counts = await run_scheduled_notifications(db_instance.db)
+                if sum(counts.values()) > 0:
+                    logger.info("Notification scheduler generated alerts: %s", counts)
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.warning("Notification scheduler error: %s", exc)
+
+
+async def _market_sync_worker(interval_seconds: int):
+    """Runs daily deduplicated Agmarknet sync when DATA_GOV_API_KEY is configured."""
+    while True:
+        try:
+            await asyncio.sleep(interval_seconds)
+            if db_instance.db is None:
+                continue
+            if not (getattr(settings, "DATA_GOV_API_KEY", None) or "").strip():
+                continue
+            today_ist = datetime.now(IST).strftime("%Y-%m-%d")
+            lock_id = f"agmarknet_daily:{today_ist}"
+            claim = await db_instance.db["scheduled_runs"].update_one(
+                {"_id": lock_id},
+                {"$setOnInsert": {"started_at": datetime.now(timezone.utc), "date_ist": today_ist}},
+                upsert=True,
+            )
+            if claim.upserted_id is not None:
+                res = await forecasting_service.sync_live_agmarknet_rates(
+                    limit=1000,
+                    max_pages=200,
+                    db=db_instance.db,
+                )
+                logger.info("Daily Agmarknet sync completed: %s", res)
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.warning("Daily Agmarknet sync error: %s", exc)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup actions
     await connect_to_databases()
-    
+    expiry_task = None
+    notif_task = None
+    market_sync_task = None
+    try:
+        interval = max(0, int(os.getenv("DELIVERY_EXPIRE_INTERVAL_SECONDS", "30")))
+    except ValueError:
+        interval = 30
+    if interval > 0:
+        expiry_task = asyncio.create_task(_offer_expiry_worker(interval))
+    try:
+        notif_interval = max(0, int(os.getenv("NOTIFICATION_SCHEDULER_INTERVAL_SECONDS", "300")))
+    except ValueError:
+        notif_interval = 300
+    if notif_interval > 0:
+        notif_task = asyncio.create_task(_notification_scheduler_worker(notif_interval))
+    try:
+        market_interval = max(0, int(os.getenv("MARKET_SYNC_INTERVAL_SECONDS", "3600")))
+    except ValueError:
+        market_interval = 3600
+    if market_interval > 0:
+        market_sync_task = asyncio.create_task(_market_sync_worker(market_interval))
+
     yield
     # Shutdown actions
+    for task in (expiry_task, notif_task, market_sync_task):
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
     await close_database_connections()
 
 app = FastAPI(
@@ -32,15 +129,75 @@ app = FastAPI(
 # Attach rate limiter to app
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
 
-# Custom Security Headers Middleware
+# Custom Security Headers & Structured Error Monitoring Middleware
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
-    response = await call_next(request)
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        try:
+            if db_instance.db is not None:
+                await db_instance.db["error_logs"].insert_one({
+                    "id": str(uuid.uuid4()),
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": 500,
+                    "error": f"{type(exc).__name__}: {str(exc)[:300]}",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                })
+                day_key = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                await notify_admins(
+                    db_instance.db,
+                    category="system",
+                    title_key="system.error.title",
+                    body_key="system.error.body",
+                    params={"status": 500, "method": request.method, "path": request.url.path},
+                    priority="critical",
+                    action_url="/admin/error-logs",
+                    dedup_key=f"sys_500:{request.method}:{request.url.path}:{day_key}",
+                )
+        except Exception:
+            pass
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Internal server error. The incident has been logged."},
+        )
+
+    duration_ms = round((time.perf_counter() - started) * 1000, 1)
+    if response.status_code >= 500:
+        try:
+            if db_instance.db is not None:
+                await db_instance.db["error_logs"].insert_one({
+                    "id": str(uuid.uuid4()),
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": response.status_code,
+                    "error": f"HTTP {response.status_code}",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                })
+                day_key = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                await notify_admins(
+                    db_instance.db,
+                    category="system",
+                    title_key="system.error.title",
+                    body_key="system.error.body",
+                    params={"status": 500, "method": request.method, "path": request.url.path},
+                    priority="critical",
+                    action_url="/admin/error-logs",
+                    dedup_key=f"sys_500:{request.method}:{request.url.path}:{day_key}",
+                )
+        except Exception:
+            pass
+
+    response.headers["X-Process-Time-Ms"] = str(duration_ms)
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline' checkout.razorpay.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' fonts.googleapis.com; font-src 'self' fonts.gstatic.com; connect-src 'self' http://localhost:* ws://localhost:* api.openweathermap.org;"
+    response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline' checkout.razorpay.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' fonts.googleapis.com; font-src 'self' fonts.gstatic.com; connect-src 'self' http://localhost:* ws://localhost:* api.openweathermap.org https://router.project-osrm.org;"
     return response
 
 os.makedirs("uploads", exist_ok=True)
@@ -80,7 +237,9 @@ app.include_router(farms.router, prefix=f"{settings.API_V1_STR}", tags=["Farms"]
 app.include_router(invoices.router, prefix=f"{settings.API_V1_STR}/invoices", tags=["Invoices"])
 app.include_router(shipping.router, prefix=f"{settings.API_V1_STR}/shipping", tags=["Shipping"])
 app.include_router(consultations.router, prefix=f"{settings.API_V1_STR}/consultations", tags=["Consultations"])
+app.include_router(delivery_admin.router, prefix=f"{settings.API_V1_STR}/admin/delivery", tags=["Admin Delivery Management"])
 app.include_router(delivery.router, prefix=f"{settings.API_V1_STR}/delivery", tags=["Delivery"])
+app.include_router(addresses.router, prefix=f"{settings.API_V1_STR}/addresses", tags=["Saved Addresses"])
 app.include_router(organizations.router, prefix=f"{settings.API_V1_STR}/organizations", tags=["Organizations"])
 app.include_router(b2b.router, prefix=f"{settings.API_V1_STR}/b2b", tags=["B2B API"])
 
@@ -94,9 +253,10 @@ app.include_router(weather.router, prefix=f"{settings.API_V1_STR}/weather", tags
 app.include_router(inventory.router, prefix=f"{settings.API_V1_STR}/inventory", tags=["Warehouse Inventory"])
 app.include_router(cms.router, prefix=f"{settings.API_V1_STR}/cms", tags=["CMS"])
 app.include_router(support.router, prefix=f"{settings.API_V1_STR}/support", tags=["Support & Helpdesk"])
+from app.api.routes import public as public_routes
+app.include_router(public_routes.router, prefix=f"{settings.API_V1_STR}/public", tags=["Public Stats"])
 from app.api.websockets import notifications as ws_notifications
 app.include_router(ws_notifications.router, tags=["WebSockets"])
-app.include_router(ws_notifications.router, prefix=f"{settings.API_V1_STR}/notifications", tags=["WebSockets"])
 
 @app.get("/")
 def root():

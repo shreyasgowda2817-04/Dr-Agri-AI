@@ -82,16 +82,15 @@ def calculate_irrigation(crop_type: str, temp_celsius: float, soil_type: str, ar
     elif soil_type.lower() == "clay":
         daily_base *= 0.8 # Retains water
         
-    total_daily_liters = daily_base * area_acres
+    total_daily_liters = round(daily_base * area_acres, 0)
     
     schedule = []
-    # Generate 7 day forecast (mocking slight variations in temp/evaporation)
-    import random
+    # Deterministic 7-day baseline irrigation plan (varies only when live weather/ETc telemetry is supplied)
     for i in range(7):
-        variance = random.uniform(0.9, 1.1)
         schedule.append({
             "day": f"Day {i+1}",
-            "liters_recommended": round(total_daily_liters * variance, 0)
+            "liters_recommended": total_daily_liters,
+            "basis": "crop_soil_baseline"
         })
         
     return {

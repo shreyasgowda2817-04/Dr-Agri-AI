@@ -1,29 +1,22 @@
 export const defaultUIStrings = {
-  // Common
   loading: "Processing AI Models...",
-  readyStatus: "System Status: Ready. Our computer vision models achieve 98.4% accuracy across 32 major crop diseases. Upload a clear, well-lit image of the affected leaf for optimal results.",
-  
-  // Analysis Card
+  readyStatus: "System Status: Ready. Upload or capture a clear, well-lit image of the affected leaf for AI crop health screening.",
   analysisTitle: "AI Analysis Complete",
   cropLabel: "Crop:",
   severityLabel: "Severity Level",
   versionLabel: "Model Version",
   timestampLabel: "Scan Timestamp",
-  
-  // Disease Overview
   overviewTitle: "Disease Overview",
-  overviewDescPart1: "is a common agricultural issue that affects the overall health and yield of",
-  overviewDescPart2: "Immediate action is required based on the severity level detected.",
+  overviewDescPart1: "is an agricultural condition that affects the overall health and yield of",
+  overviewDescPart2: "Review the symptoms and recommended actions carefully.",
   primaryCauseTitle: "Primary Cause",
-  primaryCauseDesc: "Fungal pathogen / Pest infestation",
+  primaryCauseDesc: "Fungal pathogen / Pest / Nutrient stress",
   spreadMethodTitle: "Spread Method",
   spreadMethodDesc: "Airborne spores, water splash, contaminated tools.",
   affectedPartsTitle: "Affected Parts",
   affectedPartsDesc: "Leaves, stems, and occasionally fruits.",
   organicRemediesTitle: "Organic Remedies",
   noRemedies: "No specific organic remedies listed.",
-
-  // Treatment Table
   chemicalTitle: "Chemical Treatment Options",
   col1: "Treatment / Pesticide",
   col2: "Application Method",
@@ -32,8 +25,6 @@ export const defaultUIStrings = {
   sprayMethod: "Foliar Spray",
   dosage: "2-3 ml per Litre",
   waitingDays: "14 Days",
-
-  // Prevention and Safety
   preventionTitle: "Prevention Strategy",
   tips: [
     "Crop Rotation with non-host plants",
@@ -49,13 +40,11 @@ export const defaultUIStrings = {
   rainDesc: "Do not spray if rain is expected within 24 hours.",
   childTitle: "Child & Animal Safety",
   childDesc: "Keep children and livestock away from treated areas for at least 48 hours.",
-
-  // AI Insights
   aiInsightsTitle: "AI Intelligence & Recovery",
   infectionArea: "Infection Area",
   yieldImpact: "Yield Impact",
   topAltPrediction: "Top Alt Prediction",
-  healthyConfidence: "Healthy (14% Confidence)",
+  healthyConfidence: "Check leaf clarity",
   projectedRisk: "Projected Risk Reduction with Treatment",
   weatherSync: "Weather Sync",
   temp: "Temperature",
@@ -63,3 +52,45 @@ export const defaultUIStrings = {
   sprayTimeTitle: "Optimal Spray Time",
   sprayTimeDesc: "Tomorrow, 6:00 AM - 8:30 AM"
 };
+
+const localizedStrings = {
+  kn: {
+    ...defaultUIStrings,
+    loading: "AI ಮಾದರಿಗಳು ವಿಶ್ಲೇಷಿಸುತ್ತಿವೆ...",
+    analysisTitle: "AI ವಿಶ್ಲೇಷಣೆ ಪೂರ್ಣಗೊಂಡಿದೆ",
+    cropLabel: "ಬೆಳೆ:",
+    severityLabel: "ತೀವ್ರತೆಯ ಮಟ್ಟ",
+    overviewTitle: "ರೋಗದ ಅವಲೋಕನ",
+    primaryCauseTitle: "ಮುಖ್ಯ ಕಾರಣ",
+    spreadMethodTitle: "ಹರಡುವ ವಿಧಾನ",
+    affectedPartsTitle: "ಬಾಧಿತ ಭಾಗಗಳು",
+    organicRemediesTitle: "ಸಾವಯವ ಪರಿಹಾರಗಳು",
+    chemicalTitle: "ರಾಸಾಯನಿಕ ಚಿಕಿತ್ಸಾ ಆಯ್ಕೆಗಳು",
+    preventionTitle: "ತಡೆಗಟ್ಟುವ ತಂತ್ರಗಳು",
+    safetyTitle: "ಸುರಕ್ಷತಾ ಮುನ್ನೆಚ್ಚರಿಕೆಗಳು",
+    aiInsightsTitle: "ಹವಾಮಾನ ಮತ್ತು ಚೇತರಿಕೆ ಮಾಹಿತಿ",
+    sprayTimeTitle: "ಸೂಕ್ತ ಸಿಂಪಡಣೆ ಸಮಯ",
+  },
+  hi: {
+    ...defaultUIStrings,
+    loading: "AI मॉडल विश्लेषण कर रहे हैं...",
+    analysisTitle: "AI विश्लेषण पूर्ण",
+    cropLabel: "फसल:",
+    severityLabel: "गंभीरता स्तर",
+    overviewTitle: "रोग विवरण",
+    primaryCauseTitle: "मुख्य कारण",
+    spreadMethodTitle: "फैलने का तरीका",
+    affectedPartsTitle: "प्रभावित भाग",
+    organicRemediesTitle: "जैविक उपचार",
+    chemicalTitle: "रासायनिक उपचार विकल्प",
+    preventionTitle: "रोकथाम के उपाय",
+    safetyTitle: "सुरक्षा सावधानियां",
+    aiInsightsTitle: "मौसम और सुधार जानकारी",
+    sprayTimeTitle: "सर्वोत्तम छिड़काव समय",
+  }
+};
+
+export function getUIStrings(lang = 'en') {
+  const code = String(lang || 'en').slice(0, 2).toLowerCase();
+  return localizedStrings[code] || defaultUIStrings;
+}

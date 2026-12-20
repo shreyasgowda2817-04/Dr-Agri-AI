@@ -55,7 +55,11 @@ class MongoUser(BaseModel):
     avatar_url: Optional[str] = None
     farm_details: Optional[Dict[str, Any]] = None
     notifications: Optional[Dict[str, Any]] = None
+    privacy_settings: Optional[Dict[str, Any]] = None
+    passkeys: List[Dict[str, Any]] = []
     appearance: str = "system"
+    is_active: bool = True
+    is_guest: bool = False
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class MongoRefreshToken(BaseModel):
@@ -85,14 +89,21 @@ class MongoOrgMember(BaseModel):
 class MongoExpense(BaseModel):
     id: str = Field(default_factory=generate_uuid)
     user_id: str
+    farm_id: Optional[str] = None
+    crop_name: Optional[str] = None
+    season: Optional[str] = None
     category: str
     amount: float
     date: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     description: Optional[str] = None
+    receipt_url: Optional[str] = None
 
 class MongoRevenue(BaseModel):
     id: str = Field(default_factory=generate_uuid)
     user_id: str
+    farm_id: Optional[str] = None
+    crop_name: Optional[str] = None
+    season: Optional[str] = None
     source: str
     amount: float
     date: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -112,6 +123,7 @@ class MongoFarmPlot(BaseModel):
     water_source: Optional[str] = None
     irrigation_type: Optional[str] = None
     description: Optional[str] = None
+    boundary_points: Optional[List[List[float]]] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class MongoCrop(BaseModel):
@@ -148,6 +160,8 @@ class MongoOrder(BaseModel):
     total_amount: float
     payment_method: str = "card"
     status: str = "completed"
+    razorpay_order_id: Optional[str] = None
+    razorpay_payment_id: Optional[str] = None
     shipping_address: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -165,14 +179,18 @@ class MongoShipment(BaseModel):
 class MongoCropTask(BaseModel):
     id: str = Field(default_factory=generate_uuid)
     crop_id: str
+    farm_id: Optional[str] = None
     user_id: str
     task_type: str
     title: str
     description: Optional[str] = None
     scheduled_date: datetime
     is_completed: bool = False
+    completed_at: Optional[datetime] = None
     ai_adjusted: bool = False
     reason: Optional[str] = None
+    priority: str = "normal"  # high | normal | low
+    recurrence: str = "none"  # none | daily | every_3_days | weekly
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class MongoProduct(BaseModel):

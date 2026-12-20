@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useSelector } from 'react-redux';
 import { Link } from 'react-router-dom';
-import { ExternalLink, Sparkles, Megaphone, ShieldCheck, Tag } from 'lucide-react';
+import {ExternalLink, Megaphone, Tag} from 'lucide-react';
 import api from '../../services/api';
 
 const SponsoredAds = ({ 
@@ -39,7 +39,7 @@ const SponsoredAds = ({
         if (isMounted) {
           setAds(Array.isArray(res.data) ? res.data : []);
         }
-      } catch (err) {
+      } catch {
         if (isMounted) setAds([]);
       } finally {
         if (isMounted) setLoading(false);
@@ -115,7 +115,7 @@ const SponsoredAds = ({
             </div>
             <div>
               <div className="flex items-center gap-2 mb-1">
-                <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold tracking-wider uppercase bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold tracking-wider uppercase bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
                   Sponsored
                 </span>
                 <span className="text-xs text-gray-500 dark:text-gray-400 font-medium">
@@ -142,7 +142,7 @@ const SponsoredAds = ({
             <Link
               to="/subscription/plans"
               title="Remove ads with Premium"
-              className="text-[11px] text-gray-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition underline whitespace-nowrap"
+              className="text-xs text-gray-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition underline whitespace-nowrap"
             >
               Ad-Free?
             </Link>
@@ -165,16 +165,16 @@ const SponsoredAds = ({
             {/* Top header badge */}
             <div className="flex items-center justify-between mb-2.5">
               <div className="flex items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold tracking-wider uppercase bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-bold tracking-wider uppercase bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
                   <Tag size={10} /> Sponsored
                 </span>
-                <span className="text-[11px] text-gray-500 dark:text-gray-400 font-medium truncate max-w-[140px]">
+                <span className="text-xs text-gray-500 dark:text-gray-400 font-medium truncate max-w-[140px]">
                   {ad.advertiser_name}
                 </span>
               </div>
               <Link
                 to="/subscription/plans"
-                className="text-[10px] text-gray-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition"
+                className="text-xs text-gray-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition"
               >
                 Hide Ads
               </Link>
@@ -192,7 +192,7 @@ const SponsoredAds = ({
               ) : (
                 <div className="flex flex-col items-center justify-center text-amber-600 dark:text-amber-400">
                   <Megaphone className="w-8 h-8 mb-1 opacity-80" />
-                  <span className="text-[10px] uppercase font-semibold tracking-wider">Verified Agri Partner</span>
+                  <span className="text-xs uppercase font-semibold tracking-wider">Verified Agri Partner</span>
                 </div>
               )}
             </div>

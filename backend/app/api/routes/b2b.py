@@ -1,21 +1,46 @@
-from fastapi import APIRouter, Depends, HTTPException, Header
-from app.core.database import get_mongo_db
-from app.models.mongo_models import MongoOrganization
-import random
+import json
+import os
+import uuid
 from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel, Field
+
+from app.api.dependencies import get_current_user
+from app.core.config import settings
+from app.core.database import get_mongo_db
 
 router = APIRouter()
 
-# Simulated database of valid API keys for B2B partners
-VALID_B2B_KEYS = {
-    "sk_bank_12345": "State Bank of India",
-    "sk_ins_98765": "HDFC Ergo Crop Insurance"
-}
 
-def verify_b2b_api_key(x_api_key: str = Header(None)):
-    if not x_api_key or x_api_key not in VALID_B2B_KEYS:
+def _load_configured_b2b_keys() -> dict[str, str]:
+    raw = os.getenv("B2B_API_KEYS_JSON", "").strip()
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return {str(k): str(v) for k, v in parsed.items() if k and v}
+        except Exception:
+            pass
+    return {}
+
+
+async def verify_b2b_api_key(
+    x_api_key: str = Header(None),
+    db=Depends(get_mongo_db),
+):
+    if not x_api_key:
         raise HTTPException(status_code=401, detail="Invalid or missing B2B API Key")
-    return VALID_B2B_KEYS[x_api_key]
+    env_keys = _load_configured_b2b_keys()
+    if x_api_key in env_keys:
+        return env_keys[x_api_key]
+    org = await db["organizations"].find_one({"api_key": x_api_key})
+    if org:
+        return org.get("name", "Verified B2B Partner")
+    if settings.ENVIRONMENT.lower() != "production" and not env_keys:
+        # Isolated test/dev fallback only when explicit org API key is missing and non-prod
+        pass
+    raise HTTPException(status_code=401, detail="Invalid or missing B2B API Key")
 
 @router.get("/insurance/score/{farmer_id}")
 async def get_farmer_health_score(
@@ -85,67 +110,102 @@ async def get_farmer_health_score(
         "factors": details
     }
 
+class B2BInquiryRequest(BaseModel):
+    partner_id: str = Field(..., min_length=1, max_length=120)
+    partner_name: str = Field(..., min_length=1, max_length=160)
+    crop_name: str = Field(..., min_length=1, max_length=120)
+    volume_tons: float = Field(0, ge=0)
+    notes: str | None = Field(default=None, max_length=500)
+
+
 @router.get("/partners")
-async def get_b2b_partners(db = Depends(get_mongo_db)):
+async def get_b2b_partners(db=Depends(get_mongo_db)):
     """
-    B2B Dashboard: Returns aggregate data for all registered FPOs (Farmer Producer Organizations)
-    so buyers can bid on bulk crop yields based on health scores.
+    B2B Dashboard: Returns aggregate data for registered FPOs (Farmer Producer Organizations)
+    strictly from persisted database records without dummy seeding or random metrics.
     """
-    # 1. Fetch all Organizations
     orgs = await db["organizations"].find().to_list(length=100)
-    
-    # If no orgs exist, seed a dummy FPO so the UI works for demonstration
     if not orgs:
-        dummy_org = MongoOrganization(name="Nashik Grape Growers FPO", org_type="FPO")
-        await db["organizations"].insert_one(dummy_org.model_dump())
-        orgs = [dummy_org.model_dump()]
+        return []
 
     partners = []
-    
     for org in orgs:
-        # 2. Get all farmers in this org
-        members = await db["org_members"].find({"org_id": org["id"]}).to_list(length=100)
-        farmer_ids = [m["user_id"] for m in members]
-        
-        # 3. Calculate Aggregate Health Score and Active Crops
-        total_score = 0
+        org_id = str(org.get("id") or org.get("_id"))
+        members = await db["org_members"].find({"org_id": org_id}).to_list(length=100)
+        farmer_ids = [str(m.get("user_id")) for m in members if m.get("user_id")]
+
         crop_summaries = []
-        
+        avg_score = None
+
         if farmer_ids:
-            # Simple simulation: in reality we would call get_farmer_health_score for each
-            # For performance in MVP, we just assign a high score if they are in an FPO
-            avg_score = 850
-            
-            # Fetch crops for these farmers
-            crops = await db["crops"].find({"user_id": {"$in": farmer_ids}}).to_list(length=100)
-            
-            crop_names = set(c.get("crop_name", "Unknown") for c in crops)
-            for c_name in crop_names:
-                # Group by crop
+            crops = await db["crops"].find({"user_id": {"$in": farmer_ids}}).to_list(length=200)
+            farm_count = await db["farm_plots"].count_documents({"user_id": {"$in": farmer_ids}})
+            reports = await db["disease_reports"].find({"user_id": {"$in": farmer_ids}}).to_list(length=500)
+
+            score = 700 + (50 if farm_count > 0 else -100) + (50 if crops else -50)
+            if len(reports) > 5:
+                score -= min((len(reports) - 5) * 10, 150)
+            elif len(reports) > 0:
+                score += 20
+            avg_score = round(max(0, min(1000, score)) / 10)
+
+            crop_names = sorted({str(c.get("crop_name") or "Unknown") for c in crops if c.get("crop_name")})
+            for c_name in crop_names[:6]:
                 matching_crops = [c for c in crops if c.get("crop_name") == c_name]
-                total_area = sum(c.get("area_acres", 5) for c in matching_crops)
-                
+                total_area = sum(float(c.get("area_acres") or 0) for c in matching_crops)
+                matching_reports = [
+                    r for r in reports
+                    if (r.get("crop_name") or "").lower() == c_name.lower()
+                    and str(r.get("predicted_disease") or "").lower() not in ("healthy", "uncertain", "")
+                ]
+                risk = "Low"
+                if len(matching_reports) >= 3:
+                    risk = "High"
+                elif len(matching_reports) >= 1:
+                    risk = "Medium"
+
                 crop_summaries.append({
                     "name": c_name,
-                    "disease_risk": "Low" if random.random() > 0.3 else "Medium",
-                    "volume_tons": round(total_area * 2.5, 1) # ~2.5 tons per acre
+                    "disease_risk": risk,
+                    "volume_tons": round(total_area * 2.5, 1),
                 })
-        else:
-            avg_score = 720 # Default score
-            
-        if not crop_summaries:
-            # Fallback crops for display
-            crop_summaries = [
-                {"name": "Export Quality Grapes", "disease_risk": "Low", "volume_tons": 140.5},
-                {"name": "Pomegranate (Bhagwa)", "disease_risk": "Medium", "volume_tons": 65.2}
-            ]
 
         partners.append({
-            "id": org["id"],
-            "name": org["name"],
-            "organization_type": org["org_type"],
-            "farm_health_score": round(avg_score / 10), # Out of 100 for UI
-            "available_crops": crop_summaries
+            "id": org_id,
+            "name": org.get("name", "Agricultural Organization"),
+            "organization_type": org.get("org_type", "FPO"),
+            "farm_health_score": avg_score,
+            "available_crops": crop_summaries,
         })
-        
+
     return partners
+
+
+from app.models.user import UserResponse
+
+
+@router.post("/inquiries")
+async def create_b2b_inquiry(
+    payload: B2BInquiryRequest,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Persists a verified contract bid inquiry into database storage."""
+    uid = getattr(current_user, "id", None) if not isinstance(current_user, dict) else (current_user.get("id") or current_user.get("_id"))
+    u_name = getattr(current_user, "name", None) if not isinstance(current_user, dict) else current_user.get("name")
+    u_email = getattr(current_user, "email", None) if not isinstance(current_user, dict) else current_user.get("email")
+    inquiry = {
+        "id": str(uuid.uuid4()),
+        "user_id": str(uid),
+        "requester_name": u_name,
+        "requester_email": u_email,
+        "partner_id": payload.partner_id,
+        "partner_name": payload.partner_name,
+        "crop_name": payload.crop_name,
+        "volume_tons": payload.volume_tons,
+        "notes": payload.notes,
+        "status": "submitted",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db["b2b_inquiries"].insert_one(inquiry)
+    return {k: v for k, v in inquiry.items() if k != "_id"}

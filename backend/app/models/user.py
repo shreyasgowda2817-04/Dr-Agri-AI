@@ -38,10 +38,13 @@ class UserBase(BaseModel):
     avatar_url: Optional[str] = None
     farm_details: Optional[dict] = None
     notifications: Optional[dict] = None
+    privacy_settings: Optional[dict] = None
     appearance: str = "system"
+    is_active: bool = True
 
 class UserCreate(UserBase):
-    password: str = Field(..., min_length=6)
+    password: str = Field(..., min_length=8)
+    email: Optional[EmailStr] = None
 
 class UserInDB(UserBase):
     id: Optional[str] = Field(default=None)
@@ -54,11 +57,13 @@ class UserInDB(UserBase):
 
 class UserResponse(UserBase):
     id: str
+    email: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     tier: str = "basic"
     scan_count: int = 0
     subscription: Optional[dict] = None
     is_premium: bool = False
+    is_guest: bool = False
     
     model_config = {
         "from_attributes": True

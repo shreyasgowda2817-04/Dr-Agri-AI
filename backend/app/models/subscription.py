@@ -112,6 +112,7 @@ class VerifySubscriptionPaymentRequest(BaseModel):
     razorpay_order_id: str
     razorpay_payment_id: str
     razorpay_signature: str
+    consent_auto_renew: bool = False
 
 class SubscriptionStatusResponse(BaseModel):
     is_premium: bool

@@ -1,8 +1,14 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
-import torch
-import torchvision.transforms as transforms
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from typing import Optional
 import io
 from PIL import Image
+
+try:
+    import torch
+    import torchvision.transforms as transforms
+except ImportError:
+    torch = None
+    transforms = None
 
 app = FastAPI(title="AgriVision AI - ML Microservice")
 

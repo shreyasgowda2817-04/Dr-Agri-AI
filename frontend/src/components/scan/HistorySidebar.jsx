@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Clock, Loader2, AlertCircle, ChevronRight } from 'lucide-react';
-import api from '../../services/api';
+import { fetchWithCache } from '../../hooks/useFetchWithCache';
 
 const HistorySidebar = ({ isOpen, onClose, onSelectHistory }) => {
   const { t } = useTranslation();
@@ -24,9 +24,9 @@ const HistorySidebar = ({ isOpen, onClose, onSelectHistory }) => {
     setLoading(true);
     setError('');
     try {
-      const res = await api.get('/reports/history');
+      const res = await fetchWithCache('/reports/history');
       setHistory(res.data);
-    } catch (err) {
+    } catch {
       setError('Failed to load history');
     } finally {
       setLoading(false);
@@ -105,7 +105,7 @@ const HistorySidebar = ({ isOpen, onClose, onSelectHistory }) => {
                         <span className="text-xs font-medium text-gray-600 bg-gray-100 px-2 py-0.5 rounded-full">
                           {item.crop_name}
                         </span>
-                        <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
+                        <span className={`text-xs font-bold uppercase px-2 py-0.5 rounded-full ${
                           item.severity === 'High' ? 'bg-rose-100 text-rose-700' :
                           item.severity === 'Medium' ? 'bg-amber-100 text-amber-700' :
                           'bg-emerald-100 text-emerald-700'

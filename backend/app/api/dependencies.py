@@ -14,91 +14,88 @@ oauth2_scheme = OAuth2PasswordBearer(
     tokenUrl=f"{settings.API_V1_STR}/auth/login"
 )
 
-async def get_current_user(
-    token: str = Depends(oauth2_scheme), 
-    db = Depends(get_mongo_db)
-) -> UserResponse:
+_ROLE_ALIASES = {
+    "EXPERT": UserRole.AGRONOMY_EXPERT.value,
+    "AGRONOMY_EXPERT": UserRole.AGRONOMY_EXPERT.value,
+    "AGRONOMIST": UserRole.AGRONOMY_EXPERT.value,
+    "SPECIALIST": UserRole.AGRONOMY_EXPERT.value,
+    "ADMIN": UserRole.ADMIN.value,
+    "ADMINISTRATOR": UserRole.ADMIN.value,
+    "SUPER_ADMIN": UserRole.SUPER_ADMIN.value,
+    "SUPERADMIN": UserRole.SUPER_ADMIN.value,
+    "FARMER": UserRole.FARMER.value,
+    "USER": UserRole.FARMER.value,
+}
+
+
+def _normalize_user_doc(user_dict: dict, fallback_id: str) -> UserResponse:
+    if not user_dict.get("id"):
+        user_dict["id"] = str(user_dict.get("_id", fallback_id))
+    role_val = user_dict.get("role")
+    if isinstance(role_val, str):
+        user_dict["role"] = _ROLE_ALIASES.get(role_val.strip().upper(), role_val)
+    return UserResponse.model_validate(user_dict)
+
+
+async def _resolve_user_from_token(token: str, db, *, raise_on_error: bool) -> Optional[UserResponse]:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[ALGORITHM])
-        user_id: str = payload.get("sub")
+        user_id: Optional[str] = payload.get("sub")
         token_type: str = payload.get("type", "access")
         if user_id is None or token_type != "access":
-            raise credentials_exception
+            if raise_on_error:
+                raise credentials_exception
+            return None
     except (jwt.PyJWTError, ValidationError):
-        raise credentials_exception
-        
+        if raise_on_error:
+            raise credentials_exception
+        return None
+
     user_dict = await db["users"].find_one({"id": user_id})
     if user_dict is None:
         try:
             from bson import ObjectId
             user_dict = await db["users"].find_one({"_id": ObjectId(user_id)})
-        except:
+        except Exception:
             pass
-            
-    if user_dict is None:
-        raise credentials_exception
-        
-    # Ensure id field is set for the response model
-    if not user_dict.get("id"):
-        user_dict["id"] = str(user_dict.get("_id", user_id))
 
-    if "role" in user_dict and isinstance(user_dict["role"], str):
-        role_str = user_dict["role"].strip().upper()
-        if role_str in ["EXPERT", "AGRONOMY_EXPERT", "AGRONOMIST", "SPECIALIST"]:
-            user_dict["role"] = UserRole.AGRONOMY_EXPERT.value
-        elif role_str in ["ADMIN", "ADMINISTRATOR"]:
-            user_dict["role"] = UserRole.ADMIN.value
-        elif role_str in ["SUPER_ADMIN", "SUPERADMIN"]:
-            user_dict["role"] = UserRole.SUPER_ADMIN.value
-        elif role_str in ["FARMER", "USER"]:
-            user_dict["role"] = UserRole.FARMER.value
-        
-    return UserResponse.model_validate(user_dict)
+    if user_dict is None:
+        if raise_on_error:
+            raise credentials_exception
+        return None
+
+    if user_dict.get("is_active") is False:
+        if raise_on_error:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account is deactivated. Contact support for assistance.",
+            )
+        return None
+
+    return _normalize_user_doc(user_dict, user_id)
+
+
+async def get_current_user(
+    token: str = Depends(oauth2_scheme),
+    db = Depends(get_mongo_db),
+) -> UserResponse:
+    user = await _resolve_user_from_token(token, db, raise_on_error=True)
+    return user
+
 
 async def get_optional_current_user(
     request: Request,
-    db = Depends(get_mongo_db)
+    db = Depends(get_mongo_db),
 ) -> Optional[UserResponse]:
     auth = request.headers.get("Authorization")
     if not auth or not auth.startswith("Bearer "):
         return None
-    token = auth.split(" ")[1]
-    try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[ALGORITHM])
-        user_id = payload.get("sub")
-        token_type = payload.get("type", "access")
-        if not user_id or token_type != "access":
-            return None
-        user_dict = await db["users"].find_one({"id": user_id})
-        if not user_dict:
-            try:
-                from bson import ObjectId
-                user_dict = await db["users"].find_one({"_id": ObjectId(user_id)})
-            except:
-                pass
-        if user_dict:
-            if "id" not in user_dict:
-                user_dict["id"] = str(user_dict["_id"])
-            if "role" in user_dict and isinstance(user_dict["role"], str):
-                role_str = user_dict["role"].strip().upper()
-                if role_str in ["EXPERT", "AGRONOMY_EXPERT", "AGRONOMIST", "SPECIALIST"]:
-                    user_dict["role"] = UserRole.AGRONOMY_EXPERT.value
-                elif role_str in ["ADMIN", "ADMINISTRATOR"]:
-                    user_dict["role"] = UserRole.ADMIN.value
-                elif role_str in ["SUPER_ADMIN", "SUPERADMIN"]:
-                    user_dict["role"] = UserRole.SUPER_ADMIN.value
-                elif role_str in ["FARMER", "USER"]:
-                    user_dict["role"] = UserRole.FARMER.value
-            return UserResponse.model_validate(user_dict)
-    except:
-        return None
-    return None
+    return await _resolve_user_from_token(auth.split(" ", 1)[1], db, raise_on_error=False)
 
 def RequireRole(allowed_roles: List[UserRole]):
     async def role_checker(current_user: UserResponse = Depends(get_current_user)):

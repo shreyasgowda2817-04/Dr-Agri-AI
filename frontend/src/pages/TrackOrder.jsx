@@ -32,7 +32,7 @@ const TrackOrder = () => {
     try {
       const res = await api.get(`/shipping/track/public/${ref}`);
       setData(res.data);
-    } catch (err) {
+    } catch {
       setError('Order not found or tracking is unavailable.');
     } finally {
       setLoading(false);
@@ -58,7 +58,7 @@ const TrackOrder = () => {
           <div className="inline-flex items-center justify-center p-3 bg-emerald-100 rounded-full mb-4 shadow-sm text-emerald-600">
             <ShieldCheck size={32} />
           </div>
-          <h1 className="text-4xl font-extrabold text-gray-900 tracking-tight">{t("food_provenance_trac")}</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight">{t("food_provenance_trac")}</h1>
           <p className="mt-3 text-lg text-gray-500">{t("track your order")}</p>
         </div>
 

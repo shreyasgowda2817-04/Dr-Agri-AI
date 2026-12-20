@@ -76,12 +76,10 @@ const DroneRecovery = () => {
   };
 
   const handleUploadAndDeploy = async (e) => {
-    
-
     const file = e.target.files[0];
     if (!file) return;
     if (!selectedFarm) {
-      toast.error('Please select a farm to deploy the drone.');
+      toast.error('Please select a farm plot before uploading field imagery.');
       return;
     }
 
@@ -89,54 +87,19 @@ const DroneRecovery = () => {
     formData.append('file', file);
     formData.append('farm_id', selectedFarm);
 
-    setShowDeployModal(true);
-    setDeployStep(0);
-    setTerminalLogs(["> Connecting to Drone Telemetry Socket..."]);
-
-    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const defaultWsHost = window.location.hostname === 'localhost' ? 'localhost:8000' : 'dr-agri-ai.onrender.com';
-    const wsHost = import.meta.env.VITE_WS_HOST || defaultWsHost;
-    const wsUrl = `${wsProtocol}//${wsHost}/api/v1/drones/stream/${selectedFarm}`;
-    const ws = new WebSocket(wsUrl);
-
-    ws.onmessage = async (event) => {
-      const data = JSON.parse(event.data);
-      if (data.step !== undefined) {
-        setDeployStep(data.step);
-      }
-      if (data.logs) {
-        setTerminalLogs(prev => [...prev, ...data.logs]);
-      }
-      
-      // When backend says it reached processing step, we upload the actual image
-      if (data.step === 4) {
-        try {
-          await api.post('/drones/upload', formData, {
-            headers: { 'Content-Type': 'multipart/form-data' }
-          });
-          
-          setDeployStep(5);
-          setTerminalLogs(prev => [...prev, "> Drone returning to base.", "> Payload successfully processed!"]);
-          toast.success('Drone mission completed successfully!');
-          fetchTimeline(selectedFarm);
-        } catch (err) {
-          toast.error('Drone connection lost during payload processing.');
-          setTerminalLogs(prev => [...prev, "> ERROR: Telemetry sync failed!"]);
-        } finally {
-          ws.send("close");
-          setTimeout(() => setShowDeployModal(false), 2500);
-        }
-      }
-    };
-
-    ws.onerror = () => {
-      toast.error('Failed to establish telemetry connection.');
-      setTerminalLogs(prev => [...prev, "> ERROR: Socket connection failed."]);
-      setTimeout(() => setShowDeployModal(false), 2000);
-    };
-
-    // Reset file input
-    e.target.value = null;
+    setUploading(true);
+    try {
+      await api.post('/drones/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      toast.success('Field scan uploaded and scored using leaf pathology AI!');
+      fetchTimeline(selectedFarm);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Field image analysis failed.');
+    } finally {
+      setUploading(false);
+      e.target.value = null;
+    }
   };
 
   const activeScan = scans[activeScanIndex];
@@ -162,11 +125,15 @@ const DroneRecovery = () => {
 
   return (
     <div className="max-w-6xl mx-auto py-4 sm:py-8 px-3 sm:px-6 w-full min-w-0 overflow-hidden">
+      <div className="mb-5 rounded-2xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900">
+        <strong>Hardware Telemetry Notice:</strong> Automated UAV flight dispatch and calibrated multispectral NDVI sensors are blocked by drone hardware SDK dependencies. Uploading field photos directly below still runs genuine ML disease pathology analysis to build your recovery timeline.
+      </div>
+
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6 sm:mb-8">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 flex items-center gap-2 sm:gap-3">
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 flex items-center gap-2 sm:gap-3">
             <Camera className="w-7 h-7 sm:w-8 h-8 text-teal-600 shrink-0" />
-            <span className="truncate">{t("drone recovery monitor")}</span>
+            <span className="truncate">Field Recovery Photo Timeline</span>
           </h1>
           <p className="text-sm sm:text-base text-gray-500 mt-1 font-medium">{t("Track Field Health")}</p>
         </div>
@@ -183,8 +150,8 @@ const DroneRecovery = () => {
             ))}
           </select>
           
-          <label className="bg-teal-600 text-white px-5 sm:px-6 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 hover:bg-teal-700 transition shadow-lg shadow-teal-200 cursor-pointer text-sm">
-            <Plane size={18} />{t("deploy_drone")}<input type="file" className="hidden" accept="image/*" onChange={handleUploadAndDeploy} />
+          <label className={`bg-teal-600 text-white px-5 sm:px-6 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 hover:bg-teal-700 transition shadow-lg shadow-teal-200 cursor-pointer text-sm ${uploading ? 'opacity-60 pointer-events-none' : ''}`}>
+            <UploadCloud size={18} />{uploading ? 'Analyzing...' : 'Upload Field Photo'}<input type="file" className="hidden" accept="image/*" onChange={handleUploadAndDeploy} disabled={uploading} />
           </label>
         </div>
       </div>
@@ -206,7 +173,7 @@ const DroneRecovery = () => {
           {/* Main Visualizer */}
           <div className="lg:col-span-2 bg-white rounded-3xl border border-gray-200 shadow-sm overflow-hidden">
             <div className="p-4 border-b border-gray-100 bg-gray-50/50 flex justify-between items-center">
-              <h2 className="font-bold text-gray-900 flex items-center gap-2">{t("ndvi_heatmap_viewer")}</h2>
+              <h2 className="font-bold text-gray-900 flex items-center gap-2">Field Health Overlay</h2>
               <div className="flex gap-2">
                 <button 
                   onClick={() => setIsPlaying(!isPlaying)}
@@ -245,7 +212,7 @@ const DroneRecovery = () => {
                       {new Date(activeScan.created_at).toLocaleDateString()}
                     </div>
                     <div className="flex items-center gap-2 font-black text-2xl mb-1">
-                      <Activity size={24} style={{ color: getHealthColor(activeScan.health_score) }} />{t("ndvi_")}{activeScan.health_score.toFixed(1)}
+                      <Activity size={24} style={{ color: getHealthColor(activeScan.health_score) }} />Health Score: {activeScan.health_score.toFixed(1)}
                     </div>
                     {activeScan.detected_disease && (
                       <div className="mt-2 pt-2 border-t border-gray-700">
@@ -331,7 +298,9 @@ const DroneRecovery = () => {
                 </ResponsiveContainer>
               </div>
               
-              <div className="mt-6 bg-teal-50 border border-teal-100 rounded-xl p-4 text-sm text-teal-800 font-medium">{t("the_ndvi_health_inde")}</div>
+              <div className="mt-6 bg-teal-50 border border-teal-100 rounded-xl p-4 text-sm text-teal-800 font-medium">
+                Field health score (0–100) is derived from AI leaf pathology severity analysis on uploaded photos rather than multispectral satellite/UAV NDVI sensors.
+              </div>
             </div>
           </div>
         </div>
@@ -394,7 +363,7 @@ const DroneRecovery = () => {
                         {isCurrent && <div className="absolute inset-0 rounded-full border border-teal-400 animate-ping opacity-20" />}
                         {node.icon}
                       </div>
-                      <span className={`text-[10px] sm:text-xs font-mono uppercase font-bold ${isActive ? 'text-teal-400' : 'text-gray-600'}`}>
+                      <span className={`text-xs font-mono uppercase font-bold ${isActive ? 'text-teal-400' : 'text-gray-600'}`}>
                         {node.label}
                       </span>
                     </div>

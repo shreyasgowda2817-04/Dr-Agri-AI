@@ -3,12 +3,43 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  User, MapPin, Globe, Camera, Save, CheckCircle, Zap, Shield, Key, AlertTriangle, 
-  Trash2, Bell, Smartphone, Moon, Sun, Monitor, Sprout, ChevronRight,
-  LogOut, FileText, Download, CreditCard, Mail, Users, Plus, Ticket,
-  Crown, Sparkles, CheckCircle2, Loader2, ShieldCheck, ArrowLeft,
-  LifeBuoy, Phone, HelpCircle, ExternalLink, ChevronDown
+import NotificationPreferencesPanel from '../components/settings/NotificationPreferencesPanel';
+import {
+  User,
+  Globe,
+  Camera,
+  Save,
+  CheckCircle,
+  Zap,
+  Shield,
+  Key,
+  AlertTriangle,
+  Trash2,
+  Bell,
+  Smartphone,
+  Moon,
+  Sun,
+  Monitor,
+  Sprout,
+  ChevronRight,
+  LogOut,
+  FileText,
+  Download,
+  CreditCard,
+  Mail,
+  Users,
+  Plus,
+  Ticket,
+  Crown,
+  CheckCircle2,
+  Loader2,
+  ShieldCheck,
+  ArrowLeft,
+  LifeBuoy,
+  Phone,
+  HelpCircle,
+  ExternalLink,
+  ChevronDown
 } from 'lucide-react';
 import api from '../services/api';
 import { toast } from 'react-toastify';
@@ -192,6 +223,26 @@ const Settings = () => {
   const [appearance, setAppearance] = useState(user?.appearance || localStorage.getItem('theme') || 'system');
   const [orders, setOrders] = useState([]);
   const [faqOpen, setFaqOpen] = useState(null);
+  const [activeSessions, setActiveSessions] = useState([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+
+  const fetchActiveSessions = async () => {
+    setSessionsLoading(true);
+    try {
+      const res = await api.get('/auth/sessions');
+      setActiveSessions(res.data?.sessions || []);
+    } catch {
+      setActiveSessions([]);
+    } finally {
+      setSessionsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeSectionId === 'security') {
+      fetchActiveSessions();
+    }
+  }, [activeSectionId]);
 
   // --- Unified Dr Agri Premium Subscription State ---
   const [sub, setSub] = useState(null);
@@ -239,7 +290,9 @@ const Settings = () => {
       const orderRes = await api.post('/subscriptions/create-order', { plan_id: plan.id });
       const orderData = orderRes.data;
 
-      if (window.Razorpay && !orderData.is_mock && orderData.key_id && orderData.key_id !== 'rzp_test_placeholder') {
+      if (orderData.is_mock) {
+        setTestModalOrder(orderData);
+      } else if (window.Razorpay && orderData.key_id && orderData.key_id !== 'rzp_test_placeholder') {
         const options = {
           key: orderData.key_id,
           amount: Math.round(orderData.amount * 100),
@@ -281,7 +334,8 @@ const Settings = () => {
         });
         rzp.open();
       } else {
-        setTestModalOrder(orderData);
+        toast.error('Razorpay live checkout unavailable until payment credentials/SDK load.');
+        setSubProcessingId(null);
       }
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Failed to initiate checkout session');
@@ -365,7 +419,7 @@ const Settings = () => {
       await api.put('/auth/profile', { notifications: next });
       dispatch(fetchUser());
       toast.success("Notification preferences updated.");
-    } catch (e) {
+    } catch {
       toast.error("Failed to update preferences");
     }
   };
@@ -376,7 +430,7 @@ const Settings = () => {
       await api.put('/auth/profile', { appearance: theme });
       dispatch(fetchUser());
       toast.success("Appearance updated.");
-    } catch (e) {
+    } catch {
       toast.error("Failed to update appearance.");
     }
   };
@@ -389,7 +443,7 @@ const Settings = () => {
       await api.put('/auth/profile', { preferred_language: langCode });
       dispatch(fetchUser());
       toast.success("Language preference updated.");
-    } catch (e) {}
+    } catch {}
   };
 
   const handleAvatarSelect = (e) => {
@@ -413,7 +467,7 @@ const Settings = () => {
       }
       await dispatch(fetchUser());
       toast.success('Profile updated successfully!');
-    } catch (err) {
+    } catch {
       toast.error('Failed to save profile.');
     } finally { setSaving(false); }
   };
@@ -424,7 +478,7 @@ const Settings = () => {
       await api.put('/auth/profile', { farm_details: farmForm });
       dispatch(fetchUser());
       toast.success('Farm details saved to profile!');
-    } catch (e) {
+    } catch {
       toast.error("Failed to save farm details.");
     } finally {
       setSaving(false);
@@ -446,8 +500,69 @@ const Settings = () => {
 
   const handleLogoutAll = async () => {
     try {
-      toast.success("Successfully logged out of other devices.");
-    } catch (e) {}
+      await api.post('/auth/logout-all');
+      toast.success("Logged out of all active devices.");
+      await dispatch(logoutUser());
+      navigate('/login');
+    } catch {
+      toast.error("Could not log out all sessions.");
+    }
+  };
+
+  const handleRevokeSession = async (sessionId) => {
+    try {
+      await api.delete(`/auth/sessions/${sessionId}`);
+      setActiveSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      toast.success("Device session revoked.");
+    } catch {
+      toast.error("Failed to revoke session.");
+    }
+  };
+
+  const handleRegisterPasskey = async () => {
+    if (!window.PublicKeyCredential) {
+      toast.error("Biometric passkeys are not supported in this browser.");
+      return;
+    }
+    try {
+      const optRes = await api.post('/auth/passkey/register/options');
+      const opts = optRes.data;
+      const b64ToBuf = (b64u) => {
+        const pad = '='.repeat((4 - (b64u.length % 4)) % 4);
+        const raw = atob((b64u + pad).replace(/-/g, '+').replace(/_/g, '/'));
+        return Uint8Array.from(raw, (c) => c.charCodeAt(0)).buffer;
+      };
+      const bufToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+      const cred = await navigator.credentials.create({
+        publicKey: {
+          challenge: b64ToBuf(opts.challenge),
+          rp: opts.rp,
+          user: {
+            id: b64ToBuf(opts.user.id),
+            name: opts.user.name,
+            displayName: opts.user.displayName,
+          },
+          pubKeyCredParams: opts.pubKeyCredParams,
+          authenticatorSelection: opts.authenticatorSelection,
+          timeout: opts.timeout || 60000,
+        },
+      });
+      const spkiBuf = cred.response.getPublicKey?.();
+      if (!spkiBuf) {
+        toast.info("Passkey created, but browser did not expose public key export.");
+        return;
+      }
+      await api.post('/auth/passkey/register/verify', {
+        credential_id: cred.id,
+        public_key_spki_b64: bufToB64(spkiBuf),
+        client_data_json_b64: bufToB64(cred.response.clientDataJSON),
+        device_name: navigator.platform || 'This Device',
+      });
+      toast.success("Biometric passkey registered for faster sign-in!");
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Passkey registration cancelled or unavailable.");
+    }
   };
 
   const handleDownloadInvoice = async (orderRef) => {
@@ -461,7 +576,7 @@ const Settings = () => {
       link.click();
       link.parentNode.removeChild(link);
       toast.success("Invoice downloaded successfully!");
-    } catch (err) {
+    } catch {
       toast.error("Failed to download invoice.");
     }
   };
@@ -481,14 +596,14 @@ const Settings = () => {
         setActiveOrg(res.data[0].id);
         fetchMembers(res.data[0].id);
       }
-    } catch (err) {}
+    } catch {}
   };
 
   const fetchMembers = async (orgId) => {
     try {
       const res = await api.get(`/organizations/${orgId}/members`);
       setMembers(res.data);
-    } catch (err) {}
+    } catch {}
   };
 
   const handleCreateOrg = async (e) => {
@@ -499,7 +614,7 @@ const Settings = () => {
       toast.success("Workspace created!");
       setOrgName('');
       fetchOrgs();
-    } catch (err) { toast.error("Failed to create workspace"); }
+    } catch { toast.error("Failed to create workspace"); }
   };
 
   const handleInviteMember = async (e) => {
@@ -521,7 +636,7 @@ const Settings = () => {
       toast.success("Account deleted.");
       await dispatch(logoutUser());
       navigate('/login');
-    } catch (err) {
+    } catch {
       toast.error('Failed to delete account.');
       setDeleting(false);
     }
@@ -577,10 +692,10 @@ const Settings = () => {
                 <h2 className="font-extrabold text-lg text-gray-900 dark:text-white truncate">{user?.name || 'Farmer'}</h2>
                 <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{user?.email || user?.phone || 'Dr Agri Member'}</p>
                 <div className="flex items-center gap-2 mt-2">
-                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider ${isPremiumUser ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' : 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'}`}>
+                  <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider ${isPremiumUser ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' : 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'}`}>
                     {isPremiumUser ? '⚡ Pro Active' : 'Free Plan'}
                   </span>
-                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 capitalize">
+                  <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 capitalize">
                     {user?.role || 'FARMER'}
                   </span>
                 </div>
@@ -660,7 +775,7 @@ const Settings = () => {
       <div className="hidden md:block">
         <div className="mb-6 flex items-center justify-between">
           <div>
-            <h1 className="text-2xl lg:text-3xl font-black text-gray-900 dark:text-white tracking-tight">Settings</h1>
+            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white tracking-tight">Settings</h1>
             <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Manage your personal profile, farm parameters, subscription, and preferences.</p>
           </div>
           {currentSectionItem && (
@@ -687,7 +802,7 @@ const Settings = () => {
               <div className="min-w-0 flex-1">
                 <p className="font-bold text-sm text-gray-900 dark:text-white truncate">{user?.name || 'Farmer'}</p>
                 <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${isPremiumUser ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'}`}>
+                  <span className={`px-2 py-0.5 rounded text-xs font-bold uppercase ${isPremiumUser ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'}`}>
                     {isPremiumUser ? 'PRO' : 'FREE'}
                   </span>
                   <span className="text-xs text-gray-400 truncate">{user?.role || 'FARMER'}</span>
@@ -897,18 +1012,62 @@ const Settings = () => {
                 </form>
               </div>
 
-              <div className="bg-white dark:bg-gray-800 rounded-2xl p-5 sm:p-7 border border-gray-100 dark:border-gray-700 shadow-sm">
-                <h2 className="text-lg sm:text-xl font-bold text-gray-900 dark:text-white mb-2">Device Management</h2>
-                <p className="text-sm text-gray-500 dark:text-gray-400 mb-5">Revoke active login tokens on other phones or laptops.</p>
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-gray-50 dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-700">
+              <div className="bg-white dark:bg-gray-800 rounded-2xl p-5 sm:p-7 border border-gray-100 dark:border-gray-700 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <p className="font-bold text-gray-900 dark:text-white">Active Sessions</p>
+                    <h2 className="text-lg sm:text-xl font-bold text-gray-900 dark:text-white">Device Management & Passkeys</h2>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">Review active login sessions across shared devices or enable biometric passkey login.</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {typeof window !== 'undefined' && Boolean(window.PublicKeyCredential) && (
+                      <button
+                        type="button"
+                        onClick={handleRegisterPasskey}
+                        className="px-4 py-2.5 bg-[#F7F9F4] dark:bg-emerald-950/60 border border-[#096B50]/25 text-[#096B50] dark:text-[#D3F881] rounded-xl font-bold text-xs hover:bg-[#096B50]/10 transition cursor-pointer"
+                      >
+                        Add Biometric Passkey
+                      </button>
+                    )}
+                    <button onClick={handleLogoutAll} className="px-4 py-2.5 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 text-gray-700 dark:text-gray-200 rounded-xl font-bold text-xs hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-sm flex items-center justify-center gap-2 cursor-pointer">
+                      <LogOut size={15}/> Log out all devices
+                    </button>
+                  </div>
+                </div>
+
+                {sessionsLoading ? (
+                  <p className="text-xs text-gray-500">Loading active sessions...</p>
+                ) : activeSessions.length === 0 ? (
+                  <div className="p-4 bg-gray-50 dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-700">
+                    <p className="font-bold text-sm text-gray-900 dark:text-white">Active Sessions</p>
                     <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Currently logged into Dr Agri AI session.</p>
                   </div>
-                  <button onClick={handleLogoutAll} className="w-full sm:w-auto px-4 py-2.5 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 text-gray-700 dark:text-gray-200 rounded-xl font-bold text-sm hover:bg-gray-50 dark:hover:bg-gray-700 transition shadow-sm flex items-center justify-center gap-2">
-                    <LogOut size={16}/> Log out all devices
-                  </button>
-                </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {activeSessions.map((sess) => (
+                      <div key={sess.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-gray-50 dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-700">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <Smartphone size={15} className="text-[#096B50] shrink-0" />
+                            <p className="font-bold text-xs sm:text-sm text-gray-900 dark:text-white truncate">{sess.user_agent}</p>
+                            {sess.is_current && (
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">This device</span>
+                            )}
+                          </div>
+                          <p className="text-xs text-gray-500 mt-0.5">
+                            IP: {sess.ip_address} • Signed in: {sess.created_at ? new Date(sess.created_at).toLocaleString() : 'Active'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRevokeSession(sess.id)}
+                          className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-bold shrink-0 cursor-pointer"
+                        >
+                          Revoke
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="bg-red-50 dark:bg-red-950/20 rounded-2xl p-5 sm:p-7 border border-red-100 dark:border-red-900/50 shadow-sm">
@@ -1078,7 +1237,7 @@ const Settings = () => {
 
                         {/* Yearly Plan */}
                         <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 border-2 border-emerald-500 relative shadow-md flex flex-col justify-between">
-                          <div className="absolute -top-3 right-6 bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-[10px] font-black uppercase px-3 py-1 rounded-full shadow-sm tracking-wider">
+                          <div className="absolute -top-3 right-6 bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs font-bold uppercase px-3 py-1 rounded-full shadow-sm tracking-wider">
                             Best Value · Save 33%
                           </div>
                           <div>
@@ -1092,7 +1251,7 @@ const Settings = () => {
                               <span className="text-3xl font-black text-gray-900 dark:text-white">₹799</span>
                               <span className="text-sm text-gray-500 dark:text-gray-400">/ year</span>
                             </div>
-                            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold mb-4">Just ₹66.58 / month</p>
+                            <p className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold mb-4">Just ₹66.58 / month</p>
                             <ul className="space-y-2.5 text-xs text-gray-600 dark:text-gray-300 mb-6">
                               <li className="flex items-center gap-2">
                                 <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
@@ -1261,75 +1420,7 @@ const Settings = () => {
 
           {/* 5. NOTIFICATIONS */}
           {active === 'notifications' && (
-            <div className="bg-white dark:bg-gray-800 rounded-2xl p-5 sm:p-7 border border-gray-100 dark:border-gray-700 shadow-sm space-y-6">
-              <div>
-                <h2 className="text-lg sm:text-xl font-bold text-gray-900 dark:text-white mb-1">Notification Preferences</h2>
-                <p className="text-sm text-gray-500 dark:text-gray-400">Manage communication channels, weather advisories, and task reminders. Toggles save automatically.</p>
-              </div>
-
-              <div>
-                <h3 className="text-xs font-black text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-3">In-App Alerts</h3>
-                <div className="space-y-3">
-                  <ToggleRow 
-                    icon={<Bell className="text-emerald-500" size={18} />} 
-                    title="Crop Calendar Reminders" 
-                    desc="Display farm tasks due today in your top navigation notification bell." 
-                    checked={notifications.in_app_calendar ?? true} 
-                    onChange={() => handleToggleNotification('in_app_calendar')}
-                  />
-                  <ToggleRow 
-                    icon={<Ticket className="text-purple-500" size={18} />} 
-                    title="Support Ticket Status Updates" 
-                    desc="Get alerted when an agronomist responds to your open support ticket." 
-                    checked={notifications.in_app_support ?? true} 
-                    onChange={() => handleToggleNotification('in_app_support')}
-                  />
-                  {['ADMIN', 'SUPER_ADMIN'].includes(user?.role) && (
-                    <ToggleRow 
-                      icon={<AlertTriangle className="text-amber-500" size={18} />} 
-                      title="Warehouse Inventory Warnings" 
-                      desc="Receive system alerts when regional fertilizer or seed stocks run low." 
-                      checked={notifications.in_app_inventory ?? true} 
-                      onChange={() => handleToggleNotification('in_app_inventory')}
-                    />
-                  )}
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-gray-100 dark:border-gray-700">
-                <h3 className="text-xs font-black text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-3">External Alerts (SMS & Email)</h3>
-                <div className="space-y-3">
-                  <ToggleRow 
-                    icon={<Mail className="text-blue-500" size={18} />} 
-                    title="Order Confirmation & Invoices" 
-                    desc="Send digital invoice copies and tracking updates to your registered email." 
-                    checked={notifications.email_alerts} 
-                    onChange={() => handleToggleNotification('email_alerts')}
-                  />
-                  <ToggleRow 
-                    icon={<Smartphone className="text-green-500" size={18} />} 
-                    title="SMS Weather & Pest Warnings" 
-                    desc="Instant text alerts if severe storm winds, unseasonal rainfall, or pest infestation is forecast." 
-                    checked={notifications.sms_alerts} 
-                    onChange={() => handleToggleNotification('sms_alerts')}
-                  />
-                  <ToggleRow 
-                    icon={<Zap className="text-amber-500" size={18} />} 
-                    title="Weekly AI Farm Intelligence Digest" 
-                    desc="Receive a weekly summary of your crop health score and recommended soil actions." 
-                    checked={notifications.ai_reports} 
-                    onChange={() => handleToggleNotification('ai_reports')}
-                  />
-                  <ToggleRow 
-                    icon={<CheckCircle className="text-purple-500" size={18} />} 
-                    title="Community & Market Updates" 
-                    desc="New seed arrivals, government subsidy schemes, and marketplace offers." 
-                    checked={notifications.marketing} 
-                    onChange={() => handleToggleNotification('marketing')}
-                  />
-                </div>
-              </div>
-            </div>
+            <NotificationPreferencesPanel />
           )}
 
           {/* 6. LANGUAGE & PREFERENCES */}

@@ -17,7 +17,7 @@ const Footer = ({ className = '' }) => {
               <Sprout size={18} className="text-emerald-500 group-hover:scale-105 transition-transform shrink-0" />
               <span className="text-sm font-bold tracking-tight">{t("dr_agri_ai")}</span>
             </Link>
-            <p className="text-gray-400 text-[11px] leading-tight truncate">
+            <p className="text-gray-400 text-xs leading-tight truncate">
               {t("empowering_farmers_w")}
             </p>
           </div>
@@ -41,8 +41,8 @@ const Footer = ({ className = '' }) => {
         {/* 2-Column Links */}
         <div className="grid grid-cols-2 gap-3 pt-0.5">
           <div>
-            <h4 className="text-white text-[10px] font-bold uppercase tracking-wider mb-1">{t("quick_links")}</h4>
-            <ul className="space-y-0.5 text-[11px]">
+            <h4 className="text-white text-xs font-bold uppercase tracking-wider mb-1">{t("quick_links")}</h4>
+            <ul className="space-y-0.5 text-xs">
               <li><Link to="/scan" className="text-gray-400 hover:text-emerald-400 transition inline-block py-0.5">{t("ai_disease_scan")}</Link></li>
               <li><Link to="/marketplace" className="text-gray-400 hover:text-emerald-400 transition inline-block py-0.5">{t("marketplace")}</Link></li>
               <li><Link to="/track" className="text-gray-400 hover:text-emerald-400 transition inline-block py-0.5">{t("track_order")}</Link></li>
@@ -51,19 +51,19 @@ const Footer = ({ className = '' }) => {
             </ul>
           </div>
           <div>
-            <h4 className="text-white text-[10px] font-bold uppercase tracking-wider mb-1">{t("solutions")}</h4>
-            <ul className="space-y-0.5 text-[11px]">
-              <li><a href="#" className="text-gray-400 hover:text-emerald-400 transition inline-block py-0.5">{t("for_farmers")}</a></li>
-              <li><a href="/schemes" className="text-gray-400 hover:text-emerald-400 transition inline-block py-0.5">{t("for_warehouses")}</a></li>
+            <h4 className="text-white text-xs font-bold uppercase tracking-wider mb-1">{t("solutions")}</h4>
+            <ul className="space-y-0.5 text-xs">
+              <li><Link to="/dashboard" className="text-gray-400 hover:text-emerald-400 transition inline-block py-0.5">{t("for_farmers")}</Link></li>
+              <li><Link to="/inventory" className="text-gray-400 hover:text-emerald-400 transition inline-block py-0.5">{t("for_warehouses")}</Link></li>
               <li><Link to="/support" className="text-gray-400 hover:text-emerald-400 transition inline-block py-0.5">{t("support_helpdesk")}</Link></li>
-              <li><Link to="/dashboard" className="text-gray-400 hover:text-emerald-400 transition inline-block py-0.5">{t("government_schemes")}</Link></li>
+              <li><Link to="/schemes" className="text-gray-400 hover:text-emerald-400 transition inline-block py-0.5">{t("government_schemes")}</Link></li>
               <li><Link to="/consult" className="text-gray-400 hover:text-emerald-400 transition inline-block py-0.5">{t("call___consultation")}</Link></li>
             </ul>
           </div>
         </div>
 
         {/* Contact Strip */}
-        <div className="pt-2 border-t border-gray-800/60 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-gray-400">
+        <div className="pt-2 border-t border-gray-800/60 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-gray-400">
           <div className="flex items-center gap-1.5">
             <MapPin size={12} className="text-emerald-500 shrink-0" />
             <span>{t("123_agri_tech_park__")}</span>
@@ -79,11 +79,11 @@ const Footer = ({ className = '' }) => {
         </div>
 
         {/* Bottom Bar */}
-        <div className="pt-2 border-t border-gray-800/60 flex flex-col items-center gap-1 text-[10px] text-gray-500 text-center pr-12">
+        <div className="pt-2 border-t border-gray-800/60 flex flex-col items-center gap-1 text-xs text-gray-500 text-center pr-12">
           <div className="flex flex-wrap justify-center gap-3">
-            <a href="#" className="hover:text-gray-300 transition py-0.5">{t("privacy_policy")}</a>
-            <a href="#" className="hover:text-gray-300 transition py-0.5">{t("terms_of_service")}</a>
-            <a href="#" className="hover:text-gray-300 transition py-0.5">{t("cookie_settings")}</a>
+            <Link to="/privacy" className="hover:text-gray-300 transition py-0.5">{t("privacy_policy")}</Link>
+            <Link to="/terms" className="hover:text-gray-300 transition py-0.5">{t("terms_of_service")}</Link>
+            <Link to="/settings/preferences" className="hover:text-gray-300 transition py-0.5">{t("cookie_settings")}</Link>
           </div>
           <p>&copy; {new Date().getFullYear()} {t("dr_agri_ai__all_righ")}</p>
         </div>
@@ -133,10 +133,10 @@ const Footer = ({ className = '' }) => {
           <div>
             <h3 className="text-white text-xs sm:text-sm font-bold uppercase tracking-wider mb-3">{t("solutions")}</h3>
             <ul className="space-y-2 text-xs sm:text-sm">
-              <li><a href="#" className="hover:text-emerald-400 transition inline-block">{t("for_farmers")}</a></li>
-              <li><a href="/schemes" className="hover:text-emerald-400 transition inline-block">{t("for_warehouses")}</a></li>
+              <li><Link to="/dashboard" className="hover:text-emerald-400 transition inline-block">{t("for_farmers")}</Link></li>
+              <li><Link to="/inventory" className="hover:text-emerald-400 transition inline-block">{t("for_warehouses")}</Link></li>
               <li><Link to="/support" className="hover:text-emerald-400 transition inline-block">{t("support_helpdesk")}</Link></li>
-              <li><Link to="/dashboard" className="hover:text-emerald-400 transition inline-block">{t("government_schemes")}</Link></li>
+              <li><Link to="/schemes" className="hover:text-emerald-400 transition inline-block">{t("government_schemes")}</Link></li>
               <li><Link to="/consult" className="hover:text-emerald-400 transition inline-block">{t("call___consultation")}</Link></li>
             </ul>
           </div>
@@ -165,9 +165,9 @@ const Footer = ({ className = '' }) => {
         <div className="pt-6 border-t border-gray-800/80 flex flex-col sm:flex-row justify-between items-center gap-3 sm:gap-4 text-xs sm:text-sm text-gray-500">
           <p>&copy; {new Date().getFullYear()} {t("dr_agri_ai__all_righ")}</p>
           <div className="flex flex-wrap justify-center gap-6">
-            <a href="#" className="hover:text-gray-300 transition">{t("privacy_policy")}</a>
-            <a href="#" className="hover:text-gray-300 transition">{t("terms_of_service")}</a>
-            <a href="#" className="hover:text-gray-300 transition">{t("cookie_settings")}</a>
+            <Link to="/privacy" className="hover:text-gray-300 transition">{t("privacy_policy")}</Link>
+            <Link to="/terms" className="hover:text-gray-300 transition">{t("terms_of_service")}</Link>
+            <Link to="/settings/preferences" className="hover:text-gray-300 transition">{t("cookie_settings")}</Link>
           </div>
         </div>
       </div>

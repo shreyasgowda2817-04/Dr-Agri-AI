@@ -1,10 +1,18 @@
-import { useTranslation } from "react-i18next";
 import { useSelector } from 'react-redux';
 import { Navigate } from 'react-router-dom';
+import { normalizeUserRole } from '../../config/navigationConfig';
+
+const ROLE_HOME_ROUTES = {
+  DELIVERY_PARTNER: '/deliveries',
+  WAREHOUSE_MANAGER: '/admin/delivery-dashboard',
+  AGRONOMY_EXPERT: '/expert-dashboard',
+  ADVERTISER: '/advertiser',
+  ADMIN: '/admin/overview',
+  SUPER_ADMIN: '/admin/overview',
+};
 
 const RoleRoute = ({ allowedRoles, children }) => {
-  const { t } = useTranslation();
-  const { user, isRestoring, isInitializing, authLoading } = useSelector((state) => state.auth);
+  const { user, isRestoring, isInitializing, authLoading, hasResolvedInitialAuth } = useSelector((state) => state.auth);
 
   // Attempt fallback to cached user if state hasn't populated yet
   let effectiveUser = user;
@@ -12,10 +20,10 @@ const RoleRoute = ({ allowedRoles, children }) => {
     try {
       const stored = localStorage.getItem('user');
       if (stored) effectiveUser = JSON.parse(stored);
-    } catch (e) {}
+    } catch {}
   }
 
-  if (!effectiveUser && (isRestoring || isInitializing || authLoading)) {
+  if (!effectiveUser && !hasResolvedInitialAuth && (isRestoring || isInitializing || authLoading)) {
     return (
       <div className="flex h-[80vh] items-center justify-center">
         <div className="flex flex-col items-center gap-3">
@@ -30,7 +38,7 @@ const RoleRoute = ({ allowedRoles, children }) => {
     return <Navigate to="/login" replace />;
   }
 
-  const userRole = effectiveUser.role?.toUpperCase() || 'FARMER';
+  const userRole = normalizeUserRole(effectiveUser.role);
 
   // SUPER_ADMIN has access to everything
   if (userRole === 'SUPER_ADMIN') {
@@ -39,8 +47,7 @@ const RoleRoute = ({ allowedRoles, children }) => {
 
   // Check if user's role is in the allowedRoles array
   if (allowedRoles && !allowedRoles.includes(userRole)) {
-    // If not allowed, redirect to their default dashboard
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={ROLE_HOME_ROUTES[userRole] || '/dashboard'} replace />;
   }
 
   return children;

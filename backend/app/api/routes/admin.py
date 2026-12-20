@@ -1,106 +1,413 @@
-from fastapi import APIRouter, Depends, HTTPException
-from typing import List, Optional
+import inspect
+import uuid
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+from bson import ObjectId
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel, EmailStr, Field
+
 from app.api.dependencies import get_current_admin
-from app.models.user import UserResponse
+from app.core.config import settings
 from app.core.database import get_mongo_db
-from app.models.mongo_models import MongoProduct
-from pydantic import BaseModel
+from app.core.security import get_password_hash
+from app.models.mongo_models import MongoProduct, MongoUser, UserRole
+from app.models.user import UserResponse
 
 router = APIRouter()
 
-@router.get("/users", response_model=List[UserResponse])
-async def get_all_users(
-    current_admin: UserResponse = Depends(get_current_admin),
-    db = Depends(get_mongo_db)
+DEFAULT_PLATFORM_SETTINGS: Dict[str, Any] = {
+    "id": "global_platform_settings",
+    "site_name": "Dr Agri AI",
+    "support_email": "support@dragri.ai",
+    "support_phone": "+91-800-000-0000",
+    "maintenance_mode": False,
+    "free_scan_limit": 5,
+    "default_consultation_fee_inr": 199.0,
+    "enable_ai_scan": True,
+    "enable_consultations": True,
+    "enable_marketplace": True,
+    "announcements_banner": "",
+}
+
+
+async def record_admin_audit(
+    db,
+    current_admin: UserResponse,
+    action: str,
+    target_type: str,
+    target_id: str,
+    details: Optional[Dict[str, Any]] = None,
 ):
-    """
-    Fetch all users. Only accessible by Admins.
-    """
-    users = await db["users"].find().to_list(length=1000)
-    for u in users:
-        u["_id"] = str(u["_id"])
-        if "id" not in u:
-            u["id"] = u["_id"]
-    return users
+    """Persists an immutable admin audit trail record in MongoDB."""
+    doc = {
+        "id": str(uuid.uuid4()),
+        "admin_id": str(getattr(current_admin, "id", "")),
+        "admin_email": getattr(current_admin, "email", ""),
+        "admin_name": getattr(current_admin, "name", ""),
+        "action": action,
+        "target_type": target_type,
+        "target_id": str(target_id),
+        "details": details or {},
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    res = db["audit_logs"].insert_one(doc)
+    if inspect.isawaitable(res):
+        await res
+    return doc
+
+
+def _normalize_role_value(raw_role: Any) -> str:
+    role_str = str(getattr(raw_role, "value", raw_role) or "FARMER").strip().upper()
+    aliases = {
+        "EXPERT": UserRole.AGRONOMY_EXPERT.value,
+        "AGRONOMIST": UserRole.AGRONOMY_EXPERT.value,
+        "AGRONOMY_EXPERT": UserRole.AGRONOMY_EXPERT.value,
+        "SPECIALIST": UserRole.AGRONOMY_EXPERT.value,
+        "ADMIN": UserRole.ADMIN.value,
+        "ADMINISTRATOR": UserRole.ADMIN.value,
+        "SUPER_ADMIN": UserRole.SUPER_ADMIN.value,
+        "SUPERADMIN": UserRole.SUPER_ADMIN.value,
+        "FARMER": UserRole.FARMER.value,
+        "USER": UserRole.FARMER.value,
+        "DELIVERY_PARTNER": UserRole.DELIVERY_PARTNER.value,
+        "WAREHOUSE_MANAGER": UserRole.WAREHOUSE_MANAGER.value,
+        "NURSERY_MANAGER": UserRole.NURSERY_MANAGER.value,
+        "ADVERTISER": UserRole.ADVERTISER.value,
+    }
+    return aliases.get(role_str, role_str)
+
+
+def _valid_role_or_400(raw_role: str) -> str:
+    normalized = _normalize_role_value(raw_role)
+    valid_roles = {r.value for r in UserRole}
+    if normalized not in valid_roles:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid role '{raw_role}'. Must be one of: {sorted(valid_roles)}",
+        )
+    return normalized
+
+
+def _build_id_filter(doc_id: str) -> Dict[str, Any]:
+    candidates: List[Dict[str, Any]] = [{"id": doc_id}]
+    try:
+        candidates.append({"_id": ObjectId(doc_id)})
+    except Exception:
+        pass
+    return candidates[0] if len(candidates) == 1 else {"$or": candidates}
+
+
+async def _find_doc_by_id(collection, doc_id: str) -> Optional[dict]:
+    doc = await collection.find_one({"id": doc_id})
+    if not doc:
+        try:
+            doc = await collection.find_one({"_id": ObjectId(doc_id)})
+        except Exception:
+            doc = None
+    return doc
+
+
+def _serialize_admin_user(u: dict) -> dict:
+    """Safely normalizes Mongo user docs without failing on legacy schemas or leaking hashes."""
+    created_at = u.get("created_at")
+    if isinstance(created_at, datetime):
+        created_at = created_at.isoformat()
+    uid = str(u.get("id") or u.get("_id") or "")
+    role = _normalize_role_value(u.get("role", "FARMER"))
+    is_active = u.get("is_active")
+    if is_active is None:
+        is_active = True
+    is_verified = u.get("is_verified")
+    if is_verified is None:
+        is_verified = bool(u.get("expert_verified", True))
+    tier = u.get("tier") or "basic"
+    return {
+        "id": uid,
+        "_id": str(u.get("_id", uid)) if u.get("_id") is not None else uid,
+        "name": u.get("name") or "User",
+        "email": u.get("email"),
+        "role": role,
+        "tier": tier,
+        "is_active": bool(is_active),
+        "is_verified": bool(is_verified),
+        "is_premium": bool(u.get("is_premium", tier == "pro")),
+        "is_guest": bool(u.get("is_guest", False)),
+        "is_onboarded": bool(u.get("is_onboarded", False)),
+        "phone": u.get("phone"),
+        "location": u.get("location"),
+        "district": u.get("district"),
+        "village": u.get("village"),
+        "preferred_language": u.get("preferred_language") or "en-US",
+        "languages": u.get("languages"),
+        "avatar_url": u.get("avatar_url"),
+        "scan_count": int(u.get("scan_count") or 0),
+        "expert_profile": u.get("expert_profile") or {},
+        "created_at": created_at,
+    }
+
+
+async def _safe_count(collection, query: Optional[dict] = None) -> int:
+    try:
+        res = collection.count_documents(query or {})
+        if inspect.isawaitable(res):
+            return int(await res)
+        return int(res)
+    except Exception:
+        return 0
+
+
+async def _safe_find_list(collection, query: Optional[dict] = None, limit: int = 1000) -> List[dict]:
+    try:
+        cursor = collection.find(query or {})
+        to_list_res = cursor.to_list(length=limit)
+        if inspect.isawaitable(to_list_res):
+            rows = await to_list_res
+        else:
+            rows = to_list_res
+        return list(rows or [])
+    except Exception:
+        return []
+
+
+# ─── User Management Routes ──────────────────────────────────────────────────
+
+@router.get("/users")
+async def get_all_users(
+    search: Optional[str] = None,
+    role: Optional[str] = None,
+    status: Optional[str] = None,
+    limit: int = 1000,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Fetch all users with safe normalization and optional filtering. Admin only."""
+    capped_limit = max(1, min(int(limit) if isinstance(limit, int) else 1000, 2000))
+    users = await db["users"].find().to_list(length=capped_limit)
+    serialized = [_serialize_admin_user(u) for u in users]
+
+    if isinstance(role, str) and role.upper() != "ALL":
+        target_role = _normalize_role_value(role)
+        serialized = [u for u in serialized if u["role"] == target_role]
+
+    if isinstance(status, str) and status.lower() != "all":
+        want_active = status.lower() == "active"
+        serialized = [u for u in serialized if u["is_active"] is want_active]
+
+    if isinstance(search, str) and search.strip():
+        q = search.strip().lower()
+        serialized = [
+            u
+            for u in serialized
+            if q in (u.get("name") or "").lower()
+            or q in (u.get("email") or "").lower()
+            or q in (u.get("phone") or "").lower()
+            or q in (u.get("location") or "").lower()
+        ]
+
+    return serialized
+
+
+class AdminUserCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=80)
+    email: EmailStr
+    password: str = Field(..., min_length=6)
+    role: str = "FARMER"
+    languages: Optional[str] = "English, Hindi"
+    phone: Optional[str] = None
+    location: Optional[str] = None
+    title: Optional[str] = None
+    fee_per_consultation: float = 0.0
+    is_verified: bool = True
+
+
+@router.post("/users")
+async def create_user_by_admin(
+    payload: AdminUserCreate,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Admin creates a user with explicit role assignment (e.g. Expert, Admin, Partner)."""
+    normalized_email = payload.email.strip().lower()
+    existing = await db["users"].find_one({"email": normalized_email})
+    if existing:
+        raise HTTPException(status_code=400, detail="A user with this email already exists.")
+
+    assigned_role = _valid_role_or_400(payload.role)
+    new_user = MongoUser(
+        name=payload.name.strip(),
+        email=normalized_email,
+        phone=payload.phone.strip() if payload.phone else None,
+        location=payload.location.strip() if payload.location else None,
+        role=UserRole(assigned_role),
+        languages=payload.languages,
+        is_onboarded=True,
+        password_hash=get_password_hash(payload.password),
+        created_at=datetime.now(timezone.utc),
+    )
+    user_doc = new_user.model_dump()
+    user_doc["is_verified"] = payload.is_verified
+    if assigned_role == UserRole.AGRONOMY_EXPERT.value:
+        user_doc["expert_profile"] = {
+            "title": payload.title or "Senior Agronomy Specialist",
+            "fee_per_consultation": float(payload.fee_per_consultation or 0.0),
+            "is_available": True,
+        }
+
+    await db["users"].insert_one(user_doc)
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="CREATE_EXPERT" if assigned_role == UserRole.AGRONOMY_EXPERT.value else "CREATE_USER",
+        target_type="user",
+        target_id=user_doc["id"],
+        details={"email": normalized_email, "role": assigned_role},
+    )
+    return _serialize_admin_user(user_doc)
+
 
 class RoleUpdate(BaseModel):
     role: str
+
 
 class UserAdminUpdate(BaseModel):
     name: Optional[str] = None
     email: Optional[str] = None
     languages: Optional[str] = None
     is_active: Optional[bool] = None
+    is_verified: Optional[bool] = None
+    tier: Optional[str] = None
+    phone: Optional[str] = None
+    location: Optional[str] = None
+
 
 @router.put("/users/{user_id}/role")
 async def update_user_role(
     user_id: str,
     role_update: RoleUpdate,
     current_admin: UserResponse = Depends(get_current_admin),
-    db = Depends(get_mongo_db)
+    db=Depends(get_mongo_db),
 ):
-    """Admin updates a user's role."""
-    user = await db["users"].find_one({"id": user_id})
+    """Admin updates a user's role safely with audit trail."""
+    target_role = _valid_role_or_400(role_update.role)
+    user = await _find_doc_by_id(db["users"], user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    
+
+    resolved_id = str(user.get("id") or user.get("_id"))
+    if resolved_id == str(current_admin.id) and target_role not in (UserRole.ADMIN.value, UserRole.SUPER_ADMIN.value):
+        raise HTTPException(status_code=400, detail="Cannot remove your own Admin privileges.")
+
     await db["users"].update_one(
-        {"id": user_id},
-        {"$set": {"role": role_update.role}}
+        _build_id_filter(user_id),
+        {"$set": {"role": target_role}},
+    )
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="UPDATE_USER_ROLE",
+        target_type="user",
+        target_id=resolved_id,
+        details={"previous_role": _normalize_role_value(user.get("role")), "new_role": target_role},
     )
 
-    return {"message": "User role updated successfully", "new_role": role_update.role}
+    return {"message": "User role updated successfully", "new_role": target_role}
+
 
 @router.put("/users/{user_id}")
 async def update_user(
     user_id: str,
     update_data: UserAdminUpdate,
     current_admin: UserResponse = Depends(get_current_admin),
-    db = Depends(get_mongo_db)
+    db=Depends(get_mongo_db),
 ):
-    """Admin updates a user's details."""
+    """Admin updates a user's details, verification, or suspension status."""
     update_dict = update_data.model_dump(exclude_unset=True)
     if not update_dict:
         return {"message": "Nothing to update"}
-        
-    from bson import ObjectId
-    
-    # Try by id field
-    result = await db["users"].update_one({"id": user_id}, {"$set": update_dict})
-    if result.matched_count == 0:
-        # Try by _id field
-        try:
-            result = await db["users"].update_one({"_id": ObjectId(user_id)}, {"$set": update_dict})
-        except:
-            pass
-            
-    if result.matched_count == 0:
+
+    existing = await _find_doc_by_id(db["users"], user_id)
+    if not existing:
         raise HTTPException(status_code=404, detail="User not found")
-    return {"message": "User updated"}
+
+    resolved_id = str(existing.get("id") or existing.get("_id"))
+    if resolved_id == str(current_admin.id) and update_dict.get("is_active") is False:
+        raise HTTPException(status_code=400, detail="Cannot suspend your own active admin account.")
+
+    if "email" in update_dict and update_dict["email"]:
+        update_dict["email"] = update_dict["email"].strip().lower()
+
+    if "is_verified" in update_dict:
+        update_dict["expert_verified"] = bool(update_dict["is_verified"])
+
+    await db["users"].update_one(_build_id_filter(user_id), {"$set": update_dict})
+
+    if update_dict.get("is_active") is False:
+        try:
+            await db["refresh_tokens"].update_many(
+                {"user_id": resolved_id},
+                {"$set": {"revoked": True, "revoked_at": datetime.now(timezone.utc)}},
+            )
+        except Exception:
+            pass
+
+    action = "UPDATE_USER"
+    if "is_active" in update_dict:
+        action = "SUSPEND_USER" if update_dict["is_active"] is False else "ACTIVATE_USER"
+    elif "is_verified" in update_dict and _normalize_role_value(existing.get("role")) == UserRole.AGRONOMY_EXPERT.value:
+        action = "VERIFY_EXPERT" if update_dict["is_verified"] else "UNVERIFY_EXPERT"
+
+    await record_admin_audit(
+        db,
+        current_admin,
+        action=action,
+        target_type="user",
+        target_id=resolved_id,
+        details={"fields": sorted(update_dict.keys()), "changes": update_dict},
+    )
+
+    updated = await _find_doc_by_id(db["users"], user_id)
+    return _serialize_admin_user(updated) if updated else {"message": "User updated"}
+
 
 @router.delete("/users/{user_id}")
 async def delete_user(
     user_id: str,
     current_admin: UserResponse = Depends(get_current_admin),
-    db = Depends(get_mongo_db)
+    db=Depends(get_mongo_db),
 ):
-    """Admin deletes a user entirely."""
-    from bson import ObjectId
-    
-    # Try by id field
-    result = await db["users"].delete_one({"id": user_id})
-    if result.deleted_count == 0:
-        # Try by _id field
-        try:
-            result = await db["users"].delete_one({"_id": ObjectId(user_id)})
-        except:
-            pass
-            
+    """Admin deletes a user account and revokes active refresh tokens."""
+    existing = await _find_doc_by_id(db["users"], user_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    resolved_id = str(existing.get("id") or existing.get("_id"))
+    if resolved_id == str(current_admin.id):
+        raise HTTPException(status_code=400, detail="Cannot delete your own active admin account.")
+
+    result = await db["users"].delete_one(_build_id_filter(user_id))
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
+
+    try:
+        await db["refresh_tokens"].delete_many({"user_id": resolved_id})
+    except Exception:
+        pass
+
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="DELETE_USER",
+        target_type="user",
+        target_id=resolved_id,
+        details={"email": existing.get("email"), "role": existing.get("role")},
+    )
     return {"message": "User deleted"}
 
-# --- PRODUCT SCHEMAS ---
+
+# ─── Product Management Routes ───────────────────────────────────────────────
+
 class ProductCreate(BaseModel):
     name: str
     category: str
@@ -111,6 +418,7 @@ class ProductCreate(BaseModel):
     image_url: Optional[str] = None
     stock_quantity: int = 100
     discount_percentage: float = 0.0
+
 
 class ProductUpdate(BaseModel):
     name: Optional[str] = None
@@ -123,109 +431,1480 @@ class ProductUpdate(BaseModel):
     stock_quantity: Optional[int] = None
     discount_percentage: Optional[float] = None
 
+
 class BulkActionRequest(BaseModel):
     product_ids: List[str]
-    action: str # "delete" or "discount"
+    action: str  # "delete" or "discount"
     discount_percentage: Optional[float] = None
 
-# --- PRODUCT ROUTES ---
+
+@router.get("/products")
+async def get_admin_products(
+    search: Optional[str] = None,
+    category: Optional[str] = None,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Admin endpoint listing all marketplace catalog products."""
+    products = await db["products"].find().to_list(length=1000)
+    results = []
+    for p in products:
+        row = dict(p)
+        if "_id" in row:
+            row["_id"] = str(row["_id"])
+        if not row.get("id"):
+            row["id"] = row.get("_id", "")
+        row["price"] = float(row.get("price") or 0.0)
+        row["stock_quantity"] = int(row.get("stock_quantity") or 0)
+        row["discount_percentage"] = float(row.get("discount_percentage") or 0.0)
+        results.append(row)
+
+    if category and category.lower() != "all":
+        results = [r for r in results if (r.get("category") or "").lower() == category.lower()]
+    if search and search.strip():
+        q = search.strip().lower()
+        results = [
+            r
+            for r in results
+            if q in (r.get("name") or "").lower()
+            or q in (r.get("category") or "").lower()
+            or q in (r.get("description") or "").lower()
+        ]
+    return results
+
+
 @router.post("/products")
 async def create_product(
-    product: ProductCreate, 
+    product: ProductCreate,
     current_admin: UserResponse = Depends(get_current_admin),
-    db = Depends(get_mongo_db)
+    db=Depends(get_mongo_db),
 ):
     """Admin creates a new product in the marketplace."""
     new_product = MongoProduct(**product.model_dump())
     prod_dict = new_product.model_dump()
     await db["products"].insert_one(prod_dict)
-    prod_dict["_id"] = str(prod_dict["_id"])
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="CREATE_PRODUCT",
+        target_type="product",
+        target_id=prod_dict.get("id", ""),
+        details={"name": prod_dict.get("name"), "price": prod_dict.get("price")},
+    )
+    if "_id" in prod_dict:
+        prod_dict["_id"] = str(prod_dict["_id"])
     return prod_dict
+
 
 @router.put("/products/{product_id}")
 async def update_product(
     product_id: str,
     product_update: ProductUpdate,
     current_admin: UserResponse = Depends(get_current_admin),
-    db = Depends(get_mongo_db)
+    db=Depends(get_mongo_db),
 ):
     """Admin updates an existing product."""
-    product = await db["products"].find_one({"id": product_id})
+    product = await _find_doc_by_id(db["products"], product_id)
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
 
     update_data = product_update.model_dump(exclude_unset=True)
     if update_data:
-        await db["products"].update_one(
-            {"id": product_id},
-            {"$set": update_data}
+        await db["products"].update_one(_build_id_filter(product_id), {"$set": update_data})
+        await record_admin_audit(
+            db,
+            current_admin,
+            action="UPDATE_PRODUCT",
+            target_type="product",
+            target_id=str(product.get("id") or product_id),
+            details={"fields": sorted(update_data.keys()), "changes": update_data},
         )
 
-    updated_product = await db["products"].find_one({"id": product_id})
-    if updated_product:
+    updated_product = await _find_doc_by_id(db["products"], product_id)
+    if updated_product and "_id" in updated_product:
         updated_product["_id"] = str(updated_product["_id"])
     return updated_product
+
 
 @router.delete("/products/{product_id}")
 async def delete_product(
     product_id: str,
     current_admin: UserResponse = Depends(get_current_admin),
-    db = Depends(get_mongo_db)
+    db=Depends(get_mongo_db),
 ):
     """Admin deletes a product."""
-    result = await db["products"].delete_one({"id": product_id})
+    existing = await _find_doc_by_id(db["products"], product_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    result = await db["products"].delete_one(_build_id_filter(product_id))
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Product not found")
 
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="DELETE_PRODUCT",
+        target_type="product",
+        target_id=str(existing.get("id") or product_id),
+        details={"name": existing.get("name")},
+    )
     return {"message": "Product deleted successfully"}
+
 
 @router.post("/products/bulk")
 async def bulk_action_products(
     request: BulkActionRequest,
     current_admin: UserResponse = Depends(get_current_admin),
-    db = Depends(get_mongo_db)
+    db=Depends(get_mongo_db),
 ):
     """Admin performs a bulk action on multiple products."""
     if request.action == "delete":
         result = await db["products"].delete_many({"id": {"$in": request.product_ids}})
+        await record_admin_audit(
+            db,
+            current_admin,
+            action="BULK_DELETE_PRODUCTS",
+            target_type="product",
+            target_id=",".join(request.product_ids[:10]),
+            details={"count": result.deleted_count},
+        )
         return {"message": f"Successfully deleted {result.deleted_count} products"}
-        
-    elif request.action == "discount":
+
+    if request.action == "discount":
         if request.discount_percentage is None:
             raise HTTPException(status_code=400, detail="discount_percentage is required for discount action")
-            
+
         result = await db["products"].update_many(
             {"id": {"$in": request.product_ids}},
-            {"$set": {"discount_percentage": request.discount_percentage}}
+            {"$set": {"discount_percentage": request.discount_percentage}},
+        )
+        await record_admin_audit(
+            db,
+            current_admin,
+            action="BULK_DISCOUNT_PRODUCTS",
+            target_type="product",
+            target_id=",".join(request.product_ids[:10]),
+            details={"discount_percentage": request.discount_percentage, "count": result.modified_count},
         )
         return {"message": f"Successfully applied discount to {result.modified_count} products"}
-        
+
+    raise HTTPException(status_code=400, detail="Invalid action")
+
+
+# ─── Experts & Consultations Administration ──────────────────────────────────
+
+class ExpertCreateByAdmin(BaseModel):
+    name: str = Field(..., min_length=2, max_length=80)
+    email: EmailStr
+    password: str = Field(..., min_length=6)
+    languages: str = "English, Hindi, Kannada"
+    title: str = "Senior Agronomy Specialist"
+    fee_per_consultation: float = 0.0
+    specializations: List[str] = ["Crop Pathology", "Soil Science"]
+    is_verified: bool = True
+
+
+class ExpertVerifyUpdate(BaseModel):
+    is_verified: bool
+
+
+class ConsultationStatusUpdate(BaseModel):
+    status: str
+
+
+@router.get("/experts")
+async def get_admin_experts(
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Lists real registered agronomy experts (never injects synthetic profiles)."""
+    experts = await db["users"].find(
+        {"role": {"$in": ["AGRONOMY_EXPERT", "EXPERT", "agronomy_expert", "expert"]}}
+    ).to_list(length=500)
+
+    reviews = await _safe_find_list(db["reviews"], limit=1000)
+    review_ratings: Dict[str, List[float]] = {}
+    for rev in reviews:
+        eid = str(rev.get("expert_id") or "")
+        if eid and rev.get("rating") is not None:
+            review_ratings.setdefault(eid, []).append(float(rev["rating"]))
+
+    results = []
+    for e in experts:
+        normalized = _serialize_admin_user(e)
+        profile = normalized.get("expert_profile") or {}
+        ratings = review_ratings.get(normalized["id"], [])
+        avg_rating = round(sum(ratings) / len(ratings), 1) if ratings else 0.0
+        results.append(
+            {
+                **normalized,
+                "title": profile.get("title") or "Agronomy Expert",
+                "price": float(profile.get("fee_per_consultation") or 0.0),
+                "lang": normalized.get("languages") or "English",
+                "is_available": bool(profile.get("is_available", True)),
+                "rating": avg_rating,
+                "review_count": len(ratings),
+            }
+        )
+    return results
+
+
+@router.post("/experts")
+async def create_admin_expert(
+    payload: ExpertCreateByAdmin,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Admin registers a verified AGRONOMY_EXPERT account."""
+    normalized_email = payload.email.strip().lower()
+    existing = await db["users"].find_one({"email": normalized_email})
+    if existing:
+        raise HTTPException(status_code=400, detail="An account with this email already exists.")
+
+    new_user = MongoUser(
+        name=payload.name.strip(),
+        email=normalized_email,
+        role=UserRole.AGRONOMY_EXPERT,
+        languages=payload.languages,
+        is_onboarded=True,
+        password_hash=get_password_hash(payload.password),
+        created_at=datetime.now(timezone.utc),
+    )
+    user_doc = new_user.model_dump()
+    user_doc["is_verified"] = payload.is_verified
+    user_doc["expert_verified"] = payload.is_verified
+    user_doc["expert_profile"] = {
+        "title": payload.title,
+        "fee_per_consultation": float(payload.fee_per_consultation or 0.0),
+        "specializations": payload.specializations,
+        "is_available": True,
+    }
+    await db["users"].insert_one(user_doc)
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="CREATE_EXPERT",
+        target_type="user",
+        target_id=user_doc["id"],
+        details={"name": payload.name, "email": normalized_email, "is_verified": payload.is_verified},
+    )
+    serialized = _serialize_admin_user(user_doc)
+    return {
+        **serialized,
+        "title": payload.title,
+        "price": float(payload.fee_per_consultation or 0.0),
+        "lang": payload.languages,
+        "rating": 0.0,
+    }
+
+
+@router.patch("/experts/{expert_id}/verify")
+async def verify_admin_expert(
+    expert_id: str,
+    payload: ExpertVerifyUpdate,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Admin verifies or unverifies an agronomy expert."""
+    expert = await _find_doc_by_id(db["users"], expert_id)
+    if not expert:
+        raise HTTPException(status_code=404, detail="Expert not found")
+
+    await db["users"].update_one(
+        _build_id_filter(expert_id),
+        {"$set": {"is_verified": payload.is_verified, "expert_verified": payload.is_verified}},
+    )
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="VERIFY_EXPERT" if payload.is_verified else "UNVERIFY_EXPERT",
+        target_type="user",
+        target_id=str(expert.get("id") or expert_id),
+        details={"is_verified": payload.is_verified},
+    )
+    return {"id": str(expert.get("id") or expert_id), "is_verified": payload.is_verified}
+
+
+@router.get("/consultations")
+async def get_admin_consultations(
+    status: Optional[str] = None,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Lists all platform consultation calls and scheduled appointments."""
+    calls = await _safe_find_list(db["active_calls"], limit=300)
+    legacy = await _safe_find_list(db["consultations"], limit=300)
+    combined = []
+    seen_ids = set()
+
+    for row in calls + legacy:
+        item = dict(row)
+        cid = str(item.get("id") or item.get("_id") or "")
+        if cid in seen_ids:
+            continue
+        seen_ids.add(cid)
+        if "_id" in item:
+            item["_id"] = str(item["_id"])
+        item["id"] = cid
+        if isinstance(item.get("created_at"), datetime):
+            item["created_at"] = item["created_at"].isoformat()
+        combined.append(item)
+
+    combined.sort(key=lambda x: str(x.get("created_at") or x.get("scheduled_at") or ""), reverse=True)
+    if isinstance(status, str) and status.lower() != "all":
+        combined = [c for c in combined if str(c.get("status", "")).lower() == status.lower()]
+    return combined
+
+
+@router.patch("/consultations/{call_id}/status")
+async def update_admin_consultation_status(
+    call_id: str,
+    payload: ConsultationStatusUpdate,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Admin updates a consultation call or appointment status."""
+    allowed = {"pending", "active", "accepted", "completed", "cancelled", "scheduled"}
+    target_status = payload.status.strip().lower()
+    if target_status not in allowed:
+        raise HTTPException(status_code=400, detail=f"Invalid consultation status. Allowed: {sorted(allowed)}")
+
+    found = await _find_doc_by_id(db["active_calls"], call_id)
+    target_col = db["active_calls"]
+    if not found:
+        found = await _find_doc_by_id(db["consultations"], call_id)
+        target_col = db["consultations"]
+    if not found:
+        raise HTTPException(status_code=404, detail="Consultation record not found")
+
+    await target_col.update_one(
+        _build_id_filter(call_id),
+        {"$set": {"status": target_status, "updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="UPDATE_CONSULTATION_STATUS",
+        target_type="consultation",
+        target_id=call_id,
+        details={"previous_status": found.get("status"), "new_status": target_status},
+    )
+    return {"id": call_id, "status": target_status}
+
+
+# ─── Global Inventory & Logs Administration ──────────────────────────────────
+
+@router.get("/inventory")
+async def get_admin_global_inventory(
+    search: Optional[str] = None,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Admin view across all warehouse inventory items."""
+    items = await db["warehouse_items"].find().to_list(length=500)
+    results = []
+    for item in items:
+        stock = int(item.get("current_stock") or 0)
+        threshold = int(item.get("reorder_threshold") or 10)
+        row = {
+            "id": str(item.get("id") or item.get("_id") or ""),
+            "user_id": item.get("user_id"),
+            "name": item.get("product_name") or item.get("name") or "Item",
+            "category": item.get("category") or "General",
+            "stock": stock,
+            "threshold": threshold,
+            "zone": item.get("warehouse_zone") or "Default",
+            "status": "Low Stock" if stock <= threshold else "In Stock",
+            "price_per_unit": float(item.get("price_per_unit") or 0.0),
+        }
+        results.append(row)
+
+    if search and search.strip():
+        q = search.strip().lower()
+        results = [
+            r for r in results
+            if q in r["name"].lower() or q in r["category"].lower() or q in r["zone"].lower()
+        ]
+    return results
+
+
+@router.get("/inventory/logs")
+async def get_admin_inventory_logs(
+    action: Optional[str] = None,
+    limit: int = 200,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Lists platform-wide warehouse stock movements and order sale deductions."""
+    capped = max(1, min(int(limit) if isinstance(limit, int) else 200, 500))
+    query: Dict[str, Any] = {}
+    if isinstance(action, str) and action.upper() != "ALL":
+        query["action"] = action.upper()
+
+    logs = await db["inventory_logs"].find(query).sort("timestamp", -1).limit(capped).to_list(length=capped)
+    for row in logs:
+        if "_id" in row:
+            row["_id"] = str(row["_id"])
+        if isinstance(row.get("timestamp"), datetime):
+            row["timestamp"] = row["timestamp"].isoformat()
+    return logs
+
+
+# ─── FPO / B2B Inquiries Administration ──────────────────────────────────────
+
+class B2BInquiryStatusUpdate(BaseModel):
+    status: str
+
+
+@router.get("/b2b-inquiries")
+async def get_admin_b2b_inquiries(
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Lists FPO and institutional B2B buyer inquiries."""
+    rows = await _safe_find_list(db["b2b_inquiries"], limit=200)
+    for r in rows:
+        if "_id" in r:
+            r["_id"] = str(r["_id"])
+    rows.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+    return rows
+
+
+@router.patch("/b2b-inquiries/{inquiry_id}")
+async def update_b2b_inquiry_status(
+    inquiry_id: str,
+    payload: B2BInquiryStatusUpdate,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Moderates FPO / B2B inquiry status."""
+    inq = await _find_doc_by_id(db["b2b_inquiries"], inquiry_id)
+    if not inq:
+        raise HTTPException(status_code=404, detail="B2B inquiry not found")
+
+    new_status = payload.status.strip().lower()
+    await db["b2b_inquiries"].update_one(
+        _build_id_filter(inquiry_id),
+        {"$set": {"status": new_status, "updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="UPDATE_B2B_INQUIRY",
+        target_type="b2b_inquiry",
+        target_id=str(inq.get("id") or inquiry_id),
+        details={"previous_status": inq.get("status"), "new_status": new_status},
+    )
+    return {"id": str(inq.get("id") or inquiry_id), "status": new_status}
+
+
+# ─── Orders & Payments Administration ────────────────────────────────────────
+
+class OrderStatusUpdate(BaseModel):
+    status: str
+
+
+@router.get("/orders")
+async def get_admin_orders(
+    status: Optional[str] = None,
+    search: Optional[str] = None,
+    limit: int = 500,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Lists all platform orders and payments enriched with buyer details."""
+    capped = max(1, min(int(limit) if isinstance(limit, int) else 500, 1000))
+    orders = await db["orders"].find().sort("created_at", -1).limit(capped).to_list(length=capped)
+    users = await _safe_find_list(db["users"], limit=1000)
+    user_map = {str(u.get("id") or u.get("_id")): u for u in users}
+
+    results = []
+    for o in orders:
+        row = dict(o)
+        if "_id" in row:
+            row["_id"] = str(row["_id"])
+        row["id"] = str(row.get("id") or row.get("_id") or "")
+        if isinstance(row.get("created_at"), datetime):
+            row["created_at"] = row["created_at"].isoformat()
+        buyer = user_map.get(str(row.get("user_id") or ""))
+        row["user_name"] = buyer.get("name") if buyer else "Customer"
+        row["user_email"] = buyer.get("email") if buyer else ""
+        row["total_amount"] = float(row.get("total_amount") or 0.0)
+        results.append(row)
+
+    if isinstance(status, str) and status.lower() != "all":
+        results = [r for r in results if str(r.get("status") or "").lower() == status.lower()]
+    if isinstance(search, str) and search.strip():
+        q = search.strip().lower()
+        results = [
+            r
+            for r in results
+            if q in str(r.get("order_ref") or "").lower()
+            or q in str(r.get("user_name") or "").lower()
+            or q in str(r.get("user_email") or "").lower()
+            or q in str(r.get("razorpay_payment_id") or "").lower()
+        ]
+    return results
+
+
+@router.patch("/orders/{order_ref}/status")
+async def update_admin_order_status(
+    order_ref: str,
+    payload: OrderStatusUpdate,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Updates order status, syncs shipment status, and creates an audit log entry."""
+    allowed = {"pending", "processing", "shipped", "delivered", "completed", "cancelled"}
+    new_status = payload.status.strip().lower()
+    if new_status not in allowed:
+        raise HTTPException(status_code=400, detail=f"Invalid status. Allowed: {sorted(allowed)}")
+
+    order = await db["orders"].find_one({"order_ref": order_ref})
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    prev_status = order.get("status")
+    now = datetime.now(timezone.utc)
+    await db["orders"].update_one(
+        {"order_ref": order_ref},
+        {"$set": {"status": new_status, "updated_at": now.isoformat()}},
+    )
+    shipment_status_map = {
+        "processing": "Processing",
+        "shipped": "In Transit",
+        "delivered": "Delivered",
+        "completed": "Completed",
+        "cancelled": "Cancelled",
+    }
+    if new_status in shipment_status_map:
+        try:
+            await db["shipments"].update_one(
+                {"order_id": order.get("id")},
+                {"$set": {"status": shipment_status_map[new_status], "updated_at": now}},
+            )
+        except Exception:
+            pass
+
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="UPDATE_ORDER_STATUS",
+        target_type="order",
+        target_id=order_ref,
+        details={"previous_status": prev_status, "new_status": new_status},
+    )
+    return {"order_ref": order_ref, "status": new_status}
+
+
+class OrderRefundRequest(BaseModel):
+    reason: Optional[str] = "Admin processed refund"
+
+
+@router.post("/orders/{order_ref}/refund")
+async def admin_refund_order(
+    order_ref: str,
+    payload: OrderRefundRequest,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Initiates and audits a marketplace order refund. Never simulates Razorpay API refund success."""
+    order = await db["orders"].find_one({"order_ref": order_ref})
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    if order.get("status") == "refunded":
+        raise HTTPException(status_code=400, detail="Order is already refunded")
+
+    payment_method = str(order.get("payment_method", "")).lower()
+    razorpay_payment_id = order.get("razorpay_payment_id")
+
+    if payment_method == "cod" or not razorpay_payment_id:
+        new_status = "refunded_manual_pending" if payment_method != "cod" else "cancelled_cod"
+        gateway_note = "Recorded in ledger; settle manually outside automated Razorpay API."
+    elif not settings.RAZORPAY_KEY_ID or not settings.RAZORPAY_KEY_SECRET:
+        raise HTTPException(
+            status_code=503,
+            detail="Razorpay API credentials are required to trigger an automated gateway refund.",
+        )
     else:
-        raise HTTPException(status_code=400, detail="Invalid action")
+        import razorpay
+
+        client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
+        refund_resp = client.payment.refund(razorpay_payment_id, {"notes": {"reason": payload.reason or "Admin refund"}})
+        new_status = "refunded"
+        gateway_note = f"Razorpay refund ID: {refund_resp.get('id', 'created')}"
+
+    await db["orders"].update_one(
+        {"order_ref": order_ref},
+        {
+            "$set": {
+                "status": new_status,
+                "refund_reason": payload.reason,
+                "refund_updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+        },
+    )
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="ORDER_REFUND",
+        target_type="order",
+        target_id=order_ref,
+        details={"status": new_status, "reason": payload.reason},
+    )
+    return {"order_ref": order_ref, "status": new_status, "detail": gateway_note}
+
+
+# ─── AI Health, Analytics, Subscriptions, Errors & Settings ──────────────────
 
 @router.get("/ai-health")
-async def get_ai_health(
-    current_admin: UserResponse = Depends(get_current_admin)
-):
-    """
-    Returns AI model health, active cooldowns, fallbacks, and diagnostics.
-    Safe for admin inspection - secrets are never leaked.
-    """
+async def get_ai_health(current_admin: UserResponse = Depends(get_current_admin)):
+    """Returns AI model health, active cooldowns, fallbacks, and diagnostics without leaking secrets."""
     from app.services.gemini_service import model_health_tracker
-    from app.core.config import settings
+
     return {
         "status": "ok",
         "primaryModel": settings.GEMINI_PRIMARY_MODEL,
         "fallbackModels": settings.get_gemini_fallback_models(),
         "configuredModelChain": settings.get_gemini_model_chain(),
-        "diagnostics": model_health_tracker.get_diagnostics()
+        "diagnostics": model_health_tracker.get_diagnostics(),
     }
+
 
 @router.post("/ai-health/reset")
 async def reset_ai_health(
-    current_admin: UserResponse = Depends(get_current_admin)
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
 ):
     """Admin resets AI model health tracker and clears cooldown states."""
     from app.services.gemini_service import model_health_tracker
+
     model_health_tracker.reset_all()
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="RESET_AI_HEALTH",
+        target_type="ai_service",
+        target_id="gemini_model_chain",
+    )
     return {"message": "AI health tracker state reset successfully"}
+
+
+@router.post("/commodity/sync")
+async def trigger_admin_market_sync(
+    state: Optional[str] = None,
+    crop: Optional[str] = None,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Triggers paginated Agmarknet sync from data.gov.in and logs an admin audit entry."""
+    from app.services.forecasting import forecasting_service
+
+    result = await forecasting_service.sync_live_agmarknet_rates(
+        state=state,
+        commodity=crop,
+        limit=1000,
+        max_pages=200,
+        db=db,
+    )
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="SYNC_MARKET_DATA",
+        target_type="commodity_market",
+        target_id="agmarknet",
+        details={
+            "synced": result.get("synced", 0),
+            "pages_fetched": result.get("pages_fetched", 0),
+            "status": result.get("status"),
+            "live_api_configured": result.get("live_api_configured", False),
+        },
+    )
+    if not result.get("live_api_configured"):
+        return {
+            **result,
+            "config_warning": "DATA_GOV_API_KEY is not configured on the backend. Set DATA_GOV_API_KEY to enable live Agmarknet daily sync.",
+        }
+    return result
+
+
+@router.post("/commodity/import-csv")
+async def import_market_prices_csv(
+    file: UploadFile = File(...),
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Imports and validates a verified historical Agmarknet/APMC CSV dataset into MongoDB."""
+    from app.services.forecasting import forecasting_service
+
+    filename = str(file.filename or "")
+    if not filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Only .csv market datasets are supported.")
+
+    raw_bytes = await file.read()
+    if len(raw_bytes) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="CSV file exceeds 15 MB limit.")
+
+    try:
+        csv_text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        csv_text = raw_bytes.decode("latin-1", errors="ignore")
+
+    result = await forecasting_service.import_verified_csv(
+        csv_text,
+        source_label=f"Verified Historical CSV ({filename})",
+        db=db,
+    )
+    if result.get("imported", 0) == 0:
+        raise HTTPException(
+            status_code=400,
+            detail=(result.get("errors") or ["No valid commodity records found in CSV."])[0],
+        )
+
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="IMPORT_MARKET_CSV",
+        target_type="commodity_market",
+        target_id=filename,
+        details={"imported": result.get("imported"), "skipped": result.get("skipped")},
+    )
+    return result
+
+
+@router.get("/audit-logs")
+async def get_admin_audit_logs(
+    limit: int = 100,
+    action: Optional[str] = None,
+    target_type: Optional[str] = None,
+    search: Optional[str] = None,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Lists recent immutable administrative actions with actor, target, and timestamp."""
+    capped = max(1, min(int(limit) if isinstance(limit, int) else 100, 500))
+    query: Dict[str, Any] = {}
+    if isinstance(action, str) and action.upper() != "ALL":
+        query["action"] = action.upper()
+    if isinstance(target_type, str) and target_type.lower() != "all":
+        query["target_type"] = target_type
+
+    logs = await db["audit_logs"].find(query).sort("timestamp", -1).limit(capped).to_list(length=capped)
+    for row in logs:
+        if "_id" in row:
+            row["_id"] = str(row["_id"])
+        if isinstance(row.get("timestamp"), datetime):
+            row["timestamp"] = row["timestamp"].isoformat()
+
+    if isinstance(search, str) and search.strip():
+        q = search.strip().lower()
+        logs = [
+            row
+            for row in logs
+            if q in str(row.get("action") or "").lower()
+            or q in str(row.get("target_type") or "").lower()
+            or q in str(row.get("target_id") or "").lower()
+            or q in str(row.get("admin_name") or "").lower()
+            or q in str(row.get("admin_email") or "").lower()
+        ]
+    return logs
+
+
+def _parse_iso_dt(val: Any) -> Optional[datetime]:
+    if isinstance(val, datetime):
+        return val if val.tzinfo else val.replace(tzinfo=timezone.utc)
+    if isinstance(val, str) and val.strip():
+        try:
+            dt = datetime.fromisoformat(val.strip().replace("Z", "+00:00"))
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            if len(val) >= 10:
+                try:
+                    return datetime.fromisoformat(val[:10]).replace(tzinfo=timezone.utc)
+                except Exception:
+                    return None
+    return None
+
+
+def _in_cutoff(doc: Dict[str, Any], cutoff: Optional[datetime], fields: tuple = ("created_at", "timestamp")) -> bool:
+    if cutoff is None:
+        return True
+    for f in fields:
+        dt = _parse_iso_dt(doc.get(f))
+        if dt is not None:
+            return dt >= cutoff
+    return False
+
+
+@router.get("/analytics")
+async def get_admin_analytics(
+    days: Optional[int] = Query(default=None, ge=1, le=3650),
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Aggregates real database metrics across users, scans, consultations, orders, subscriptions, ads, AI usage, and support."""
+    days_val = days if isinstance(days, int) else None
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days_val) if days_val else None
+
+    all_users = await _safe_find_list(db["users"], limit=1000)
+    scoped_users = [u for u in all_users if _in_cutoff(u, cutoff, ("created_at",))] if cutoff else all_users
+    total_users = len(scoped_users) if (cutoff or len(all_users) > 0) else await _safe_count(db["users"], {})
+    active_farmers = sum(
+        1 for u in scoped_users
+        if _normalize_role_value(u.get("role", "FARMER")) == "FARMER" and u.get("is_active") is not False
+    )
+    verified_experts = sum(
+        1 for u in scoped_users
+        if _normalize_role_value(u.get("role", "")) == "AGRONOMY_EXPERT"
+        and u.get("is_active") is not False
+        and u.get("is_verified") is not False
+    )
+    active_premium_users = await _safe_count(db["users"], {"tier": "pro"})
+    active_subscriptions = await _safe_count(db["subscriptions"], {"status": "active"})
+    if active_subscriptions == 0 and active_premium_users > 0:
+        active_subscriptions = active_premium_users
+
+    all_scans = await _safe_find_list(db["disease_reports"], limit=1000)
+    scoped_scans = [s for s in all_scans if _in_cutoff(s, cutoff, ("created_at",))] if cutoff else all_scans
+    total_scans = len(scoped_scans) if (cutoff or len(all_scans) > 0) else await _safe_count(db["disease_reports"], {})
+    uncertain_scans = sum(1 for s in scoped_scans if s.get("is_uncertain") is True)
+    consultations_total = await _safe_count(db["consultations"], {})
+    active_calls_count = await _safe_count(db["active_calls"], {})
+    products_total = await _safe_count(db["products"], {})
+    pending_ads = await _safe_count(db["ads"], {"status": "pending"})
+    active_ads = await _safe_count(db["ads"], {"status": {"$in": ["approved", "active"]}})
+    open_tickets = await _safe_count(db["tickets"], {"status": {"$nin": ["RESOLVED", "CLOSED"]}})
+    error_logs_count = await _safe_count(db["error_logs"], {})
+    b2b_inquiries = await _safe_count(db["b2b_inquiries"], {})
+    ai_feedback_count = await _safe_count(db["ai_feedback"], {})
+
+    all_orders = await _safe_find_list(db["orders"], limit=1000)
+    orders = [o for o in all_orders if _in_cutoff(o, cutoff, ("created_at",))] if cutoff else all_orders
+    orders_total = len(orders)
+    orders_revenue = round(
+        sum(
+            float(o.get("total_amount") or 0)
+            for o in orders
+            if str(o.get("status", "")).lower() not in {"cancelled", "cancelled_cod", "refunded"}
+        ),
+        2,
+    )
+
+    user_map = {str(u.get("id") or u.get("_id")): u for u in all_users}
+
+    # Real chart series aggregations built strictly from DB records
+    role_counts = Counter(_normalize_role_value(u.get("role", "FARMER")) for u in scoped_users)
+    users_by_role = [{"role": k, "count": v} for k, v in role_counts.items()]
+
+    order_status_counts = Counter(str(o.get("status") or "pending").lower() for o in orders)
+    orders_by_status = [{"status": k, "count": v} for k, v in order_status_counts.items()]
+
+    disease_counts = Counter(
+        str(s.get("disease_name") or s.get("disease") or "Unspecified").replace("___", " ").strip()
+        for s in scoped_scans
+    )
+    scans_by_disease = [{"name": k, "count": v} for k, v in disease_counts.most_common(6)]
+
+    rev_by_day: Dict[str, float] = {}
+    for o in orders:
+        if str(o.get("status", "")).lower() in {"cancelled", "cancelled_cod", "refunded"}:
+            continue
+        dt = _parse_iso_dt(o.get("created_at"))
+        if dt:
+            day_label = dt.strftime("%Y-%m-%d")
+            rev_by_day[day_label] = round(rev_by_day.get(day_label, 0.0) + float(o.get("total_amount") or 0.0), 2)
+    chart_limit = min(max(days_val or 14, 7), 90)
+    revenue_by_day = [{"date": d, "revenue": rev_by_day[d]} for d in sorted(rev_by_day.keys())[-chart_limit:]]
+
+    signups_by_day: Dict[str, int] = {}
+    for u in scoped_users:
+        dt = _parse_iso_dt(u.get("created_at"))
+        if dt:
+            day_label = dt.strftime("%Y-%m-%d")
+            signups_by_day[day_label] = signups_by_day.get(day_label, 0) + 1
+    user_growth_by_day = [{"date": d, "users": signups_by_day[d]} for d in sorted(signups_by_day.keys())[-chart_limit:]]
+
+    # Recent orders (latest 8 from filtered set)
+    def _sort_dt(doc: Dict[str, Any]) -> str:
+        dt = _parse_iso_dt(doc.get("created_at"))
+        return dt.isoformat() if dt else ""
+
+    sorted_orders = sorted(orders, key=_sort_dt, reverse=True)[:8]
+    recent_orders: List[Dict[str, Any]] = []
+    for o in sorted_orders:
+        u = user_map.get(str(o.get("user_id") or ""))
+        dt = _parse_iso_dt(o.get("created_at"))
+        recent_orders.append({
+            "id": str(o.get("id") or o.get("_id") or ""),
+            "order_ref": o.get("order_ref") or str(o.get("id") or ""),
+            "buyer_name": (u or {}).get("name") or o.get("buyer_name") or "Customer",
+            "buyer_email": (u or {}).get("email") or "",
+            "total_amount": round(float(o.get("total_amount") or 0.0), 2),
+            "status": o.get("status") or "pending",
+            "payment_method": o.get("payment_method") or "online",
+            "created_at": dt.isoformat() if dt else None,
+        })
+
+    # Pending approvals aggregated strictly from real DB collections
+    pending_approvals: List[Dict[str, Any]] = []
+    for u in all_users:
+        norm_role = _normalize_role_value(u.get("role", ""))
+        if norm_role == "AGRONOMY_EXPERT" and u.get("is_verified") is False:
+            pending_approvals.append({
+                "type": "expert_verification",
+                "id": str(u.get("id") or u.get("_id") or ""),
+                "title": f"Expert verification: {u.get('name') or u.get('email')}",
+                "subtitle": u.get("email") or "Agronomy Specialist",
+                "tab": "experts",
+                "created_at": _sort_dt(u),
+            })
+
+    pending_ad_docs = await _safe_find_list(db["ads"], limit=50)
+    for ad in pending_ad_docs:
+        if str(ad.get("status") or "").lower() == "pending":
+            pending_approvals.append({
+                "type": "ad_approval",
+                "id": str(ad.get("id") or ad.get("_id") or ""),
+                "title": f"Ad review: {ad.get('title') or 'Sponsored Listing'}",
+                "subtitle": ad.get("sponsor_name") or ad.get("category") or "Advertisement",
+                "tab": "ads",
+                "created_at": _sort_dt(ad),
+            })
+
+    ticket_docs = await _safe_find_list(db["tickets"], limit=50)
+    for tk in ticket_docs:
+        if str(tk.get("status") or "").upper() not in {"RESOLVED", "CLOSED"}:
+            pending_approvals.append({
+                "type": "support_ticket",
+                "id": str(tk.get("id") or tk.get("_id") or ""),
+                "title": f"Ticket: {tk.get('subject') or tk.get('title') or 'Support Request'}",
+                "subtitle": tk.get("priority") or tk.get("status") or "OPEN",
+                "tab": "tickets",
+                "created_at": _sort_dt(tk),
+            })
+
+    audit_docs = await _safe_find_list(db["audit_logs"], limit=8)
+    recent_activities: List[Dict[str, Any]] = []
+    for log in sorted(audit_docs, key=lambda d: str(d.get("created_at") or d.get("timestamp") or ""), reverse=True)[:8]:
+        recent_activities.append({
+            "id": str(log.get("id") or log.get("_id") or ""),
+            "action": log.get("action") or "ADMIN_ACTION",
+            "target_type": log.get("target_type") or "system",
+            "target_id": log.get("target_id") or "",
+            "admin_email": log.get("admin_email") or "admin",
+            "created_at": log.get("created_at") or log.get("timestamp"),
+        })
+
+    from app.services.gemini_service import model_health_tracker
+    from app.services.forecasting import forecasting_service
+
+    diagnostics = model_health_tracker.get_diagnostics() or {}
+    models_diag = diagnostics.get("models") or {}
+    runtime_requests = sum(int(m.get("total_requests", 0)) for m in models_diag.values() if isinstance(m, dict))
+    runtime_successes = sum(int(m.get("total_successes", 0)) for m in models_diag.values() if isinstance(m, dict))
+
+    data_gov_configured = bool((getattr(settings, "DATA_GOV_API_KEY", None) or "").strip())
+    agmarknet_monitoring = {
+        "data_gov_api_configured": data_gov_configured,
+        "resource_id": getattr(settings, "DATA_GOV_AGMARKNET_RESOURCE_ID", "9ef84268-d588-465a-a308-a864a43d0070"),
+        "status": "idle" if data_gov_configured else "unconfigured",
+        "last_sync_attempt_at": None,
+        "last_successful_sync_at": None,
+        "records_synced": 0,
+        "last_error": None,
+        "config_warning": (
+            None
+            if data_gov_configured
+            else "Set DATA_GOV_API_KEY on the backend to enable live Agmarknet daily sync."
+        ),
+        "counts": {},
+    }
+    try:
+        sync_stat = await forecasting_service.get_sync_status(db=db)
+        mkt_catalog = await forecasting_service.get_dynamic_catalog(db=db)
+        agmarknet_monitoring.update({
+            "data_gov_api_configured": sync_stat.get("live_api_configured", data_gov_configured),
+            "resource_id": sync_stat.get("resource_id") or agmarknet_monitoring["resource_id"],
+            "status": sync_stat.get("status") or agmarknet_monitoring["status"],
+            "last_sync_attempt_at": sync_stat.get("last_sync_attempt_at"),
+            "last_successful_sync_at": sync_stat.get("last_successful_sync_at"),
+            "records_synced": sync_stat.get("records_synced", 0),
+            "last_error": sync_stat.get("last_error"),
+            "sync_logs": sync_stat.get("sync_logs", []),
+            "counts": mkt_catalog.get("counts", {}),
+        })
+    except Exception:
+        pass
+
+    return {
+        "days_filter": days_val,
+        "total_users": total_users,
+        "active_farmers": active_farmers,
+        "verified_experts": verified_experts,
+        "active_premium_users": active_premium_users,
+        "active_subscriptions": active_subscriptions,
+        "total_scans": total_scans,
+        "uncertain_scans": uncertain_scans,
+        "consultations_total": consultations_total + active_calls_count,
+        "products_total": products_total,
+        "orders_total": orders_total,
+        "orders_revenue_inr": orders_revenue,
+        "pending_ads": pending_ads,
+        "active_ads": active_ads,
+        "open_tickets": open_tickets,
+        "pending_tickets": open_tickets,
+        "error_logs_count": error_logs_count,
+        "b2b_inquiries": b2b_inquiries,
+        "recent_orders": recent_orders,
+        "pending_approvals": pending_approvals[:12],
+        "recent_activities": recent_activities,
+        "system_health": {
+            "database": "connected",
+            "ai_runtime_requests": runtime_requests,
+            "ai_runtime_successes": runtime_successes,
+            "error_logs_count": error_logs_count,
+            "gemini_configured": bool(settings.GEMINI_API_KEY),
+            "data_gov_api_configured": data_gov_configured,
+        },
+        "agmarknet_monitoring": agmarknet_monitoring,
+        "ai_api_usage": {
+            "total_persisted_scans": total_scans,
+            "uncertain_scans": uncertain_scans,
+            "ai_feedback_entries": ai_feedback_count,
+            "runtime_model_requests": runtime_requests,
+            "runtime_model_successes": runtime_successes,
+        },
+        "ai_diagnostics": diagnostics,
+        "charts": {
+            "users_by_role": users_by_role,
+            "orders_by_status": orders_by_status,
+            "scans_by_disease": scans_by_disease,
+            "revenue_by_day": revenue_by_day,
+            "user_growth_by_day": user_growth_by_day,
+        },
+    }
+
+
+class SubscriptionAdminUpdate(BaseModel):
+    status: Optional[str] = None
+    extend_days: Optional[int] = Field(default=None, ge=1, le=3650)
+
+
+@router.get("/subscriptions")
+async def get_admin_subscriptions(
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Returns subscription records and upcoming expiry status calculated from real database records."""
+    subs = await db["subscriptions"].find().sort("created_at", -1).limit(200).to_list(length=200)
+    users = await _safe_find_list(db["users"], limit=1000)
+    user_map = {str(u.get("id") or u.get("_id")): u for u in users}
+
+    now = datetime.now(timezone.utc)
+    expiring_threshold = now + timedelta(days=7)
+    expiring_soon_count = 0
+    results = []
+    for sub in subs:
+        row = dict(sub)
+        if "_id" in row:
+            row["_id"] = str(row["_id"])
+        row["id"] = str(row.get("id") or row.get("_id") or "")
+        u = user_map.get(str(row.get("user_id") or ""))
+        if u and not row.get("user_email"):
+            row["user_email"] = u.get("email")
+        if u and not row.get("user_name"):
+            row["user_name"] = u.get("name")
+
+        end_dt = row.get("end_date")
+        if isinstance(end_dt, str):
+            try:
+                end_dt = datetime.fromisoformat(end_dt.replace("Z", "+00:00"))
+            except Exception:
+                end_dt = None
+        if isinstance(end_dt, datetime) and end_dt.tzinfo is None:
+            end_dt = end_dt.replace(tzinfo=timezone.utc)
+        expiring_soon = bool(
+            isinstance(end_dt, datetime)
+            and row.get("status") in ("active", "cancelled")
+            and now < end_dt <= expiring_threshold
+        )
+        if expiring_soon:
+            expiring_soon_count += 1
+        row["expiring_soon"] = expiring_soon
+        if isinstance(row.get("end_date"), datetime):
+            row["end_date"] = row["end_date"].isoformat()
+        if isinstance(row.get("start_date"), datetime):
+            row["start_date"] = row["start_date"].isoformat()
+        results.append(row)
+
+    return {
+        "total": len(results),
+        "expiring_soon_count": expiring_soon_count,
+        "subscriptions": results,
+    }
+
+
+@router.patch("/subscriptions/{sub_id}")
+async def update_admin_subscription(
+    sub_id: str,
+    payload: SubscriptionAdminUpdate,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Admin updates subscription status or extends active duration with audit trail."""
+    sub = await _find_doc_by_id(db["subscriptions"], sub_id)
+    if not sub:
+        raise HTTPException(status_code=404, detail="Subscription record not found")
+
+    update_fields: Dict[str, Any] = {}
+    if payload.status:
+        norm_status = payload.status.strip().lower()
+        if norm_status not in {"active", "cancelled", "expired"}:
+            raise HTTPException(status_code=400, detail="Invalid subscription status.")
+        update_fields["status"] = norm_status
+
+    if payload.extend_days:
+        now = datetime.now(timezone.utc)
+        current_end = sub.get("end_date")
+        if isinstance(current_end, str):
+            try:
+                current_end = datetime.fromisoformat(current_end.replace("Z", "+00:00"))
+            except Exception:
+                current_end = now
+        if not isinstance(current_end, datetime):
+            current_end = now
+        if current_end.tzinfo is None:
+            current_end = current_end.replace(tzinfo=timezone.utc)
+        base_dt = max(now, current_end)
+        update_fields["end_date"] = base_dt + timedelta(days=payload.extend_days)
+
+    if not update_fields:
+        return {"message": "Nothing to update"}
+
+    update_fields["updated_at"] = datetime.now(timezone.utc)
+    await db["subscriptions"].update_one(_build_id_filter(sub_id), {"$set": update_fields})
+
+    user_id = str(sub.get("user_id") or "")
+    if user_id and "status" in update_fields:
+        new_tier = "pro" if update_fields["status"] == "active" else "basic"
+        await db["users"].update_one(_build_id_filter(user_id), {"$set": {"tier": new_tier}})
+
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="UPDATE_SUBSCRIPTION",
+        target_type="subscription",
+        target_id=str(sub.get("id") or sub_id),
+        details={"previous_status": sub.get("status"), **{k: str(v) for k, v in update_fields.items()}},
+    )
+    return {"id": str(sub.get("id") or sub_id), **{k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in update_fields.items()}}
+
+
+@router.get("/error-logs")
+async def get_admin_error_logs(
+    limit: int = 100,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Lists persisted backend error events captured by error monitoring."""
+    capped = max(1, min(int(limit) if isinstance(limit, int) else 100, 300))
+    logs = await db["error_logs"].find().sort("timestamp", -1).limit(capped).to_list(length=capped)
+    for item in logs:
+        if "_id" in item:
+            item["_id"] = str(item["_id"])
+    return logs
+
+
+@router.post("/error-logs/{error_id}/resolve")
+async def resolve_error_log(
+    error_id: str,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Marks a logged backend incident as acknowledged/resolved and writes audit log."""
+    existing = await _find_doc_by_id(db["error_logs"], error_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Error log record not found")
+
+    await db["error_logs"].update_one(
+        _build_id_filter(error_id),
+        {"$set": {"resolved": True, "resolved_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="RESOLVE_ERROR_LOG",
+        target_type="error_log",
+        target_id=error_id,
+    )
+    return {"id": error_id, "resolved": True}
+
+
+# ─── System Settings Administration ──────────────────────────────────────────
+
+class PlatformSettingsUpdate(BaseModel):
+    site_name: Optional[str] = Field(default=None, min_length=2, max_length=80)
+    support_email: Optional[str] = None
+    support_phone: Optional[str] = None
+    maintenance_mode: Optional[bool] = None
+    free_scan_limit: Optional[int] = Field(default=None, ge=1, le=500)
+    default_consultation_fee_inr: Optional[float] = Field(default=None, ge=0.0, le=50000.0)
+    enable_ai_scan: Optional[bool] = None
+    enable_consultations: Optional[bool] = None
+    enable_marketplace: Optional[bool] = None
+    announcements_banner: Optional[str] = Field(default=None, max_length=300)
+
+
+@router.get("/settings")
+async def get_admin_system_settings(
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Returns persisted platform settings plus non-secret external service readiness."""
+    stored = await db["platform_settings"].find_one({"id": "global_platform_settings"})
+    merged = {**DEFAULT_PLATFORM_SETTINGS}
+    if stored:
+        stored_clean = dict(stored)
+        stored_clean.pop("_id", None)
+        merged.update(stored_clean)
+
+    merged["environment"] = settings.ENVIRONMENT
+    merged["integrations"] = {
+        "gemini_ai_configured": bool(settings.GEMINI_API_KEY),
+        "openweather_configured": bool(settings.OPENWEATHERMAP_API_KEY),
+        "razorpay_configured": bool(settings.RAZORPAY_KEY_ID and settings.RAZORPAY_KEY_SECRET),
+        "cloudinary_configured": bool(settings.CLOUDINARY_CLOUD_NAME and settings.CLOUDINARY_API_KEY),
+        "google_oauth_configured": bool(settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET),
+        "twilio_sms_configured": bool(settings.TWILIO_ACCOUNT_SID and settings.TWILIO_AUTH_TOKEN),
+        "smtp_configured": bool(settings.EMAIL_USER and settings.EMAIL_PASS),
+    }
+    return merged
+
+
+@router.put("/settings")
+async def update_admin_system_settings(
+    payload: PlatformSettingsUpdate,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Updates persisted platform settings in MongoDB and logs an audit entry."""
+    updates = payload.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="No settings fields provided.")
+
+    updates["id"] = "global_platform_settings"
+    updates["updated_at"] = datetime.now(timezone.utc).isoformat()
+    updates["updated_by"] = getattr(current_admin, "email", str(current_admin.id))
+
+    await db["platform_settings"].update_one(
+        {"id": "global_platform_settings"},
+        {"$set": updates},
+        upsert=True,
+    )
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="UPDATE_SYSTEM_SETTINGS",
+        target_type="platform_settings",
+        target_id="global_platform_settings",
+        details={"updated_fields": sorted(k for k in updates.keys() if k not in {"id", "updated_at", "updated_by"})},
+    )
+    return await get_admin_system_settings(current_admin=current_admin, db=db)
+
+
+# ─── Agriculture Disease Scans, Deliveries & Feedback ────────────────────────
+
+@router.get("/disease-scans")
+async def get_admin_disease_scans(
+    search: Optional[str] = None,
+    severity: Optional[str] = None,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Lists persisted crop disease diagnostic scans across all farmers."""
+    scans = await _safe_find_list(db["disease_reports"], limit=300)
+    users = await _safe_find_list(db["users"], limit=1000)
+    user_map = {str(u.get("id") or u.get("_id")): u for u in users}
+
+    results: List[Dict[str, Any]] = []
+    for s in scans:
+        row = dict(s)
+        if "_id" in row:
+            row["_id"] = str(row["_id"])
+        row["id"] = str(row.get("id") or row.get("_id") or "")
+        u = user_map.get(str(row.get("user_id") or ""))
+        row["farmer_name"] = (u or {}).get("name") or row.get("farmer_name") or "Farmer"
+        row["farmer_email"] = (u or {}).get("email") or ""
+        dt = _parse_iso_dt(row.get("created_at"))
+        if dt:
+            row["created_at"] = dt.isoformat()
+        results.append(row)
+
+    results.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+
+    if search and search.strip():
+        q = search.strip().lower()
+        results = [
+            r for r in results
+            if q in str(r.get("disease_name") or r.get("disease") or "").lower()
+            or q in str(r.get("crop_name") or r.get("crop") or "").lower()
+            or q in str(r.get("farmer_name") or "").lower()
+            or q in str(r.get("farmer_email") or "").lower()
+        ]
+    if severity and severity.strip().lower() != "all":
+        sev = severity.strip().lower()
+        results = [r for r in results if str(r.get("severity") or "").lower() == sev]
+
+    return results
+
+
+class AssignDeliveryPayload(BaseModel):
+    driver_id: str
+    status: Optional[str] = None
+
+
+@router.get("/deliveries")
+async def get_admin_deliveries(
+    status: Optional[str] = None,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Returns all shipments enriched with order, customer, and assigned delivery partner details."""
+    shipments = await _safe_find_list(db["shipments"], limit=500)
+    orders = await _safe_find_list(db["orders"], limit=1000)
+    users = await _safe_find_list(db["users"], limit=1000)
+
+    order_map = {str(o.get("id") or o.get("_id")): o for o in orders}
+    user_map = {str(u.get("id") or u.get("_id")): u for u in users}
+
+    drivers = [
+        {
+            "id": str(u.get("id") or u.get("_id")),
+            "name": u.get("name") or u.get("email"),
+            "email": u.get("email"),
+            "phone": u.get("phone"),
+            "is_active": u.get("is_active") is not False,
+        }
+        for u in users
+        if _normalize_role_value(u.get("role", "")) == "DELIVERY_PARTNER"
+    ]
+
+    deliveries: List[Dict[str, Any]] = []
+    for sh in shipments:
+        order = order_map.get(str(sh.get("order_id") or ""))
+        customer = user_map.get(str((order or {}).get("user_id") or ""))
+        driver = user_map.get(str(sh.get("driver_id") or ""))
+        updated_dt = _parse_iso_dt(sh.get("updated_at") or sh.get("delivered_at"))
+        created_dt = _parse_iso_dt((order or {}).get("created_at") or sh.get("assigned_at"))
+        deliveries.append({
+            "id": str(sh.get("id") or sh.get("_id") or sh.get("order_id") or ""),
+            "order_id": str(sh.get("order_id") or ""),
+            "order_ref": (order or {}).get("order_ref") or str(sh.get("order_id") or ""),
+            "status": sh.get("status") or "Pending",
+            "driver_id": sh.get("driver_id"),
+            "driver_name": (driver or {}).get("name") or None,
+            "customer_name": (customer or {}).get("name") or "Customer",
+            "customer_phone": (customer or {}).get("phone"),
+            "shipping_address": (order or {}).get("shipping_address") or "",
+            "total_amount": round(float((order or {}).get("total_amount") or 0.0), 2),
+            "carrier": sh.get("carrier"),
+            "tracking_number": sh.get("tracking_number"),
+            "issue_reason": sh.get("issue_reason"),
+            "issue_notes": sh.get("issue_notes"),
+            "created_at": created_dt.isoformat() if created_dt else None,
+            "updated_at": updated_dt.isoformat() if updated_dt else None,
+        })
+
+    deliveries.sort(key=lambda d: str(d.get("updated_at") or d.get("created_at") or ""), reverse=True)
+    if status and status.strip().lower() != "all":
+        target = status.strip().lower()
+        deliveries = [d for d in deliveries if str(d.get("status") or "").lower() == target]
+
+    return {"deliveries": deliveries, "drivers": drivers}
+
+
+@router.patch("/deliveries/{order_id}/assign")
+async def assign_delivery_driver(
+    order_id: str,
+    payload: AssignDeliveryPayload,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Assigns a delivery partner to a shipment/order and writes an immutable admin audit entry."""
+    driver = await _find_doc_by_id(db["users"], payload.driver_id)
+    if not driver or _normalize_role_value(driver.get("role", "")) != "DELIVERY_PARTNER":
+        raise HTTPException(status_code=400, detail="Valid DELIVERY_PARTNER account is required.")
+
+    shipment = await db["shipments"].find_one({"$or": [{"order_id": order_id}, {"id": order_id}]})
+    if not shipment:
+        raise HTTPException(status_code=404, detail="Shipment not found for this order.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    updates: Dict[str, Any] = {
+        "driver_id": str(driver.get("id") or driver.get("_id")),
+        "assigned_at": now_iso,
+        "assigned_by": str(current_admin.id),
+        "updated_at": datetime.now(timezone.utc),
+    }
+    if payload.status:
+        updates["status"] = payload.status
+
+    await db["shipments"].update_one({"_id": shipment["_id"]}, {"$set": updates})
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="ASSIGN_DELIVERY",
+        target_type="shipment",
+        target_id=str(shipment.get("order_id") or order_id),
+        details={"driver_id": updates["driver_id"], "driver_name": driver.get("name"), "status": updates.get("status", shipment.get("status"))},
+    )
+    return {"message": "Delivery partner assigned", "order_id": shipment.get("order_id"), "driver_id": updates["driver_id"], "driver_name": driver.get("name")}
+
+
+@router.get("/feedback")
+async def get_admin_feedback(
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Aggregates real farmer AI scan feedback and consultation ratings from MongoDB."""
+    ai_fb = await _safe_find_list(db["ai_feedback"], limit=200)
+    consultations = await _safe_find_list(db["consultations"], limit=200)
+    users = await _safe_find_list(db["users"], limit=1000)
+    user_map = {str(u.get("id") or u.get("_id")): u for u in users}
+
+    items: List[Dict[str, Any]] = []
+    for f in ai_fb:
+        u = user_map.get(str(f.get("user_id") or ""))
+        dt = _parse_iso_dt(f.get("created_at") or f.get("timestamp"))
+        items.append({
+            "id": str(f.get("id") or f.get("_id") or ""),
+            "source": "ai_scan",
+            "user_name": (u or {}).get("name") or f.get("user_name") or "Farmer",
+            "user_email": (u or {}).get("email") or "",
+            "rating": f.get("rating") or (5 if f.get("is_helpful") else 2 if f.get("is_helpful") is False else None),
+            "helpful": f.get("is_helpful"),
+            "comment": f.get("comment") or f.get("feedback") or f.get("reason") or "",
+            "context": f.get("disease_name") or f.get("scan_id") or "Disease Diagnosis",
+            "created_at": dt.isoformat() if dt else None,
+        })
+
+    for c in consultations:
+        if c.get("rating") is not None or c.get("review"):
+            u = user_map.get(str(c.get("user_id") or c.get("farmer_id") or ""))
+            dt = _parse_iso_dt(c.get("updated_at") or c.get("created_at"))
+            items.append({
+                "id": str(c.get("id") or c.get("_id") or ""),
+                "source": "consultation",
+                "user_name": (u or {}).get("name") or c.get("farmer_name") or "Farmer",
+                "user_email": (u or {}).get("email") or "",
+                "rating": c.get("rating"),
+                "helpful": (c.get("rating") or 0) >= 4 if c.get("rating") is not None else None,
+                "comment": c.get("review") or c.get("feedback") or "",
+                "context": f"Expert Consultation ({c.get('status') or 'Completed'})",
+                "created_at": dt.isoformat() if dt else None,
+            })
+
+    items.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+    return items

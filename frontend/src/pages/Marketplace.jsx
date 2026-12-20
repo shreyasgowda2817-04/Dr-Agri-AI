@@ -4,11 +4,11 @@ import { addItem, openCart } from '../store/slices/cartSlice';
 import api from '../services/api';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import {
   ShoppingCart, Search, Star, Heart, X, Package,
   Handshake, TrendingUp, Plus, Tag, ChevronDown, CheckCircle,
-  Leaf, Zap, Truck, ShieldCheck, ClipboardList, Navigation, FileText
+  Leaf, Zap, Truck, ShieldCheck, ClipboardList, Navigation, FileText, Scale, MapPin
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import SponsoredAds from '../components/ads/SponsoredAds';
@@ -43,15 +43,47 @@ const Marketplace = () => {
   
 
   const location = useLocation();
-  const [activeTab, setActiveTab] = useState(location.state?.tab || 'supplies');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const validMarketTabs = ['supplies', 'wholesale', 'wishlist', 'orders'];
+  const urlTab = searchParams.get('tab');
+  const [activeTab, setActiveTabState] = useState(
+    validMarketTabs.includes(urlTab)
+      ? urlTab
+      : validMarketTabs.includes(location.state?.tab)
+      ? location.state.tab
+      : 'supplies'
+  );
+
+  useEffect(() => {
+    if (urlTab && validMarketTabs.includes(urlTab)) {
+      setActiveTabState(urlTab);
+    }
+  }, [urlTab]);
+
+  const setActiveTab = (tabId) => {
+    const normalized = validMarketTabs.includes(tabId) ? tabId : 'supplies';
+    setActiveTabState(normalized);
+    const nextParams = new URLSearchParams(searchParams);
+    if (normalized === 'supplies') {
+      nextParams.delete('tab');
+    } else {
+      nextParams.set('tab', normalized);
+    }
+    setSearchParams(nextParams);
+  };
   const [supplies, setSupplies] = useState([]);
   const [listings, setListings] = useState([]);
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');
+  const [cropFilter, setCropFilter] = useState('all');
   const [sort, setSort] = useState('default');
   const [wishlist, setWishlist] = useState(() => JSON.parse(localStorage.getItem('agrivision_wishlist') || '[]'));
+  const [compareIds, setCompareIds] = useState([]);
+  const [showCompareModal, setShowCompareModal] = useState(false);
+  const [deliveryAddress, setDeliveryAddress] = useState(() => localStorage.getItem('dr_agri_delivery_address') || '');
+  const [cancellingOrderRef, setCancellingOrderRef] = useState(null);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [couponCode, setCouponCode] = useState('');
   const [couponApplied, setCouponApplied] = useState(false);
@@ -66,6 +98,8 @@ const Marketplace = () => {
   const [activeModalTab, setActiveModalTab] = useState('overview');
   const [purchaseMode, setPurchaseMode] = useState('onetime');
   const user = useSelector((state) => state.auth.user);
+  const cartItems = useSelector((state) => state.cart.items || []);
+  const cartCount = cartItems.reduce((sum, item) => sum + (item.quantity || 1), 0);
   const [wholesaleView, setWholesaleView] = useState('market');
   const [activeBids, setActiveBids] = useState([]);
   const [showBidsModal, setShowBidsModal] = useState(false);
@@ -87,9 +121,11 @@ const Marketplace = () => {
 
     setLoading(true);
     try {
-      if (activeTab === 'supplies') {
-        const res = await api.get('/marketplace/supplies');
-        setSupplies(res.data);
+      if (activeTab === 'supplies' || activeTab === 'wishlist') {
+        if (activeTab === 'supplies' || supplies.length === 0) {
+          const res = await api.get('/marketplace/supplies');
+          setSupplies(res.data);
+        }
       } else if (activeTab === 'wholesale') {
         const res = await api.get('/marketplace/listings');
         setListings(res.data);
@@ -183,6 +219,14 @@ const Marketplace = () => {
   const filtered = useMemo(() => {
     let list = [...supplies];
     if (category !== 'all') list = list.filter(p => p.category === category);
+    if (cropFilter !== 'all') {
+      const cf = cropFilter.toLowerCase();
+      list = list.filter(p =>
+        (p.target_crops || []).some(tc => tc.toLowerCase().includes(cf)) ||
+        p.description?.toLowerCase().includes(cf) ||
+        p.name?.toLowerCase().includes(cf)
+      );
+    }
     if (search) list = list.filter(p =>
       p.name?.toLowerCase().includes(search.toLowerCase()) ||
       p.description?.toLowerCase().includes(search.toLowerCase())
@@ -194,7 +238,31 @@ const Marketplace = () => {
       case 'rating': list.sort((a, b) => (b.average_rating || 0) - (a.average_rating || 0)); break;
     }
     return list;
-  }, [supplies, category, search, sort]);
+  }, [supplies, category, cropFilter, search, sort]);
+
+  const toggleCompare = (id) => {
+    setCompareIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 3) {
+        toast.info('Compare up to 3 products at a time.');
+        return prev;
+      }
+      return [...prev, id];
+    });
+  };
+
+  const handleCancelOrder = async (orderRef) => {
+    setCancellingOrderRef(orderRef);
+    try {
+      await api.post(`/payments/orders/${orderRef}/cancel`, { reason: 'Cancelled by farmer from Orders tab' });
+      setOrders((prev) => prev.map((o) => (o.order_ref === orderRef ? { ...o, status: 'cancelled' } : o)));
+      toast.success(`Order ${orderRef} cancelled & stock restored.`);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Order cannot be cancelled.');
+    } finally {
+      setCancellingOrderRef(null);
+    }
+  };
 
   const handleCreateListing = async (e) => {
     
@@ -254,7 +322,7 @@ const Marketplace = () => {
         <div className="absolute inset-0 opacity-10" style={{ backgroundImage: 'url("data:image/svg+xml,%3Csvg width=\'60\' height=\'60\' viewBox=\'0 0 60 60\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cg fill=\'none\' fill-rule=\'evenodd\'%3E%3Cg fill=\'%23ffffff\' fill-opacity=\'1\'%3E%3Cpath d=\'M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z\'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")' }} />
         <div className="relative flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div>
-            <h1 className="text-3xl font-extrabold mb-1">{t("dr_agri_marketplace")}</h1>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight leading-tight mb-1">{t("dr_agri_marketplace")}</h1>
             <p className="text-green-100">{t("buy_certified_agri_s")}</p>
             <div className="flex gap-4 mt-4 text-sm">
               <span className="flex items-center gap-1.5 bg-white/10 px-3 py-1.5 rounded-full"><Truck size={14} />{t("free_delivery_over__")}</span>
@@ -263,16 +331,22 @@ const Marketplace = () => {
             </div>
           </div>
           {/* Tabs */}
-          <div className="flex bg-white/10 rounded-2xl p-1 gap-1 backdrop-blur-sm">
+          <div className="flex flex-wrap bg-white/10 rounded-2xl p-1 gap-1 backdrop-blur-sm">
             <button onClick={() => setActiveTab('supplies')}
-              className={`px-6 py-2.5 rounded-xl font-bold text-sm transition flex items-center gap-2 ${activeTab === 'supplies' ? 'bg-white text-green-700 shadow' : 'text-white/80 hover:text-white'}`}>
+              className={`px-4 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition flex items-center gap-2 ${activeTab === 'supplies' ? 'bg-white text-green-700 shadow' : 'text-white/80 hover:text-white'}`}>
               <ShoppingCart size={16} />{t("buy_supplies")}</button>
             <button onClick={() => setActiveTab('wholesale')}
-              className={`px-6 py-2.5 rounded-xl font-bold text-sm transition flex items-center gap-2 ${activeTab === 'wholesale' ? 'bg-white text-blue-700 shadow' : 'text-white/80 hover:text-white'}`}>
+              className={`px-4 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition flex items-center gap-2 ${activeTab === 'wholesale' ? 'bg-white text-blue-700 shadow' : 'text-white/80 hover:text-white'}`}>
               <Handshake size={16} />{t("sell_wholesale")}</button>
+            <button onClick={() => setActiveTab('wishlist')}
+              className={`px-4 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition flex items-center gap-2 ${activeTab === 'wishlist' ? 'bg-white text-rose-600 shadow' : 'text-white/80 hover:text-white'}`}>
+              <Heart size={16} />Wishlist ({wishlist.length})</button>
             <button onClick={() => setActiveTab('orders')}
-              className={`px-6 py-2.5 rounded-xl font-bold text-sm transition flex items-center gap-2 ${activeTab === 'orders' ? 'bg-white text-gray-900 shadow' : 'text-white/80 hover:text-white'}`}>
+              className={`px-4 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition flex items-center gap-2 ${activeTab === 'orders' ? 'bg-white text-gray-900 shadow' : 'text-white/80 hover:text-white'}`}>
               <ClipboardList size={16} />{t("my_orders")}</button>
+            <button type="button" onClick={() => dispatch(openCart())}
+              className="px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition flex items-center gap-2 bg-[#D3F881] text-[#103D32] hover:brightness-95">
+              <ShoppingCart size={16} />Cart ({cartCount})</button>
           </div>
         </div>
       </div>
@@ -292,7 +366,7 @@ const Marketplace = () => {
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 placeholder="Search products, chemicals, seeds..."
-                className="w-full pl-11 pr-4 py-3 bg-white border border-gray-200 rounded-xl shadow-sm text-sm focus:ring-2 focus:ring-green-500 outline-none"
+                className="w-full pl-11 pr-4 py-3 bg-white text-gray-900 placeholder-gray-400 border border-gray-200 rounded-xl shadow-sm text-sm focus:ring-2 focus:ring-green-500 outline-none"
               />
               {search && (
                 <button onClick={() => setSearch('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
@@ -308,7 +382,7 @@ const Marketplace = () => {
                 value={couponCode}
                 onChange={e => setCouponCode(e.target.value)}
                 placeholder="Coupon code"
-                className={`px-4 py-3 border rounded-xl text-sm w-36 outline-none focus:ring-2 focus:ring-green-500 ${couponApplied ? 'border-green-400 bg-green-50' : 'border-gray-200'}`}
+                className={`px-4 py-3 border rounded-xl text-sm text-gray-900 placeholder-gray-400 w-36 outline-none focus:ring-2 focus:ring-green-500 ${couponApplied ? 'border-green-400 bg-green-50' : 'border-gray-200 bg-white'}`}
               />
               <button
                 onClick={applyCoupon}
@@ -323,11 +397,52 @@ const Marketplace = () => {
               <select
                 value={sort}
                 onChange={e => setSort(e.target.value)}
-                className="appearance-none pl-4 pr-10 py-3 bg-white border border-gray-200 rounded-xl shadow-sm text-sm focus:ring-2 focus:ring-green-500 outline-none cursor-pointer"
+                className="appearance-none pl-4 pr-10 py-3 bg-white text-gray-900 border border-gray-200 rounded-xl shadow-sm text-sm focus:ring-2 focus:ring-green-500 outline-none cursor-pointer"
               >
                 {SORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
               <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" size={16} />
+            </div>
+          </div>
+
+          {/* Crop Filter + Delivery Address + Compare Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-5 bg-[#F7F9F4] p-3 rounded-2xl border border-gray-200/70">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-gray-600">Crop Filter:</span>
+              <select
+                value={cropFilter}
+                onChange={(e) => setCropFilter(e.target.value)}
+                aria-label="Filter products by crop"
+                className="bg-white text-gray-900 border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-bold"
+              >
+                <option value="all">All Crops</option>
+                {['Tomato', 'Potato', 'Paddy', 'Wheat', 'Chilli', 'Cotton', 'Onion'].map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+              {compareIds.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => setShowCompareModal(true)}
+                  className="inline-flex items-center gap-1.5 bg-[#096B50] text-white text-xs font-bold px-3.5 py-1.5 rounded-xl hover:bg-[#103D32]"
+                >
+                  <Scale size={14} /> Compare ({compareIds.length})
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2 flex-1 max-w-md">
+              <MapPin size={14} className="text-[#096B50] shrink-0" />
+              <input
+                type="text"
+                value={deliveryAddress}
+                onChange={(e) => {
+                  setDeliveryAddress(e.target.value);
+                  localStorage.setItem('dr_agri_delivery_address', e.target.value);
+                }}
+                placeholder="Delivery Village / Pincode..."
+                aria-label="Saved delivery address"
+                className="w-full bg-white text-gray-900 placeholder-gray-400 border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-medium"
+              />
             </div>
           </div>
 
@@ -350,10 +465,10 @@ const Marketplace = () => {
 
           {/* Results count */}
           <div className="flex items-center justify-between mb-4">
-            <p className="text-sm text-gray-500">{t("showing")}<strong>{filtered.length}</strong>{t("products")}{category !== 'all' && <>{t("in")}<strong>{category}</strong></>}
-              {search && <>{t("for__")}<strong>{search}</strong>"</>}
+            <p className="text-sm text-gray-500">{t("showing")} <strong className="text-gray-900 dark:text-white">{filtered.length}</strong> {t("products")}{category !== 'all' && <> {t("in")} <strong className="text-gray-900 dark:text-white">{category}</strong></>}
+              {search && <> {t("for__")} <strong className="text-gray-900 dark:text-white">{search}</strong>"</>}
             </p>
-            <p className="text-sm text-gray-400">{wishlist.length}{t("items_in_wishlist___")}</p>
+            <p className="text-sm text-gray-400">{wishlist.length} {t("items_in_wishlist___")}</p>
           </div>
 
           {loading ? (
@@ -401,7 +516,7 @@ const Marketplace = () => {
                       )}
                       {/* Discount Badge */}
                       {discount > 0 && (
-                        <span className="absolute top-2 left-2 bg-red-500 text-white text-xs font-black px-2 py-1 rounded-lg">
+                        <span className="absolute top-2 left-2 bg-red-500 text-white text-xs font-bold px-2 py-1 rounded-lg">
                           -{discount}%
                         </span>
                       )}
@@ -431,13 +546,28 @@ const Marketplace = () => {
 
                       <div className="mt-auto">
                         <div className="flex items-end gap-2 mb-3">
-                          <span className="font-extrabold text-lg text-gray-900">₹{item.price.toFixed(2)}</span>
+                          <span className="font-bold text-lg text-gray-900">₹{item.price.toFixed(2)}</span>
                           {originalPrice && <span className="text-xs text-gray-400 line-through">₹{originalPrice}</span>}
                         </div>
-                        <div className="flex items-center gap-2 mb-3">
+                        <div className="flex items-center justify-between gap-2 mb-3">
                           <span className={`text-xs font-bold px-2 py-1 rounded-full ${item.stock_quantity > 0 ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
                             {item.stock_quantity > 0 ? `${item.stock_quantity} in stock` : 'Out of stock'}
                           </span>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); toggleCompare(item.id); }}
+                            className={`text-xs font-semibold px-2 py-1 rounded-lg border transition ${
+                              compareIds.includes(item.id)
+                                ? 'bg-[#096B50] text-white border-[#096B50]'
+                                : 'bg-gray-50 text-gray-600 border-gray-200 hover:border-[#096B50]'
+                            }`}
+                          >
+                            {compareIds.includes(item.id) ? '✓ Compare' : '+ Compare'}
+                          </button>
+                        </div>
+                        <div className="text-xs font-medium text-gray-500 flex items-center gap-1 mb-2.5">
+                          <ShieldCheck size={12} className="text-[#096B50]" />
+                          <span>{item.seller_name || 'Dr Agri Verified Seller'}</span>
                         </div>
                         <button
                           disabled={item.stock_quantity === 0}
@@ -530,6 +660,77 @@ const Marketplace = () => {
         </div>
       )}
 
+      {/* ─── Wishlist Tab ─── */}
+      {activeTab === 'wishlist' && (
+        <div className="space-y-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-xl font-bold text-gray-900 flex items-center gap-2">
+                <Heart className="text-rose-500" /> Saved Wishlist ({wishlist.length})
+              </h2>
+              <p className="text-sm text-gray-500 mt-1">Quickly compare or move saved treatments and seeds into your cart.</p>
+            </div>
+          </div>
+
+          {supplies.filter((s) => wishlist.includes(s.id)).length === 0 ? (
+            <div className="text-center py-20 bg-white rounded-3xl border border-dashed border-gray-200">
+              <Heart className="w-16 h-16 text-gray-300 mx-auto mb-4" />
+              <h3 className="text-xl font-bold text-gray-600 mb-2">Your wishlist is empty</h3>
+              <p className="text-gray-400 mb-4">Tap the heart icon on any product in Marketplace to save it for later.</p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('supplies')}
+                className="px-5 py-2.5 rounded-xl bg-[#096B50] text-white font-bold text-sm hover:bg-[#103D32]"
+              >
+                Browse Products
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {supplies
+                .filter((s) => wishlist.includes(s.id))
+                .map((item) => (
+                  <div key={item.id} className="bg-white rounded-3xl border border-gray-100 p-5 shadow-sm flex flex-col justify-between gap-4">
+                    <div className="flex items-start gap-4">
+                      <div className="w-20 h-20 rounded-2xl bg-gray-50 border border-gray-100 flex items-center justify-center overflow-hidden shrink-0">
+                        {item.image_url ? (
+                          <img src={item.image_url} alt={item.name} className="w-full h-full object-cover" />
+                        ) : (
+                          <Package size={24} className="text-gray-300" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">
+                          {item.category}
+                        </span>
+                        <h3 className="font-bold text-gray-900 mt-1 line-clamp-1">{item.name}</h3>
+                        <p className="text-lg font-bold text-[#096B50] mt-1">₹{Number(item.price || 0).toFixed(2)}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 pt-2 border-t border-gray-100">
+                      <button
+                        type="button"
+                        onClick={() => handleAddToCart(item, 1)}
+                        disabled={item.stock_quantity <= 0}
+                        className="flex-1 bg-gray-900 text-white py-2.5 rounded-xl text-xs font-bold hover:bg-green-700 transition disabled:opacity-40"
+                      >
+                        {item.stock_quantity > 0 ? 'Move to Cart' : 'Out of Stock'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleWishlist(item.id)}
+                        className="px-3 py-2.5 rounded-xl border border-rose-200 text-rose-600 text-xs font-bold hover:bg-rose-50"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ─── My Orders Tab ─── */}
       {activeTab === 'orders' && (
         <div className="space-y-6">
@@ -598,12 +799,28 @@ const Marketplace = () => {
                   <div className="w-full md:w-64 flex flex-col justify-between bg-gray-50 p-5 rounded-2xl border border-gray-100">
                     <div>
                       <span className="text-xs font-bold text-gray-400 uppercase tracking-widest">{t("total_amount")}</span>
-                      <p className="text-2xl font-black text-gray-900 mb-4">₹{order.total_amount?.toFixed(2)}</p>
+                      <p className="text-2xl font-bold tracking-tight text-gray-900 mb-4">₹{order.total_amount?.toFixed(2)}</p>
                       
                       <span className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1 block">{t("status")}</span>
-                      <div className="inline-flex items-center gap-1.5 bg-green-100 text-green-700 px-3 py-1.5 rounded-full text-xs font-bold uppercase mb-6">
-                        <CheckCircle size={14} /> {order.status}
+                      <div className="inline-flex items-center gap-1.5 bg-green-100 text-green-700 px-3 py-1.5 rounded-full text-xs font-bold uppercase mb-2">
+                        <CheckCircle size={14} /> {order.delivery_status || order.status}
                       </div>
+                      {order.payment_status && (
+                        <p className="text-xs font-semibold text-gray-600 mb-2 uppercase">
+                          Payment: {order.payment_status}
+                        </p>
+                      )}
+                      {order.assigned_partner_name && (
+                        <p className="text-xs text-gray-600 mb-2">
+                          Partner: <strong>{order.assigned_partner_name}</strong>
+                        </p>
+                      )}
+                      {order.delivery_otp?.code && (
+                        <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 mb-4">
+                          <span className="text-xs font-semibold text-[#047857] block">Delivery OTP</span>
+                          <span className="text-lg font-bold tracking-[0.2em] text-[#047857]">{order.delivery_otp.code}</span>
+                        </div>
+                      )}
                     </div>
                     
                     <div className="space-y-2">
@@ -614,6 +831,16 @@ const Marketplace = () => {
                         className="w-full bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition shadow-sm"
                       >
                         <FileText size={18} />{t("download_invoice")}</button>
+                      {(order.can_cancel !== undefined ? order.can_cancel : !['cancelled', 'delivered', 'refunded', 'picked up', 'out for delivery'].includes(String(order.delivery_status || order.status || '').toLowerCase())) && (
+                        <button
+                          type="button"
+                          disabled={cancellingOrderRef === order.order_ref}
+                          onClick={() => handleCancelOrder(order.order_ref)}
+                          className="w-full bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 py-2.5 rounded-xl text-xs font-bold transition disabled:opacity-50"
+                        >
+                          {cancellingOrderRef === order.order_ref ? 'Cancelling...' : 'Cancel Order & Refund'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -673,8 +900,8 @@ const Marketplace = () => {
 
                   <div className="flex justify-between items-start mb-2">
                     <div>
-                      <span className="text-xs font-extrabold text-green-600 uppercase tracking-widest">{selectedProduct.category}</span>
-                      <h2 className="text-3xl font-extrabold text-gray-900 mt-1 tracking-tight">{selectedProduct.name}</h2>
+                      <span className="text-xs font-bold text-green-600 uppercase tracking-widest">{selectedProduct.category}</span>
+                      <h2 className="text-2xl sm:text-3xl font-bold text-gray-900 mt-1 tracking-tight">{selectedProduct.name}</h2>
                     </div>
                     <button onClick={() => toggleWishlist(selectedProduct.id)} className={`p-2.5 rounded-full transition ${wishlist.includes(selectedProduct.id) ? 'bg-red-50 text-red-500' : 'bg-gray-50 text-gray-400 hover:bg-red-50 hover:text-red-400'}`}>
                       <Heart size={22} fill={wishlist.includes(selectedProduct.id) ? 'currentColor' : 'none'} />
@@ -731,7 +958,7 @@ const Marketplace = () => {
                                 <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.bg}`}>{t.icon}</div>
                                 <div>
                                   <p className="text-xs font-bold text-gray-900">{t.title}</p>
-                                  <p className="text-[11px] font-medium text-gray-500">{t.sub}</p>
+                                  <p className="text-xs font-medium text-gray-500">{t.sub}</p>
                                 </div>
                               </div>
                             ))}
@@ -756,8 +983,8 @@ const Marketplace = () => {
                                 <div className="flex-1 bg-white border border-blue-100 rounded-xl p-3 flex items-center gap-3 shadow-sm">
                                   <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-500 flex items-center justify-center">📐</div>
                                   <div>
-                                    <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">{t("coverage_area")}</p>
-                                    <p className="text-sm font-extrabold text-blue-900">{t("approx_")}{(qty * 0.5).toFixed(1)}{t("acres")}</p>
+                                    <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">{t("coverage_area")}</p>
+                                    <p className="text-sm font-bold text-blue-900">{t("approx_")}{(qty * 0.5).toFixed(1)}{t("acres")}</p>
                                   </div>
                                 </div>
                               )}
@@ -836,7 +1063,7 @@ const Marketplace = () => {
                                   <div className="flex items-center gap-2">
                                     <div className="w-8 h-8 rounded-full bg-gradient-to-br from-green-400 to-emerald-600 text-white flex items-center justify-center font-bold text-xs shadow-sm">{r.user_name.charAt(0)}</div>
                                     <span className="font-bold text-sm text-gray-900">{r.user_name}</span>
-                                    <span className="flex items-center gap-1 text-[10px] font-bold text-green-700 bg-green-50 border border-green-100 px-2 py-0.5 rounded-full"><CheckCircle size={10}/>{t("verified")}</span>
+                                    <span className="flex items-center gap-1 text-xs font-semibold text-green-700 bg-green-50 border border-green-100 px-2 py-0.5 rounded-full"><CheckCircle size={12}/>{t("verified")}</span>
                                   </div>
                                   <div className="flex">
                                     {[1,2,3,4,5].map(s => <Star key={s} size={12} className={s <= r.rating ? 'text-amber-400 fill-amber-400' : 'text-gray-200'} />)}
@@ -865,13 +1092,13 @@ const Marketplace = () => {
                   <div className="flex items-center justify-between">
                     <div>
                       <div className="flex items-center gap-2">
-                        <p className="text-3xl font-black text-gray-900 tracking-tight">
+                        <p className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight">
                           ₹{(selectedProduct.price * qty * (purchaseMode === 'subscribe' ? 0.9 : 1)).toFixed(2)}
                         </p>
                         {purchaseMode === 'subscribe' ? (
-                          <span className="bg-green-100 text-green-700 text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-widest">{t("10__sub_savings")}</span>
+                          <span className="bg-green-100 text-green-700 text-xs font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">{t("10__sub_savings")}</span>
                         ) : selectedProduct.discount_percentage > 0 && (
-                          <span className="bg-red-100 text-red-600 text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-widest">{selectedProduct.discount_percentage}{t("__off")}</span>
+                          <span className="bg-red-100 text-red-600 text-xs font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">{selectedProduct.discount_percentage}{t("__off")}</span>
                         )}
                       </div>
                       <p className="text-xs font-semibold text-gray-400 uppercase tracking-widest mt-0.5">{t("total_price")}{purchaseMode === 'subscribe' && '(Auto-Renews)'}</p>
@@ -893,6 +1120,52 @@ const Marketplace = () => {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Product Side-by-Side Comparison Modal */}
+      {showCompareModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-3xl w-full p-6 shadow-2xl max-h-[85vh] overflow-y-auto space-y-4">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                <Scale size={18} className="text-[#096B50]" /> Compare Agri Products
+              </h3>
+              <button type="button" onClick={() => setShowCompareModal(false)} className="p-1.5 rounded-lg hover:bg-gray-100">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {supplies
+                .filter((p) => compareIds.includes(p.id))
+                .map((p) => (
+                  <div key={p.id} className="border border-gray-200 rounded-2xl p-4 bg-[#F7F9F4] flex flex-col justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-bold text-[#096B50] uppercase">{p.category}</div>
+                      <h4 className="font-bold text-sm text-gray-900 mt-0.5">{p.name}</h4>
+                      <div className="text-lg font-bold text-gray-900 mt-2">₹{Number(p.price || 0).toFixed(2)}</div>
+                      <div className="text-xs text-gray-600 mt-2 space-y-1">
+                        <div><strong>Stock:</strong> {p.stock_quantity > 0 ? `${p.stock_quantity} units` : 'Out of stock'}</div>
+                        <div><strong>Rating:</strong> {(p.average_rating || 0).toFixed(1)} / 5</div>
+                        <div><strong>Dosage:</strong> {p.dosage_per_acre || 'As per label'}</div>
+                        <div><strong>Seller:</strong> {p.seller_name || 'Dr Agri Verified'}</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={p.stock_quantity <= 0}
+                      onClick={() => {
+                        setShowCompareModal(false);
+                        handleAddToCart(p, 1);
+                      }}
+                      className="w-full py-2 rounded-xl bg-[#096B50] text-white text-xs font-bold hover:bg-[#103D32] disabled:opacity-50"
+                    >
+                      Add to Cart
+                    </button>
+                  </div>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ─── Wholesale Bid Modal ─── */}
       <AnimatePresence>

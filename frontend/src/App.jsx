@@ -1,15 +1,20 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { ToastContainer } from 'react-toastify';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { restoreSession, logout, setTokenFromOAuth } from './store/slices/authSlice';
+import { restoreSession, logout, setTokenFromOAuth, tokenRefreshedFromInterceptor } from './store/slices/authSlice';
+import { clearCart } from './store/slices/cartSlice';
 import 'react-toastify/dist/ReactToastify.css';
 import DashboardLayout from './components/layout/DashboardLayout';
+import AdminLayout from './components/layout/AdminLayout';
+import DeliveryLayout from './components/layout/DeliveryLayout';
 import AuthLayout from './components/layout/AuthLayout';
 import ProtectedRoute from './components/layout/ProtectedRoute';
 import RoleRoute from './components/layout/RoleRoute';
 import { lazy, Suspense } from 'react';
 import ChatbotWidget from './components/chat/ChatbotWidget';
+import { useTranslation } from 'react-i18next';
+import { normalizeAppUiLang, applyDocumentLanguage } from './utils/languageUtils';
 
 
 // Lazy loaded pages for performance
@@ -23,8 +28,11 @@ const Onboarding = lazy(() => import('./pages/Onboarding'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Scan = lazy(() => import('./pages/Scan'));
+const MoreHub = lazy(() => import('./pages/MoreHub'));
+const DemoScan = lazy(() => import('./pages/DemoScan'));
+const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
+const TermsOfService = lazy(() => import('./pages/TermsOfService'));
 const Finance = lazy(() => import('./pages/Finance'));
-const FarmManager = lazy(() => import('./pages/FarmManager'));
 const Agronomy = lazy(() => import('./pages/Agronomy'));
 const Marketplace = lazy(() => import('./pages/Marketplace'));
 const Consultation = lazy(() => import('./pages/Consultation'));
@@ -36,9 +44,9 @@ const OrderSuccess = lazy(() => import('./pages/OrderSuccess'));
 const Support = lazy(() => import('./pages/Support'));
 const ExpertDashboard = lazy(() => import('./pages/ExpertDashboard'));
 const Deliveries = lazy(() => import('./pages/Deliveries'));
-const SubscriptionPlans = lazy(() => import('./pages/SubscriptionPlans'));
-const ManageSubscription = lazy(() => import('./pages/ManageSubscription'));
 const AdvertiserDashboard = lazy(() => import('./pages/AdvertiserDashboard'));
+const SoilLab = lazy(() => import('./pages/SoilLab'));
+const CommunityHub = lazy(() => import('./pages/CommunityHub'));
 
 const PageLoader = () => (
   <div className="flex h-[80vh] items-center justify-center">
@@ -46,76 +54,141 @@ const PageLoader = () => (
   </div>
 );
 
-import Inventory from './pages/Inventory';
-import Calendar from './pages/Calendar';
-import DroneRecovery from './pages/DroneRecovery';
-import MLOpsDashboard from './pages/MLOpsDashboard';
-import CommodityPrices from './pages/CommodityPrices';
-import EnterpriseB2B from './pages/EnterpriseB2B';
-import CMS from './pages/CMS';
-import PublicSchemes from './pages/PublicSchemes';
-import PublicReport from './pages/PublicReport';
+const Inventory = lazy(() => import('./pages/Inventory'));
+const DroneRecovery = lazy(() => import('./pages/DroneRecovery'));
+const MLOpsDashboard = lazy(() => import('./pages/MLOpsDashboard'));
+const CommodityPrices = lazy(() => import('./pages/CommodityPrices'));
+const EnterpriseB2B = lazy(() => import('./pages/EnterpriseB2B'));
+const CMS = lazy(() => import('./pages/CMS'));
+const PublicSchemes = lazy(() => import('./pages/PublicSchemes'));
+const PublicReport = lazy(() => import('./pages/PublicReport'));
 
 
 function App() {
   const dispatch = useDispatch();
-  const { user } = useSelector(state => state.auth);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const navigateRef = useRef(navigate);
+  const locationRef = useRef(location);
+  const hasBootstrappedRef = useRef(false);
+  navigateRef.current = navigate;
+  locationRef.current = location;
 
+  const { i18n } = useTranslation();
+  const { user } = useSelector(state => state.auth);
+  const [isDarkTheme, setIsDarkTheme] = useState(false);
+  const syncedUserLangRef = useRef(null);
+
+  // Run authentication bootstrap ONCE on initial app mount (never re-runs on route navigation)
   useEffect(() => {
-    // Check for OAuth token in URL
-    const params = new URLSearchParams(window.location.search);
-    const token = params.get('token');
-    const refreshToken = params.get('refresh_token');
+    if (hasBootstrappedRef.current) return;
+    hasBootstrappedRef.current = true;
+
+    // Support OAuth tokens returned safely via URL fragment (#token=...) or query (?token=...)
+    const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+    const searchParams = new URLSearchParams(window.location.search || '');
+    const token = hashParams.get('token') || searchParams.get('token');
+    const refreshToken = hashParams.get('refresh_token') || searchParams.get('refresh_token');
+
     if (token) {
       dispatch(setTokenFromOAuth({ token, refreshToken }));
-      // Remove tokens from URL for security
       window.history.replaceState({}, document.title, window.location.pathname);
+
+      const postAuthRedirect = sessionStorage.getItem('post_auth_redirect');
+      if (postAuthRedirect && postAuthRedirect.startsWith('/') && !postAuthRedirect.startsWith('//')) {
+        sessionStorage.removeItem('post_auth_redirect');
+        if (postAuthRedirect !== window.location.pathname) {
+          navigateRef.current(postAuthRedirect, { replace: true });
+        }
+      }
+    } else {
+      dispatch(restoreSession());
     }
 
-    dispatch(restoreSession());
+    const handleRefreshed = (event) => {
+      if (event?.detail?.token) {
+        dispatch(tokenRefreshedFromInterceptor(event.detail));
+      }
+    };
 
-
-
-    // Listen for global 401 unauth events from api.js
     const handleUnauthorized = () => {
       dispatch(logout());
+      dispatch(clearCart());
+      const currentPath = locationRef.current?.pathname || '/';
+      const publicPaths = ['/', '/login', '/register', '/forgot-password', '/reset-password', '/demo', '/privacy', '/terms', '/schemes', '/track'];
+      const isPublic = publicPaths.some((p) => currentPath === p || currentPath.startsWith('/track/') || currentPath.startsWith('/report/'));
+      if (!isPublic) {
+        navigateRef.current('/login', { replace: true });
+      }
     };
+
+    window.addEventListener('auth:refreshed', handleRefreshed);
     window.addEventListener('auth:unauthorized', handleUnauthorized);
-    
+
     return () => {
+      window.removeEventListener('auth:refreshed', handleRefreshed);
       window.removeEventListener('auth:unauthorized', handleUnauthorized);
     };
   }, [dispatch]);
 
-
-
   // Apply theme class to HTML root
+  const userAppearance = user?.appearance;
+  const hasUser = Boolean(user);
   useEffect(() => {
     const root = document.documentElement;
     // Prefer user setting from DB -> then LocalStorage -> then System
-    const theme = user?.appearance || localStorage.getItem('theme') || 'system';
-    
+    const theme = userAppearance || localStorage.getItem('theme') || 'system';
+    let darkActive = false;
+
     root.classList.remove('dark');
-    
+
     if (theme === 'dark') {
       root.classList.add('dark');
-      if (!user) localStorage.setItem('theme', 'dark');
+      darkActive = true;
+      if (!hasUser) localStorage.setItem('theme', 'dark');
     } else if (theme === 'light') {
-      if (!user) localStorage.setItem('theme', 'light');
+      darkActive = false;
+      if (!hasUser) localStorage.setItem('theme', 'light');
     } else if (theme === 'system') {
-      if (!user) localStorage.removeItem('theme'); // Clean up guest theme
-      if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      if (!hasUser) localStorage.removeItem('theme');
+      if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
         root.classList.add('dark');
+        darkActive = true;
       }
     }
-  }, [user?.appearance]);
+    setIsDarkTheme(darkActive);
+  }, [userAppearance, hasUser]);
+
+  // Restore user's preferred language from profile once per authenticated session
+  useEffect(() => {
+    const uid = user?.id || user?._id || null;
+    if (!uid) {
+      syncedUserLangRef.current = null;
+      return;
+    }
+    if (syncedUserLangRef.current === uid) return;
+    syncedUserLangRef.current = uid;
+    if (user?.preferred_language) {
+      const target = normalizeAppUiLang(user.preferred_language);
+      applyDocumentLanguage(target);
+      if (i18n?.language !== target) {
+        i18n.changeLanguage(target);
+      }
+    }
+  }, [user?.id, user?._id, user?.preferred_language, i18n]);
 
   return (
     <>
-      <ToastContainer position="top-right" autoClose={3000} hideProgressBar={false} newestOnTop closeOnClick rtl={false} pauseOnFocusLoss draggable pauseOnHover theme="light" />
+      <ToastContainer position="top-right" autoClose={3000} hideProgressBar={false} newestOnTop closeOnClick rtl={false} pauseOnFocusLoss draggable pauseOnHover theme={isDarkTheme ? 'dark' : 'light'} />
       <Suspense fallback={<PageLoader />}><Routes>
-        {/* Public Marketing Route */}
+        {/* Public Marketing & Info Routes */}
         <Route path="/" element={<Home />} />
+        <Route path="/demo" element={<DemoScan />} />
+        <Route path="/privacy" element={<PrivacyPolicy />} />
+        <Route path="/terms" element={<TermsOfService />} />
+        <Route path="/schemes" element={
+          <div className="min-h-screen bg-[#F7F9F4] dark:bg-[#0D1A15] pt-20 pb-12"><PublicSchemes /></div>
+        } />
         <Route path="/track" element={<TrackOrder />} />
         <Route path="/track/:orderRef" element={<TrackOrder />} />
         <Route path="/report/:id" element={<PublicReport />} />
@@ -134,11 +207,16 @@ function App() {
             <Route path="dashboard" element={<Dashboard />} />
             <Route path="notifications" element={<Notifications />} />
             <Route path="scan" element={<Scan />} />
+            <Route path="history" element={<Navigate to="/scan?tab=history" replace />} />
+            <Route path="more" element={<MoreHub />} />
             <Route path="finance" element={<Finance />} />
-            <Route path="farm" element={<FarmManager />} />
+            <Route path="farm" element={<Navigate to="/crops?tab=plots" replace />} />
             <Route path="crops" element={<CropManager />} />
+            <Route path="calendar" element={<Navigate to="/crops?tab=tasks" replace />} />
             <Route path="prices" element={<CommodityPrices />} />
             <Route path="drones" element={<DroneRecovery />} />
+            <Route path="soil-lab" element={<SoilLab />} />
+            <Route path="community" element={<CommunityHub />} />
             <Route path="agronomy" element={<Agronomy />} />
             <Route path="marketplace" element={<Marketplace />} />
             <Route path="tracking/:orderId" element={<OrderTracking />} />
@@ -150,12 +228,6 @@ function App() {
                 <ExpertDashboard />
               </RoleRoute>
             } />
-            <Route path="deliveries" element={
-              <RoleRoute allowedRoles={['DELIVERY_PARTNER', 'ADMIN']}>
-                <Deliveries />
-              </RoleRoute>
-            } />
-            
 
             <Route path="inventory" element={
               <RoleRoute allowedRoles={['WAREHOUSE_MANAGER', 'ADMIN']}>
@@ -163,7 +235,6 @@ function App() {
               </RoleRoute>
             } />
 
-            <Route path="calendar" element={<Calendar />} />
             <Route path="b2b" element={
               <RoleRoute allowedRoles={['WAREHOUSE_MANAGER', 'ADMIN', 'SUPER_ADMIN']}>
                 <EnterpriseB2B />
@@ -171,6 +242,8 @@ function App() {
             } />
             <Route path="settings" element={<Settings />} />
             <Route path="settings/:section" element={<Settings />} />
+            <Route path="profile" element={<Navigate to="/settings/profile" replace />} />
+            <Route path="weather" element={<Navigate to="/dashboard?focus=weather" replace />} />
             <Route path="subscription/plans" element={<Navigate to="/settings?tab=billing" replace />} />
             <Route path="subscription/manage" element={<Navigate to="/settings?tab=billing" replace />} />
             <Route path="advertiser" element={
@@ -178,26 +251,29 @@ function App() {
                 <AdvertiserDashboard />
               </RoleRoute>
             } />
-            <Route path="admin" element={
-              <RoleRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']}>
-                <Admin />
-              </RoleRoute>
-            } />
-            <Route path="mlops" element={
-              <RoleRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']}>
-                <MLOpsDashboard />
-              </RoleRoute>
-            } />
-            <Route path="cms" element={
-              <RoleRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']}>
-                <CMS />
-              </RoleRoute>
-            } />
           </Route>
-          {/* Public or shared pages accessible without dashboard layout if needed, but we keep them inside for sidebar access */}
-          <Route path="/schemes" element={
-            <div className="min-h-screen bg-gray-50 pt-20 pb-12"><PublicSchemes /></div>
-          } />
+
+          {/* Dedicated Delivery Partner Portal Layout (No farmer sidebar or footer) */}
+          <Route element={
+            <RoleRoute allowedRoles={['DELIVERY_PARTNER', 'ADMIN', 'SUPER_ADMIN']}>
+              <DeliveryLayout />
+            </RoleRoute>
+          }>
+            <Route path="deliveries" element={<Deliveries />} />
+            <Route path="deliveries/:section" element={<Deliveries />} />
+          </Route>
+
+          {/* Dedicated SaaS Admin Panel Layout (No farmer footer or bottom nav) */}
+          <Route element={
+            <RoleRoute allowedRoles={['ADMIN', 'SUPER_ADMIN', 'WAREHOUSE_MANAGER']}>
+              <AdminLayout />
+            </RoleRoute>
+          }>
+            <Route path="admin" element={<Admin defaultTab="overview" />} />
+            <Route path="admin/:tab" element={<Admin />} />
+            <Route path="mlops" element={<MLOpsDashboard />} />
+            <Route path="cms" element={<CMS />} />
+          </Route>
         </Route>
       </Routes></Suspense>
       <ChatbotWidget />

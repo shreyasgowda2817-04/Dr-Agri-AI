@@ -106,11 +106,11 @@ const AppLogo = ({
           <span className={`font-black tracking-tight text-gray-900 dark:text-white truncate ${textClassName || 'text-xl'}`}>
             Dr Agri
           </span>
-          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-gradient-to-r from-emerald-500 to-green-600 text-white shadow-sm shrink-0">
+          <span className="px-1.5 py-0.5 rounded-md text-xs font-bold uppercase tracking-wider bg-gradient-to-r from-emerald-500 to-green-600 text-white shadow-sm shrink-0">
             AI
           </span>
           {proBadge && (
-            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-sm shrink-0">
+            <span className="px-1.5 py-0.5 rounded-md text-xs font-bold uppercase tracking-wider bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-sm shrink-0">
               PRO
             </span>
           )}

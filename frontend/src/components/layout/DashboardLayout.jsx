@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Suspense } from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
+import { LoadingState } from '../ui/StateFeedback';
 import NotificationListener from '../NotificationListener';
 import { useSelector, useDispatch } from 'react-redux';
 import { ShoppingCart, Menu, Globe, Crown } from 'lucide-react';
@@ -9,6 +10,7 @@ import CartSidebar from '../cart/CartSidebar';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import api from '../../services/api';
+import { setAppLanguage } from '../../utils/languageUtils';
 import Footer from './Footer';
 import GlobalSearch from './GlobalSearch';
 import NotificationDropdown from './NotificationDropdown';
@@ -41,15 +43,8 @@ const DashboardLayout = () => {
   }, [location.pathname]);
 
   const handleLanguageChange = async (newLang) => {
-    localStorage.setItem("selectedLanguage", newLang);
-    i18n.changeLanguage(newLang);
-
     setIsLangOpen(false);
-    if (user) {
-        try {
-            await api.put('/auth/profile', { preferred_language: newLang + "-IN" });
-        } catch (err) {}
-    }
+    await setAppLanguage(i18n, newLang, { syncProfile: Boolean(user), api });
   };
 
   const totalItems = items.reduce((acc, item) => acc + item.quantity, 0);
@@ -148,7 +143,9 @@ const DashboardLayout = () => {
 
         <main className={`flex-grow flex flex-col min-w-0 w-full max-w-full ${isAiAssistant ? 'p-0 overflow-hidden pb-20 md:pb-0' : 'pt-2 sm:pt-4 pb-20 md:pb-0'}`}>
           <div className={`w-full flex-grow min-w-0 ${isAiAssistant ? 'p-0 max-w-full h-full' : 'max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8'}`}>
-            <Outlet />
+            <Suspense fallback={<LoadingState label="Loading page..." cards={3} />}>
+              <Outlet />
+            </Suspense>
           </div>
         </main>
         {!isAiAssistant && <Footer />}

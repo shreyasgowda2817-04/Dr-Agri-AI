@@ -85,37 +85,26 @@ describe('Admin Dashboard Mobile Responsiveness', () => {
     });
   });
 
-  it('renders the Admin Command Center with wrapping title, subtitle, and mobile clearance padding', async () => {
+  it('renders the clean SaaS Dashboard without legacy Command Center banner or duplicate header tabs', async () => {
     const { container } = render(
       <Provider store={store}>
         <MemoryRouter>
-          <Admin />
+          <Admin defaultTab="overview" />
         </MemoryRouter>
       </Provider>
     );
 
-    // Root container must have overflow prevention and mobile bottom padding for bottom nav clearance
     const rootContainer = container.firstChild;
     expect(rootContainer.className).toContain('overflow-x-hidden');
-    expect(rootContainer.className).toContain('pb-28');
-
-    // Title & subtitle wrap naturally on mobile
-    const title = screen.getByRole('heading', { level: 1 });
-    expect(title).toBeTruthy();
-    expect(title.className).toContain('break-words');
-
-    // Contained tabs container has horizontal scrolling touch support
-    const tabsContainer = screen.getByText(/Govt Schemes/i).closest('div');
-    expect(tabsContainer.className).toContain('overflow-x-auto');
-    expect(tabsContainer.className).toContain('min-w-0');
-    expect(tabsContainer.className).toContain('max-w-full');
+    expect(screen.queryByText(/Admin Command Center/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Govt Schemes/i })).toBeNull();
   });
 
   it('preserves the desktop table with hidden md:block and displays mobile cards with block md:hidden', async () => {
     const { container } = render(
       <Provider store={store}>
         <MemoryRouter>
-          <Admin />
+          <Admin defaultTab="users" />
         </MemoryRouter>
       </Provider>
     );
@@ -138,7 +127,7 @@ describe('Admin Dashboard Mobile Responsiveness', () => {
     render(
       <Provider store={store}>
         <MemoryRouter>
-          <Admin />
+          <Admin defaultTab="users" />
         </MemoryRouter>
       </Provider>
     );
@@ -168,7 +157,7 @@ describe('Admin Dashboard Mobile Responsiveness', () => {
     render(
       <Provider store={store}>
         <MemoryRouter>
-          <Admin />
+          <Admin defaultTab="users" />
         </MemoryRouter>
       </Provider>
     );

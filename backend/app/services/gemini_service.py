@@ -195,6 +195,17 @@ def classify_gemini_error(exc: Exception) -> ErrorClassification:
             sanitized_message="Permission denied for API project."
         )
 
+    # 2b. HTTP 404 - Deprecated / Unavailable Model
+    if status_code == 404 or status_str == "NOT_FOUND":
+        return ErrorClassification(
+            error_type="MODEL_NOT_AVAILABLE",
+            status_code=404,
+            is_fallback_eligible=True,
+            is_retryable_same_model=False,
+            retry_after_seconds=None,
+            sanitized_message="Model not found or unavailable for this project."
+        )
+
     # 3. HTTP 400 - INVALID_ARGUMENT
     if status_code == 400 or status_str == "INVALID_ARGUMENT" or isinstance(exc, ValueError):
         return ErrorClassification(
@@ -426,6 +437,16 @@ class GeminiFallbackService:
         if not genai:
             raise GeminiServiceError("google-genai SDK is not installed on the server.")
 
+        http_opts = None
+        if types is not None and hasattr(types, "HttpOptions"):
+            try:
+                timeout_ms = max(5000, int(float(settings.GEMINI_PER_ATTEMPT_TIMEOUT) * 1000))
+                http_opts = types.HttpOptions(timeout=timeout_ms)
+            except Exception:
+                http_opts = None
+
+        if http_opts is not None:
+            return genai.Client(api_key=settings.GEMINI_API_KEY, http_options=http_opts)
         return genai.Client(api_key=settings.GEMINI_API_KEY)
 
     @staticmethod
@@ -585,10 +606,11 @@ class GeminiFallbackService:
         mime_type: str = "image/jpeg",
         response_mime_type: str = "application/json",
         feature_name: str = "crop_analysis",
-        request_id: Optional[str] = None
+        request_id: Optional[str] = None,
+        extra_images: Optional[List[Tuple[bytes, str]]] = None,
     ) -> Tuple[Any, str]:
         """
-        Multimodal generation with image inputs (crop leaf scans).
+        Multimodal generation with one or more image inputs (crop leaf scans).
         """
         if not prompt or not prompt.strip():
             raise GeminiValidationError("Prompt cannot be empty.", request_id=request_id)
@@ -596,13 +618,17 @@ class GeminiFallbackService:
             raise GeminiValidationError("Invalid or empty image data.", request_id=request_id)
 
         def call_fn(client: Any, model: str):
-            part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
+            parts = [prompt, types.Part.from_bytes(data=image_bytes, mime_type=mime_type)]
+            if extra_images:
+                for extra_bytes, extra_mime in extra_images[:3]:
+                    if extra_bytes and len(extra_bytes) >= 10:
+                        parts.append(types.Part.from_bytes(data=extra_bytes, mime_type=extra_mime or "image/jpeg"))
             config = types.GenerateContentConfig(
                 response_mime_type=response_mime_type,
             )
             return client.models.generate_content(
                 model=model,
-                contents=[prompt, part],
+                contents=parts,
                 config=config,
             )
 

@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import React, { useEffect, useState } from 'react';
 import { CloudRain, Droplets, Bug, TrendingUp, Sprout, Bell, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import api from '../../services/api';
+import { fetchWithCache } from '../../hooks/useFetchWithCache';
 
 const SmartFarmAlerts = () => {
   const { t } = useTranslation();
@@ -14,7 +14,7 @@ const SmartFarmAlerts = () => {
   useEffect(() => {
     const fetchAlerts = async () => {
       try {
-        const res = await api.get('/notifications/hub');
+        const res = await fetchWithCache('/notifications/hub');
         // Filter only the ALERT types we just created
         const farmAlerts = res.data.filter(n => n.type.startsWith('ALERT_'));
         setAlerts(farmAlerts);

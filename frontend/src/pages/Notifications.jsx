@@ -1,121 +1,282 @@
-import { useTranslation } from "react-i18next";
-import React, { useEffect, useState } from 'react';
-import { Bell, CloudRain, Droplets, Bug, TrendingUp, Sprout, Calendar, LifeBuoy, Package, Clock, CheckCircle } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { Link, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import {
+  Bell, Check, CheckCheck, CloudRain, Droplets, Megaphone, Package,
+  Settings, ShieldCheck, Sprout, Ticket, Trash2, AlertTriangle, Video
+} from 'lucide-react';
+import { toast } from 'react-toastify';
 import api from '../services/api';
-import { Link } from 'react-router-dom';
+import {
+  clearReadNotifications,
+  deleteNotification,
+  fetchNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+} from '../store/slices/notificationSlice';
+import {
+  formatRelativeTime,
+  getCategoryBadgeClass,
+  getCategoryLabel,
+  getUiLabel,
+  groupNotificationsByDate,
+  localizeNotificationText,
+  resolveSafeActionUrl,
+} from '../utils/notificationTemplates';
+
+const ICON_MAP = {
+  weather: CloudRain,
+  crop: Sprout,
+  scan: Droplets,
+  order: Package,
+  delivery: Package,
+  consultation: Video,
+  support: Ticket,
+  inventory: AlertTriangle,
+  system: AlertTriangle,
+  security: ShieldCheck,
+  ads: Megaphone,
+};
+
+const EMPTY_NOTIF_STATE = {};
 
 const Notifications = () => {
-  const { t } = useTranslation();
-  
+  const { i18n } = useTranslation();
+  const lang = i18n.language;
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
 
-  const [notifications, setNotifications] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { items = [], unreadCount = 0, loading = false, hasMore = false, page = 1 } = useSelector(
+    (state) => state.notifications || EMPTY_NOTIF_STATE
+  );
+  const [tab, setTab] = useState('all');
+  const [category, setCategory] = useState('all');
+  const touchStartX = useRef({});
 
   useEffect(() => {
-    const fetchNotifications = async () => {
-      
+    dispatch(fetchNotifications({ tab, category, page: 1, limit: 20, append: false }));
+  }, [tab, category, dispatch]);
 
-      try {
-        const res = await api.get('/notifications/hub');
-        setNotifications(res.data);
-      } catch (err) {
-        console.error("Failed to fetch notifications:", err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchNotifications();
-  }, []);
+  const grouped = useMemo(() => groupNotificationsByDate(items, lang), [items, lang]);
 
-  const getAlertIcon = (type) => {
-    
-
-    switch(type) {
-      case 'ALERT_WEATHER': return <div className="w-12 h-12 rounded-full bg-blue-100 dark:bg-blue-900/40 flex items-center justify-center text-blue-600 dark:text-blue-400"><CloudRain size={24} /></div>;
-      case 'ALERT_IRRIGATION': return <div className="w-12 h-12 rounded-full bg-cyan-100 dark:bg-cyan-900/40 flex items-center justify-center text-cyan-600 dark:text-cyan-400"><Droplets size={24} /></div>;
-      case 'ALERT_DISEASE': return <div className="w-12 h-12 rounded-full bg-red-100 dark:bg-red-900/40 flex items-center justify-center text-red-600 dark:text-red-400"><Bug size={24} /></div>;
-      case 'ALERT_PRICE': return <div className="w-12 h-12 rounded-full bg-amber-100 dark:bg-amber-900/40 flex items-center justify-center text-amber-600 dark:text-amber-400"><TrendingUp size={24} /></div>;
-      case 'ALERT_CROP': return <div className="w-12 h-12 rounded-full bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center text-emerald-600 dark:text-emerald-400"><Sprout size={24} /></div>;
-      case 'CALENDAR': return <div className="w-12 h-12 rounded-full bg-purple-100 dark:bg-purple-900/40 flex items-center justify-center text-purple-600 dark:text-purple-400"><Calendar size={24} /></div>;
-      case 'SUPPORT': return <div className="w-12 h-12 rounded-full bg-pink-100 dark:bg-pink-900/40 flex items-center justify-center text-pink-600 dark:text-pink-400"><LifeBuoy size={24} /></div>;
-      case 'INVENTORY': return <div className="w-12 h-12 rounded-full bg-orange-100 dark:bg-orange-900/40 flex items-center justify-center text-orange-600 dark:text-orange-400"><Package size={24} /></div>;
-      default: return <div className="w-12 h-12 rounded-full bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-gray-600 dark:text-gray-400"><Bell size={24} /></div>;
+  const handleAction = async (e, notif, action) => {
+    e.stopPropagation();
+    try {
+      if (String(action.method || 'POST').toLowerCase() === 'put') await api.put(action.endpoint);
+      else await api.post(action.endpoint);
+      toast.success(`${action.label} completed`);
+      dispatch(markNotificationRead(notif.id));
+      dispatch(fetchNotifications({ tab, category, page: 1, limit: 20 }));
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || `Failed: ${action.label}`);
     }
   };
 
-  const formatTime = (dateString) => {
-    
-
-    const date = new Date(dateString);
-    const now = new Date();
-    const diff = Math.floor((now - date) / 1000 / 60); // minutes
-
-    if (diff < 60) return `${diff}m ago`;
-    if (diff < 1440) return `${Math.floor(diff / 60)}h ago`;
-    return date.toLocaleDateString();
+  const handleSwipeEnd = (notif, endX) => {
+    const startX = touchStartX.current[notif.id];
+    delete touchStartX.current[notif.id];
+    if (typeof startX !== 'number') return;
+    const delta = endX - startX;
+    if (delta < -80) dispatch(deleteNotification(notif.id));
+    else if (delta > 80 && !notif.is_read) dispatch(markNotificationRead(notif.id));
   };
 
+  const categories = ['all', 'crop', 'weather', 'scan', 'order', 'delivery', 'consultation', 'support', 'subscription', 'inventory', 'system'];
+
   return (
-    <div className="p-6 max-w-4xl mx-auto w-full">
-      <div className="flex items-center gap-3 mb-8">
-        <div className="w-12 h-12 rounded-2xl bg-emerald-500 flex items-center justify-center text-white shadow-lg shadow-emerald-500/20">
-          <Bell size={24} />
+    <div className="p-4 sm:p-6 max-w-4xl mx-auto w-full space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-[#047857] flex items-center justify-center text-white">
+            <Bell size={22} />
+          </div>
+          <div>
+            <h1 className="text-2xl font-bold text-[#0F172A] dark:text-white">
+              {getUiLabel('notifications', lang)}
+            </h1>
+            <p className="text-sm text-[#64748B] dark:text-slate-400">
+              {unreadCount > 0 ? `${unreadCount} unread` : getUiLabel('caught_up', lang)}
+            </p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{t("notification_hub")}</h1>
-          <p className="text-gray-500 dark:text-gray-400 text-sm">{t("all_your_farm_alerts")}</p>
+        <div className="flex flex-wrap gap-2">
+          {unreadCount > 0 && (
+            <button
+              type="button"
+              onClick={() => dispatch(markAllNotificationsRead())}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#047857] text-white text-sm font-semibold cursor-pointer"
+            >
+              <CheckCheck size={15} /> {getUiLabel('mark_all_read', lang)}
+            </button>
+          )}
+          {items.some((n) => n.is_read) && (
+            <button
+              type="button"
+              onClick={() => dispatch(clearReadNotifications())}
+              className="px-3 py-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium text-[#64748B] hover:text-rose-600 cursor-pointer"
+            >
+              {getUiLabel('clear_read', lang)}
+            </button>
+          )}
+          <Link
+            to="/settings/notifications"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium text-[#0F172A] dark:text-slate-200"
+          >
+            <Settings size={15} /> {getUiLabel('settings', lang)}
+          </Link>
         </div>
       </div>
 
-      <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden min-h-[500px]">
-        {loading ? (
-          <div className="p-8 space-y-6">
-            {[1, 2, 3, 4].map(i => (
-              <div key={i} className="flex gap-4 animate-pulse">
-                <div className="w-12 h-12 rounded-full bg-gray-200 dark:bg-gray-700 shrink-0"></div>
-                <div className="flex-1 space-y-3 py-1">
-                  <div className="h-5 bg-gray-200 dark:bg-gray-700 rounded w-1/4"></div>
-                  <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-3/4"></div>
-                </div>
-              </div>
+      {/* Filters */}
+      <div className="bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-3 space-y-2.5">
+        <div className="flex gap-1.5 bg-[#F8FAFC] dark:bg-slate-800 p-1 rounded-xl max-w-sm">
+          {['all', 'unread', 'important'].map((tKey) => (
+            <button
+              key={tKey}
+              type="button"
+              onClick={() => setTab(tKey)}
+              className={`flex-1 py-1.5 text-sm font-semibold rounded-lg transition cursor-pointer ${
+                tab === tKey
+                  ? 'bg-white dark:bg-slate-900 text-[#047857] dark:text-emerald-300 shadow-2xs'
+                  : 'text-[#64748B] dark:text-slate-400'
+              }`}
+            >
+              {getUiLabel(tKey, lang)}
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCategory(cat)}
+              className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap border transition cursor-pointer ${
+                category === cat
+                  ? 'border-[#047857] bg-emerald-50 text-[#047857] dark:bg-emerald-950/50 dark:text-emerald-300'
+                  : 'border-[#E2E8F0] dark:border-slate-700 text-[#64748B] dark:text-slate-400'
+              }`}
+            >
+              {getCategoryLabel(cat, lang)}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* History List */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 overflow-hidden">
+        {loading && items.length === 0 ? (
+          <div className="p-6 space-y-4">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-16 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
             ))}
           </div>
-        ) : notifications.length === 0 ? (
-          <div className="flex flex-col items-center justify-center text-center p-20 h-full">
-            <div className="w-20 h-20 bg-emerald-50 dark:bg-emerald-900/20 rounded-full flex items-center justify-center mb-6">
-              <CheckCircle size={40} className="text-emerald-500 opacity-80" />
+        ) : grouped.length === 0 ? (
+          <div className="p-16 text-center">
+            <div className="w-16 h-16 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-[#047857] dark:text-emerald-300 flex items-center justify-center mx-auto mb-4">
+              <Check size={30} />
             </div>
-            <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-2">{t("you_re_all_caught_up")}</h3>
-            <p className="text-gray-500 dark:text-gray-400 max-w-md">{t("there_are_no_active_")}</p>
-            <Link to="/dashboard" className="mt-8 px-6 py-2.5 bg-gray-900 dark:bg-white text-white dark:text-gray-900 font-medium rounded-xl hover:bg-gray-800 dark:hover:bg-gray-100 transition">{t("return_to_dashboard")}</Link>
+            <h3 className="text-lg font-bold text-[#0F172A] dark:text-white">{getUiLabel('caught_up', lang)}</h3>
+            <p className="text-sm text-[#64748B] dark:text-slate-400 mt-1">{getUiLabel('empty_sub', lang)}</p>
           </div>
         ) : (
-          <div className="flex flex-col divide-y divide-gray-100 dark:divide-gray-800/60">
-            {notifications.map((notif) => (
-              <Link 
-                key={notif.id}
-                to={notif.action_url || '#'} 
-                className="flex items-start gap-5 p-6 hover:bg-gray-50 dark:hover:bg-gray-750 transition-colors group"
-              >
-                <div className="shrink-0 mt-1 shadow-sm group-hover:scale-110 transition-transform duration-300">
-                  {getAlertIcon(notif.type)}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex justify-between items-start mb-1.5">
-                    <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                      {notif.title}
-                    </h3>
-                    <span className="flex items-center gap-1 text-xs font-medium text-gray-400 bg-gray-100 dark:bg-gray-800 px-2.5 py-1 rounded-full whitespace-nowrap">
-                      <Clock size={12} />
-                      {formatTime(notif.timestamp)}
-                    </span>
-                  </div>
-                  <p className="text-gray-600 dark:text-gray-300 leading-relaxed text-[15px]">
-                    {notif.description}
-                  </p>
-                </div>
-              </Link>
-            ))}
+          grouped.map((group) => (
+            <section key={group.key}>
+              <h2 className="px-5 py-2 bg-[#F8FAFC] dark:bg-slate-800/60 border-y border-[#E2E8F0] dark:border-slate-800 text-xs font-bold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
+                {group.label}
+              </h2>
+              <div className="divide-y divide-[#E2E8F0] dark:divide-slate-800">
+                {group.items.map((notif) => {
+                  const Icon = ICON_MAP[String(notif.category || '').toLowerCase()] || Bell;
+                  const loc = localizeNotificationText(notif, lang);
+                  return (
+                    <div
+                      key={notif.id}
+                      onTouchStart={(e) => {
+                        touchStartX.current[notif.id] = e.changedTouches?.[0]?.clientX;
+                      }}
+                      onTouchEnd={(e) => handleSwipeEnd(notif, e.changedTouches?.[0]?.clientX)}
+                      onClick={() => {
+                        if (!notif.is_read) dispatch(markNotificationRead(notif.id));
+                        navigate(resolveSafeActionUrl(notif.action_url));
+                      }}
+                      className={`p-4 sm:p-5 flex gap-4 cursor-pointer transition hover:bg-[#F8FAFC] dark:hover:bg-slate-800/50 ${
+                        !notif.is_read ? 'bg-emerald-50/35 dark:bg-emerald-950/15' : ''
+                      } ${notif.priority === 'critical' ? 'border-l-4 border-l-rose-500' : ''}`}
+                    >
+                      <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${getCategoryBadgeClass(notif.category)}`}>
+                        <Icon size={20} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <h3 className={`text-sm sm:text-base ${!notif.is_read ? 'font-bold text-[#0F172A] dark:text-white' : 'font-semibold text-slate-700 dark:text-slate-300'}`}>
+                            {loc.title}
+                          </h3>
+                          <span className="text-xs text-[#64748B] whitespace-nowrap">
+                            {formatRelativeTime(notif.created_at || notif.timestamp, lang)}
+                          </span>
+                        </div>
+                        {loc.message && (
+                          <p className="text-sm text-[#64748B] dark:text-slate-400 mt-1 leading-relaxed">{loc.message}</p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-2 mt-3">
+                          <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${getCategoryBadgeClass(notif.category)}`}>
+                            {getCategoryLabel(notif.category, lang)}
+                          </span>
+                          {(notif.actions || []).map((act) => (
+                            <button
+                              key={act.id}
+                              type="button"
+                              onClick={(e) => handleAction(e, notif, act)}
+                              className="px-3 py-1 rounded-lg bg-[#047857] text-white text-xs font-semibold cursor-pointer"
+                            >
+                              {act.label}
+                            </button>
+                          ))}
+                          {!notif.is_read && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                dispatch(markNotificationRead(notif.id));
+                              }}
+                              className="text-xs font-semibold text-[#047857] dark:text-emerald-400 hover:underline cursor-pointer"
+                            >
+                              Mark read
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            aria-label="Delete notification"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              dispatch(deleteNotification(notif.id));
+                            }}
+                            className="ml-auto p-1.5 rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))
+        )}
+
+        {hasMore && (
+          <div className="p-4 border-t border-[#E2E8F0] dark:border-slate-800 text-center">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => dispatch(fetchNotifications({ tab, category, page: page + 1, limit: 20, append: true }))}
+              className="px-5 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 text-sm font-semibold text-[#047857] dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 cursor-pointer disabled:opacity-50"
+            >
+              {loading ? 'Loading...' : getUiLabel('load_more', lang)}
+            </button>
           </div>
         )}
       </div>

@@ -1,9 +1,19 @@
 import { useState, useEffect } from 'react';
 import { useSelector } from 'react-redux';
-import { 
-  Megaphone, Plus, TrendingUp, Eye, MousePointerClick, 
-  IndianRupee, Pause, Play, Trash2, ExternalLink, AlertCircle, 
-  CheckCircle2, Clock, X, Image as ImageIcon, Sparkles, Loader2
+import {
+  Megaphone,
+  Plus,
+  TrendingUp,
+  Eye,
+  MousePointerClick,
+  IndianRupee,
+  Pause,
+  Play,
+  Trash2,
+  ExternalLink,
+  X,
+  Sparkles,
+  Loader2
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import api from '../services/api';
@@ -34,7 +44,7 @@ const AdvertiserDashboard = () => {
       setLoading(true);
       const res = await api.get('/ads/my-campaigns');
       setCampaigns(res.data || []);
-    } catch (err) {
+    } catch {
       toast.error('Failed to load campaigns');
     } finally {
       setLoading(false);
@@ -93,7 +103,7 @@ const AdvertiserDashboard = () => {
         toast.success('Campaign resumed');
       }
       fetchCampaigns();
-    } catch (err) {
+    } catch {
       toast.error('Failed to update status');
     }
   };
@@ -104,7 +114,7 @@ const AdvertiserDashboard = () => {
       await api.delete(`/ads/campaigns/${campaignId}`);
       toast.success('Campaign removed');
       setCampaigns(prev => prev.filter(c => c.id !== campaignId));
-    } catch (err) {
+    } catch {
       toast.error('Failed to delete campaign');
     }
   };
@@ -121,18 +131,18 @@ const AdvertiserDashboard = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-8">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 dark:text-white tracking-tight flex items-center gap-3">
-            <Megaphone className="w-8 h-8 text-emerald-600" />
+          <h1 className="agri-page-title text-gray-900 dark:text-white flex items-center gap-3">
+            <Megaphone className="w-7 h-7 text-emerald-600 shrink-0" />
             Advertiser Portal
           </h1>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+          <p className="agri-page-subtitle text-gray-500 dark:text-gray-400 mt-1">
             Promote agricultural products, seeds, tools, and services directly to thousands of verified farmers.
           </p>
         </div>
 
         <button
           onClick={() => setShowCreateModal(true)}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md hover:shadow-lg transition active:scale-95"
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-md hover:shadow-lg transition active:scale-95"
         >
           <Plus size={16} /> Create Campaign
         </button>
@@ -142,49 +152,49 @@ const AdvertiserDashboard = () => {
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
         <div className="bg-white dark:bg-gray-800 p-5 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-sm">
           <div className="flex items-center justify-between text-gray-400 mb-2">
-            <span className="text-xs font-medium">Active Campaigns</span>
+            <span className="agri-kpi-label text-gray-500 dark:text-gray-400">Active Campaigns</span>
             <Sparkles size={16} className="text-emerald-500" />
           </div>
-          <p className="text-2xl font-black text-gray-900 dark:text-white">{activeCount}</p>
+          <p className="agri-kpi-value text-gray-900 dark:text-white">{activeCount}</p>
         </div>
 
         <div className="bg-white dark:bg-gray-800 p-5 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-sm">
           <div className="flex items-center justify-between text-gray-400 mb-2">
-            <span className="text-xs font-medium">Total Impressions</span>
+            <span className="agri-kpi-label text-gray-500 dark:text-gray-400">Total Impressions</span>
             <Eye size={16} className="text-blue-500" />
           </div>
-          <p className="text-2xl font-black text-gray-900 dark:text-white">{totalImpressions.toLocaleString()}</p>
+          <p className="agri-kpi-value text-gray-900 dark:text-white">{totalImpressions.toLocaleString()}</p>
         </div>
 
         <div className="bg-white dark:bg-gray-800 p-5 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-sm">
           <div className="flex items-center justify-between text-gray-400 mb-2">
-            <span className="text-xs font-medium">Total Clicks</span>
+            <span className="agri-kpi-label text-gray-500 dark:text-gray-400">Total Clicks</span>
             <MousePointerClick size={16} className="text-teal-500" />
           </div>
-          <p className="text-2xl font-black text-gray-900 dark:text-white">{totalClicks.toLocaleString()}</p>
+          <p className="agri-kpi-value text-gray-900 dark:text-white">{totalClicks.toLocaleString()}</p>
         </div>
 
         <div className="bg-white dark:bg-gray-800 p-5 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-sm">
           <div className="flex items-center justify-between text-gray-400 mb-2">
-            <span className="text-xs font-medium">Average CTR</span>
+            <span className="agri-kpi-label text-gray-500 dark:text-gray-400">Average CTR</span>
             <TrendingUp size={16} className="text-indigo-500" />
           </div>
-          <p className="text-2xl font-black text-gray-900 dark:text-white">{overallCtr}%</p>
+          <p className="agri-kpi-value text-gray-900 dark:text-white">{overallCtr}%</p>
         </div>
 
         <div className="bg-white dark:bg-gray-800 p-5 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-sm col-span-2 lg:col-span-1">
           <div className="flex items-center justify-between text-gray-400 mb-2">
-            <span className="text-xs font-medium">Total Spend</span>
+            <span className="agri-kpi-label text-gray-500 dark:text-gray-400">Total Spend</span>
             <IndianRupee size={16} className="text-amber-500" />
           </div>
-          <p className="text-2xl font-black text-gray-900 dark:text-white">₹{totalSpent.toFixed(2)}</p>
+          <p className="agri-kpi-value text-gray-900 dark:text-white">₹{totalSpent.toFixed(2)}</p>
         </div>
       </div>
 
       {/* Campaigns Table */}
       <div className="bg-white dark:bg-gray-800 rounded-3xl border border-gray-100 dark:border-gray-700 shadow-sm overflow-hidden">
         <div className="p-6 border-b border-gray-100 dark:border-gray-700 flex items-center justify-between">
-          <h3 className="text-base font-bold text-gray-900 dark:text-white">My Campaigns</h3>
+          <h3 className="agri-section-title text-gray-900 dark:text-white">My Campaigns</h3>
           <span className="text-xs text-gray-400">{campaigns.length} total</span>
         </div>
 
@@ -229,7 +239,7 @@ const AdvertiserDashboard = () => {
                           />
                           <div>
                             <p className="font-bold text-gray-900 dark:text-white line-clamp-1">{c.title}</p>
-                            <p className="text-[11px] text-gray-400 line-clamp-1">{c.description}</p>
+                            <p className="text-xs text-gray-500 dark:text-gray-400 line-clamp-1 mt-0.5">{c.description}</p>
                           </div>
                         </div>
                       </td>
@@ -263,7 +273,7 @@ const AdvertiserDashboard = () => {
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold uppercase tracking-wider ${
                           c.status === 'active'
                             ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
                             : c.status === 'pending'
@@ -277,7 +287,7 @@ const AdvertiserDashboard = () => {
                           {c.status}
                         </span>
                         {c.rejection_reason && (
-                          <p className="text-[10px] text-rose-500 mt-0.5 line-clamp-1" title={c.rejection_reason}>
+                          <p className="text-xs text-rose-500 mt-0.5 line-clamp-1" title={c.rejection_reason}>
                             Reason: {c.rejection_reason}
                           </p>
                         )}
@@ -445,7 +455,7 @@ const AdvertiserDashboard = () => {
                 </div>
               </div>
 
-              <div className="p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-xl text-[11px] text-amber-800 dark:text-amber-300">
+              <div className="p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-xl text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
                 Campaigns must be reviewed by platform administrators before going live. Ads are shown only to free users and are 100% hidden from paying premium farmers.
               </div>
 
@@ -483,10 +493,10 @@ const AdvertiserDashboard = () => {
 
             <div className="rounded-2xl border border-amber-300 dark:border-amber-800/60 p-4 bg-amber-50/30 dark:bg-amber-950/20">
               <div className="flex items-center gap-1.5 mb-2">
-                <span className="px-2 py-0.5 rounded text-[9px] font-extrabold uppercase bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300 border border-amber-300">
+                <span className="px-2 py-0.5 rounded text-xs font-bold uppercase bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300 border border-amber-300">
                   Sponsored
                 </span>
-                <span className="text-[10px] text-gray-500">by {previewAd.advertiser_name}</span>
+                <span className="text-xs text-gray-500">by {previewAd.advertiser_name}</span>
               </div>
 
               <img

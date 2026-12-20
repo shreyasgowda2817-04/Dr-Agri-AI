@@ -1,0 +1,27 @@
+# Dr Agri AI — Implementation Status Report
+
+Developer: **Shreyas Gowda HG**  
+Audit Date: Audited and updated continuously across Phases 01–13
+
+## Phase-by-Phase Execution Summary
+
+| Phase | Domain | Status | Key Verification Highlights |
+| :--- | :--- | :--- | :--- |
+| **Phase 01** | Project Audit & Security Bug Fixes | Complete & Unit-Verified | Enforced server-side Role checks on `/auth/register`, single-use SHA-256 reset tokens, atomic Razorpay verification + webhook idempotency, rate limits, DB index setup, HSTS/CSP security headers. |
+| **Phase 02** | Modern Design System | Complete & Unit-Verified | Implemented responsive tailwind dark/light themes persisted per user profile, accessible labels/states (`StateFeedback.jsx`), and mobile-first navigation (`BottomNav.jsx` + `MoreHub.jsx`). |
+| **Phase 03** | Landing Page & Authentication | Complete & Unit-Verified | Built pre-auth EN/KN/HI switcher (`Home.jsx`), live non-PII `GET /public/stats` integration without fabricated farmer quotes, removed unconfigured OAuth `dummy_client_id` fallback (HTTP 503 guard). |
+| **Phase 04** | Farmer Dashboard & Weather | Complete & Unit-Verified | Real `/health-score` telemetry, customizable dashboard widgets, plot-aware async weather & hourly strip with stale-cache transparency + village search. |
+| **Phase 05** | AI Disease Detection & Scan Reports | Complete & Unit-Verified | Client image blur/darkness check & compression (`imageUtils.js`), multi-image scan (`POST /ml/predict`), Gemini fallback chain, uncertainty guardrails withholding products, quota check (`GET /ml/quota`), consent-gated IndexedDB offline queue, shareable reports & timeline. |
+| **Phase 06** | Multilingual AI Assistant | Complete & Unit-Verified | Short/Detailed response modes, opt-in `use_farm_context`, editable speech transcript review before send, image attachment, citations, follow-up chips, expert CTA, feedback persistence (`ai_feedback`). |
+| **Phase 07** | My Crops & Farm Management | Complete & Live-DB Verified | Plot-isolated task filtering (`Calendar.jsx`), polygon `boundary_points` tracing on Leaflet (`FarmManager.jsx`, removed fake soil moisture badge), growth timeline %, harvest projection, yield range, growth photo timeline, async geocoding, ISO QR crop trace cards (`QRCodeSVG`). |
+| **Phase 08** | Expert Consultations & Video | Complete & Unit-Verified | Sequential dispatch queue with expiry rotation, full-queue cancel, spoken language filtering, upfront fees, explicit farmer-crop sharing consent, booking & consultation history, WebRTC signaling. |
+| **Phase 09** | Marketplace, Payments & Finance | Complete & Unit-Verified | Real Cart delivery address (removed `Math.random()` coords & `9999999999` phone), gated simulated test payment modal strictly behind `is_mock`, Cost/Acre & ROI math, receipt OCR, comparison modal, commodity price alerts & RandomForest sufficiency check. |
+| **Phase 10** | Admin Panel, Delivery Portal, Subscriptions & Ads | Complete & Verified | Redesigned 27-route `AdminLayout` + `Admin` (`#047857`/`#F8FAFC`/`240px` collapsed-by-default sidebar, 4 primary KPIs, date-range analytics, slide-over `AdminDetailDrawer`, `/admin/disease-scans`, `/admin/deliveries`, `/admin/feedback`, immutable `audit_logs`), isolated `DeliveryLayout` + `Deliveries` (`My Deliveries`, keyless OSM + OSRM road route, POD signature, issue reporting, strict `driver_id` PII isolation). |
+| **Phase 11** | Advanced Safe Features | Complete & Live-DB Verified | Implemented k-anonymized `GET /reports/regional-outbreaks` (`k>=2` farms), **Soil & Irrigation Lab** (`SoilLab.jsx` wired to `/agronomy/soil-test` & `/agronomy/irrigation`), **Farmer Community & Disease Alerts** (`CommunityHub.jsx` wired to `/cms/community`, `/cms/articles`, weather disease rules & `/reports/regional-outbreaks`), honest `mlops.py` metrics. |
+| **Phase 12** | Performance, Security & Testing | Complete (7-Viewport E2E Verified) | Added route-level `lazy()` splitting, global `ErrorBoundary`, backend 5xx `error_logs` capture, `.env.example`, GitHub CI, `75` pytest + `115` Vitest tests, **plus** headless Chrome CDP verification across `320`, `360`, `390`, `768`, `1024`, `1440`, `1920` viewports and EN/KN/HI language persistence. |
+| **Phase 13** | Hardware, Satellite & Automated Retraining | **Blocked by External Dependencies** | UAV WebSocket telemetry (`WS /drones/stream/{id}` returns `HARDWARE_NOT_CONNECTED`), GPU retraining (`POST /mlops/retrain` returns HTTP `501`), IoT soil hardware & satellite NDVI require physical sensors / external commercial APIs. |
+
+## Explicitly Documented Production Constraints & Mock Gates
+- `ALLOW_DEMO_AUTH` and `ALLOW_MOCK_PAYMENTS` default to `false` and are blocked whenever `ENVIRONMENT=production`.
+- Unconfigured OAuth (`GOOGLE_CLIENT_ID`), Razorpay (`RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET`), and MLOps Retraining return clear `503` / `501` status codes rather than faking success.
+- External cloud credentials (Gemini API HTTP, Razorpay live checkout/webhook delivery, Twilio SMS OTP, Google OAuth consent flow, Cloudinary live uploads, OpenWeatherMap/Agmarknet live HTTP) require staging API keys in `.env` and live network testing at deploy time.

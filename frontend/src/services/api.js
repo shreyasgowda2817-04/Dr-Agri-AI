@@ -97,6 +97,14 @@ api.interceptors.response.use(
           api.defaults.headers.common.Authorization = `Bearer ${access_token}`;
           originalRequest.headers.Authorization = `Bearer ${access_token}`;
 
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('auth:refreshed', {
+                detail: { token: access_token, refreshToken: newRefreshToken, user },
+              })
+            );
+          }
+
           processQueue(null, access_token);
           return api(originalRequest);
         } else {

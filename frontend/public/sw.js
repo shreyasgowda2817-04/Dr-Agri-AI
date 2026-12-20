@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dr-agri-v4';
+const CACHE_NAME = 'dr-agri-v5';
 const urlsToCache = [
   '/',
   '/index.html',
@@ -37,6 +37,20 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
+  // Ignore non-GET requests and non-HTTP(S) schemes (e.g. chrome-extension://)
+  if (event.request.method !== 'GET') {
+    return;
+  }
+  let reqProtocol = '';
+  try {
+    reqProtocol = new URL(event.request.url).protocol;
+  } catch {
+    return;
+  }
+  if (reqProtocol !== 'http:' && reqProtocol !== 'https:') {
+    return;
+  }
+
   // Never cache API requests or Vite development requests
   if (
     event.request.url.includes('/api/v1/') || 
@@ -60,7 +74,7 @@ self.addEventListener('fetch', event => {
           if (response && response.status === 200) {
             const responseClone = response.clone();
             caches.open(CACHE_NAME).then(cache => {
-              cache.put(event.request, responseClone);
+              cache.put(event.request, responseClone).catch(() => {});
             });
           }
           return response;
@@ -91,7 +105,7 @@ self.addEventListener('fetch', event => {
           if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
             const respClone = networkResponse.clone();
             caches.open(CACHE_NAME).then(cache => {
-              cache.put(event.request, respClone);
+              cache.put(event.request, respClone).catch(() => {});
             });
           }
           return networkResponse;
@@ -99,5 +113,45 @@ self.addEventListener('fetch', event => {
           return new Response('Offline asset unavailable.', { status: 404 });
         });
       })
+  );
+});
+
+// Standards-based Web Push background notification display
+self.addEventListener('push', (event) => {
+  if (!event.data) return;
+  let data = {};
+  try {
+    data = event.data.json();
+  } catch {
+    data = { title: 'Dr Agri AI', body: event.data.text() };
+  }
+  const title = data.title || 'Dr Agri AI';
+  const options = {
+    body: data.body || '',
+    icon: '/logo-192.png',
+    badge: '/logo-192.png',
+    tag: data.id || data.category || 'dragri-alert',
+    data: { url: data.url || '/notifications' },
+    renotify: false,
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/notifications';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.navigate(targetUrl).catch(() => {});
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
   );
 });

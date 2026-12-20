@@ -20,8 +20,12 @@ class DiseaseReportBase(BaseModel):
     # Backwards compatibility fields for frontend UI expectations
     crop_name: Optional[str] = "Unknown"
     disease_name: Optional[str] = "Unknown"
-    confidence_score: Optional[float] = 0.0
-    severity: Optional[str] = "Medium"
+    confidence_score: Optional[float] = None
+    severity: Optional[str] = None
+    parent_report_id: Optional[str] = None
+    crop_hint: Optional[str] = None
+    farmer_symptoms: Optional[str] = None
+    error_code: Optional[str] = None
     recommended_treatment: Optional[Any] = {}
     weather_snapshot: Optional[Any] = None
     chart_data: Optional[Any] = None
@@ -62,6 +66,15 @@ class DiseaseReportBase(BaseModel):
     farmer_notes: Optional[List[Dict[str, Any]]] = []
     expert_review: Optional[Dict[str, Any]] = None  # status, reviewer_id, reviewer_name, notes, reviewed_at
     share_token: Optional[str] = None
+    is_public: Optional[bool] = False
+    share_consent: Optional[bool] = False
+    shared_at: Optional[datetime] = None
+    share_include_location: Optional[bool] = False
+    images: Optional[List[str]] = None
+    quality_metrics: Optional[Dict[str, Any]] = None
+    is_validated_severity: Optional[bool] = True
+    is_uncertain: Optional[bool] = False
+    follow_up_date: Optional[str] = None
 
     model_config = ConfigDict(
         populate_by_name=True,

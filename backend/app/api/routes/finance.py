@@ -1,5 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from typing import List, Dict, Any
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from typing import List, Dict, Any, Optional
+import re
 from app.api.dependencies import get_current_user
 from app.models.user import UserResponse
 from app.models.finance import ExpenseItem, RevenueItem, FarmPlot
@@ -14,9 +15,13 @@ router = APIRouter()
 async def create_expense(expense: ExpenseItem, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
     new_expense = MongoExpense(
         user_id=str(current_user.id),
+        farm_id=expense.farm_id,
+        crop_name=expense.crop_name,
+        season=expense.season,
         category=expense.category,
         amount=expense.amount,
         description=expense.description,
+        receipt_url=expense.receipt_url,
         date=expense.date
     )
     exp_dict = new_expense.model_dump()
@@ -27,6 +32,9 @@ async def create_expense(expense: ExpenseItem, current_user: UserResponse = Depe
 async def create_revenue(revenue: RevenueItem, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
     new_revenue = MongoRevenue(
         user_id=str(current_user.id),
+        farm_id=revenue.farm_id,
+        crop_name=revenue.crop_name,
+        season=revenue.season,
         source=revenue.crop_name,
         amount=revenue.amount,
         description=revenue.description,
@@ -34,7 +42,7 @@ async def create_revenue(revenue: RevenueItem, current_user: UserResponse = Depe
     )
     rev_dict = new_revenue.model_dump()
     await db["revenues"].insert_one(rev_dict)
-    
+
     res = RevenueItem.model_validate(rev_dict)
     res.crop_name = rev_dict["source"]
     return res
@@ -79,58 +87,191 @@ async def get_farms(current_user: UserResponse = Depends(get_current_user), db =
     return formatted_farms
 
 @router.get("/summary", response_model=Dict[str, Any])
-async def get_finance_summary(current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
+async def get_finance_summary(
+    farm_id: Optional[str] = Query(None),
+    crop_name: Optional[str] = Query(None),
+    season: Optional[str] = Query(None),
+    current_user: UserResponse = Depends(get_current_user),
+    db = Depends(get_mongo_db),
+):
     user_id = str(current_user.id)
-    
-    # 1. Get all expenses
-    expenses = await db["expenses"].find({"user_id": user_id}).to_list(length=1000)
-    total_expenses = sum(exp.get("amount", 0) for exp in expenses)
-    
-    # Aggregate by category for charts
-    expense_by_category = {}
+    base_query: Dict[str, Any] = {"user_id": user_id}
+    if isinstance(farm_id, str) and farm_id:
+        base_query["farm_id"] = farm_id
+    if isinstance(crop_name, str) and crop_name:
+        base_query["crop_name"] = crop_name
+    if isinstance(season, str) and season:
+        base_query["season"] = season
+
+    expenses = await db["expenses"].find(base_query).to_list(length=1000)
+    total_expenses = round(sum(float(exp.get("amount", 0) or 0) for exp in expenses), 2)
+
+    expense_by_category: Dict[str, float] = {}
     for exp in expenses:
         cat = exp.get("category", "Unknown")
-        expense_by_category[cat] = expense_by_category.get(cat, 0) + exp.get("amount", 0)
-        
-    chart_data = [{"name": k, "value": v} for k, v in expense_by_category.items()]
-    
-    # 2. Get all revenues
-    revenues = await db["revenues"].find({"user_id": user_id}).to_list(length=1000)
-    total_revenue = sum(rev.get("amount", 0) for rev in revenues)
-    
-    # 3. Calculate Profit/Loss
-    profit = total_revenue - total_expenses
-    
-    # Combine into a unified transactions ledger
+        expense_by_category[cat] = expense_by_category.get(cat, 0.0) + float(exp.get("amount", 0) or 0)
+    chart_data = [{"name": k, "value": round(v, 2)} for k, v in expense_by_category.items()]
+
+    rev_query = dict(base_query)
+    if "crop_name" in rev_query:
+        cn = rev_query.pop("crop_name")
+        rev_query["$or"] = [{"crop_name": cn}, {"source": cn}]
+    revenues = await db["revenues"].find(rev_query).to_list(length=1000)
+    total_revenue = round(sum(float(rev.get("amount", 0) or 0) for rev in revenues), 2)
+
+    net_profit = round(total_revenue - total_expenses, 2)
+
+    farms = await db["farm_plots"].find({"user_id": user_id}).to_list(length=100)
+    if isinstance(farm_id, str) and farm_id:
+        farms_filtered = [f for f in farms if f.get("id") == farm_id]
+    else:
+        farms_filtered = farms
+    total_acres = round(sum(float(f.get("area_acres", 0) or 0) for f in farms_filtered), 2)
+    cost_per_acre = round(total_expenses / total_acres, 2) if total_acres > 0 else None
+    roi_percent = round((net_profit / total_expenses) * 100, 1) if total_expenses > 0 else None
+
+    crop_totals: Dict[str, Dict[str, float]] = {}
+    monthly_totals: Dict[str, Dict[str, float]] = {}
+
     transactions = []
     for exp in expenses:
+        amt = float(exp.get("amount", 0) or 0)
+        dt = exp.get("date")
+        dt_iso = dt.isoformat() if dt and hasattr(dt, "isoformat") else (str(dt) if dt else None)
+        month_key = dt_iso[:7] if dt_iso and len(dt_iso) >= 7 else "Unknown"
+        crop_key = exp.get("crop_name") or "General"
+        crop_totals.setdefault(crop_key, {"revenue": 0.0, "expenses": 0.0})["expenses"] += amt
+        monthly_totals.setdefault(month_key, {"revenue": 0.0, "expenses": 0.0})["expenses"] += amt
         transactions.append({
             "id": f"EXP-{exp.get('id')}",
             "type": "Expense",
             "category": exp.get("category"),
-            "amount": exp.get("amount"),
-            "date": exp.get("date").isoformat() if exp.get("date") else None,
+            "crop_name": exp.get("crop_name"),
+            "farm_id": exp.get("farm_id"),
+            "season": exp.get("season"),
+            "amount": amt,
+            "date": dt_iso,
             "description": exp.get("description")
         })
+
     for rev in revenues:
+        amt = float(rev.get("amount", 0) or 0)
+        dt = rev.get("date")
+        dt_iso = dt.isoformat() if dt and hasattr(dt, "isoformat") else (str(dt) if dt else None)
+        month_key = dt_iso[:7] if dt_iso and len(dt_iso) >= 7 else "Unknown"
+        crop_key = rev.get("crop_name") or rev.get("source") or "General"
+        crop_totals.setdefault(crop_key, {"revenue": 0.0, "expenses": 0.0})["revenue"] += amt
+        monthly_totals.setdefault(month_key, {"revenue": 0.0, "expenses": 0.0})["revenue"] += amt
         transactions.append({
             "id": f"REV-{rev.get('id')}",
             "type": "Revenue",
             "category": rev.get("source"),
-            "amount": rev.get("amount"),
-            "date": rev.get("date").isoformat() if rev.get("date") else None,
+            "crop_name": rev.get("crop_name") or rev.get("source"),
+            "farm_id": rev.get("farm_id"),
+            "season": rev.get("season"),
+            "amount": amt,
+            "date": dt_iso,
             "description": rev.get("description")
         })
-        
-    # Sort by date descending
+
     transactions.sort(key=lambda x: x["date"] or "", reverse=True)
-    
+
+    by_crop = [
+        {
+            "crop_name": k,
+            "revenue": round(v["revenue"], 2),
+            "expenses": round(v["expenses"], 2),
+            "net_profit": round(v["revenue"] - v["expenses"], 2),
+        }
+        for k, v in crop_totals.items()
+    ]
+    monthly_breakdown = [
+        {
+            "month": k,
+            "revenue": round(v["revenue"], 2),
+            "expenses": round(v["expenses"], 2),
+            "net_profit": round(v["revenue"] - v["expenses"], 2),
+        }
+        for k, v in sorted(monthly_totals.items())
+    ]
+
     return {
         "total_expenses": total_expenses,
         "total_revenue": total_revenue,
-        "net_profit": profit,
+        "net_profit": net_profit,
+        "total_acres": total_acres,
+        "cost_per_acre": cost_per_acre,
+        "roi_percent": roi_percent,
+        "by_crop": by_crop,
+        "monthly_breakdown": monthly_breakdown,
         "expense_breakdown": chart_data,
         "transactions": transactions
+    }
+
+
+@router.post("/receipt-ocr")
+async def parse_receipt_ocr(
+    file: Optional[UploadFile] = File(None),
+    ocr_text: Optional[str] = Form(None),
+    current_user: UserResponse = Depends(get_current_user),
+):
+    """Extract expense amount & category from uploaded receipt photo or text with local regex fallback."""
+    from app.core.config import settings
+
+    extracted_amount = None
+    suggested_category = "Fertilizer"
+    suggested_description = "Farm supply receipt"
+    mode = "local_parser"
+
+    if file is not None and hasattr(file, "read") and settings.GEMINI_API_KEY:
+        try:
+            raw_bytes = await file.read()
+            if raw_bytes:
+                from google.genai import types
+                from app.services.gemini_service import gemini_fallback_service
+
+                prompt = [
+                    types.Part.from_text(
+                        text='Read this agricultural receipt and reply in JSON keys: amount (number), category (Seeds/Fertilizer/Pesticide/Labor/Equipment/Other), description (short text).'
+                    ),
+                    types.Part.from_bytes(data=raw_bytes, mime_type=file.content_type or "image/jpeg"),
+                ]
+                reply_text, _ = gemini_fallback_service.generate_text(
+                    prompt=prompt,
+                    response_mime_type="application/json",
+                    feature_name="receipt_ocr",
+                )
+                import json
+                parsed = json.loads(reply_text)
+                extracted_amount = float(parsed.get("amount")) if parsed.get("amount") else None
+                suggested_category = parsed.get("category") or suggested_category
+                suggested_description = parsed.get("description") or suggested_description
+                mode = "gemini_vision"
+        except Exception:
+            pass
+
+    source_text = ocr_text or (file.filename if file and hasattr(file, "filename") else "") or ""
+    if extracted_amount is None and source_text:
+        m = re.findall(r"(?:rs\.?|inr|₹|\btotal\b[:\s]*)?\s*(\d{2,6}(?:\.\d{1,2})?)", source_text, re.I)
+        if m:
+            nums = [float(x) for x in m]
+            extracted_amount = max(nums)
+
+    lower_txt = source_text.lower()
+    if any(k in lower_txt for k in ("seed", "hybrid")):
+        suggested_category = "Seeds"
+    elif any(k in lower_txt for k in ("fungicide", "pesticide", "neem", "spray")):
+        suggested_category = "Pesticide"
+    elif any(k in lower_txt for k in ("labor", "wage", "worker")):
+        suggested_category = "Labor"
+    elif any(k in lower_txt for k in ("pump", "pipe", "tool", "sprayer")):
+        suggested_category = "Equipment"
+
+    return {
+        "suggested_amount": extracted_amount,
+        "suggested_category": suggested_category,
+        "suggested_description": suggested_description,
+        "extraction_mode": mode,
     }
 
 @router.get("/dossier")

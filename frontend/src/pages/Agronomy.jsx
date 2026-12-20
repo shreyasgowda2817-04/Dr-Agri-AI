@@ -1,30 +1,69 @@
 import { useTranslation } from "react-i18next";
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../services/api';
 import useFetchWithCache from '../hooks/useFetchWithCache';
 import useSpeechRecognition from '../hooks/useSpeechRecognition';
+import { compressCropImage } from '../utils/imageUtils';
+import { normalizeLangCode, speakText, stopSpeaking } from '../utils/languageUtils';
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Send, Bot, User, Sparkles, Sprout, CloudRain, Tractor, ChevronDown, 
-  Plus, MessageSquare, Trash2, Menu, Edit2, Check, X, ChartArea, 
-  RadioTower, Thermometer, Wind, Droplets, Umbrella, MapPin, Clock, 
-  Mic, MicOff, RotateCcw, Copy, Volume2, VolumeX, AlertTriangle, ShieldCheck
+import {
+  Send, Bot, User, Sparkles, Sprout, CloudRain, Tractor, ChevronDown,
+  Plus, MessageSquare, Trash2, Menu, Edit2, Check, X, ChartArea,
+  RadioTower, Thermometer, Wind, Droplets, Umbrella, MapPin, Clock,
+  Mic, MicOff, RotateCcw, Copy, Volume2, VolumeX, AlertTriangle, ShieldCheck,
+  ThumbsUp, ThumbsDown, ImagePlus, PhoneCall
 } from 'lucide-react';
 
-const SUGGESTIONS = [
-  { icon: Sprout, text: "What fertilizer is best for my crops?" },
-  { icon: CloudRain, text: "Should I spray pesticide today given the weather?" },
-  { icon: Tractor, text: "How can I improve my farm's yield this season?" },
-  { icon: ChartArea, text: "Can you help me analyze crop prices?" },
-  { icon: RadioTower, text: "What's the weather like for my farm today?" }
-];
+const SUGGESTION_ICONS = [Sprout, CloudRain, Tractor, ChartArea, RadioTower];
 
-const WELCOME_MSG = { 
-  id: 'welcome',
-  sender: 'ai', 
-  text: "Hello! I am Dr Agri AI, your elite AI Agronomist.\n\nI have access to your saved farm profile, crops, and live local weather data. How can I help you optimize your yield today?",
-  source: 'agronomy_knowledge_engine',
-  model_used: 'Dr Agri AI Agronomist'
+const SUGGESTIONS_BY_LANG = {
+  en: [
+    "What fertilizer is best for my crops?",
+    "Should I spray pesticide today given the weather?",
+    "How can I improve my farm's yield this season?",
+    "Can you help me analyze crop prices?",
+    "What's the weather like for my farm today?"
+  ],
+  kn: [
+    "ನನ್ನ ಬೆಳೆಗಳಿಗೆ ಯಾವ ಗೊಬ್ಬರ ಉತ್ತಮವಾಗಿದೆ?",
+    "ಇಂದಿನ ಹವಾಮಾನದಲ್ಲಿ ಕೀಟನಾಶಕ ಸಿಂಪಡಿಸಬಹುದೇ?",
+    "ಈ ಹಂಗಾಮಿನಲ್ಲಿ ನನ್ನ ತೋಟದ ಇಳುವರಿಯನ್ನು ಹೇಗೆ ಹೆಚ್ಚಿಸುವುದು?",
+    "ಬೆಳೆಗಳ ಮಾರುಕಟ್ಟೆ ಬೆಲೆಗಳನ್ನು ವಿಶ್ಲೇಷಿಸಲು ಸಹಾಯ ಮಾಡುವಿರಾ?",
+    "ಇಂದು ನನ್ನ ತೋಟದ ಹವಾಮಾನ ಹೇಗಿದೆ?"
+  ],
+  hi: [
+    "मेरी फसलों के लिए कौन सी खाद सबसे अच्छी है?",
+    "क्या आज के मौसम में कीटनाशक छिड़काव करना चाहिए?",
+    "इस सीज़न में मैं अपनी फसल की उपज कैसे बढ़ा सकता हूँ?",
+    "क्या आप फसल के मंडी भाव का विश्लेषण करने में मदद कर सकते हैं?",
+    "आज मेरे खेत के लिए मौसम कैसा है?"
+  ]
+};
+
+const toAgronomySpeechLocale = (rawLang) => {
+  const norm = normalizeLangCode(rawLang);
+  if (norm === 'kn') return 'kn-IN';
+  if (norm === 'hi') return 'hi-IN';
+  if (norm === 'te') return 'te-IN';
+  if (norm === 'ta') return 'ta-IN';
+  return 'en-US';
+};
+
+const makeWelcomeMsg = (rawLang = 'en') => {
+  const norm = normalizeLangCode(rawLang);
+  const copy = {
+    en: "Hello! I am Dr Agri AI, your elite AI Agronomist.\n\nI have access to your saved farm profile, crops, and live local weather data. How can I help you optimize your yield today?",
+    kn: "ನಮಸ್ಕಾರ! ನಾನು ಡಾ. ಅಗ್ರಿ AI, ನಿಮ್ಮ ಕೃಷಿ ತಜ್ಞ ಸಹಾಯಕ.\n\nನಿಮ್ಮ ತೋಟದ ಬೆಳೆಗಳು ಮತ್ತು ಸ್ಥಳೀಯ ಹವಾಮಾನದ ಮಾಹಿತಿಯ ಆಧಾರದ ಮೇಲೆ ಇಂದು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?",
+    hi: "नमस्ते! मैं डॉ. एग्री AI हूँ, आपका कृषि विशेषज्ञ सहायक।\n\nमैं आपकी फसलों और स्थानीय मौसम की जानकारी के साथ आज आपकी उपज बढ़ाने में कैसे मदद कर सकता हूँ?"
+  };
+  return {
+    id: 'welcome',
+    sender: 'ai',
+    text: copy[norm] || copy.en,
+    source: 'agronomy_knowledge_engine',
+    model_used: norm === 'kn' ? 'ಡಾ. ಅಗ್ರಿ AI' : norm === 'hi' ? 'डॉ. एग्री AI' : 'Dr Agri AI'
+  };
 };
 
 // ─── RICH MARKDOWN RENDERER ──────────────────────────────────────────
@@ -159,17 +198,18 @@ const MarkdownMessage = ({ content }) => {
 
 // ─── MAIN AGRONOMY COMPONENT ─────────────────────────────────────────
 const Agronomy = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
   // State for History
   const [sessions, setSessions] = useState(() => {
+    const initialWelcome = makeWelcomeMsg(i18n?.language || 'en');
     try {
       const saved = localStorage.getItem('agrivision_chat_history');
       let parsed = saved ? JSON.parse(saved) : [];
       parsed = parsed.filter(s => !(s.title === 'New Chat' && s.messages.length <= 1));
-      return [{ id: Date.now().toString(), title: 'New Chat', messages: [WELCOME_MSG] }, ...parsed];
-    } catch (e) {
-      return [{ id: Date.now().toString(), title: 'New Chat', messages: [WELCOME_MSG] }];
+      return [{ id: Date.now().toString(), title: 'New Chat', messages: [initialWelcome] }, ...parsed];
+    } catch {
+      return [{ id: Date.now().toString(), title: 'New Chat', messages: [initialWelcome] }];
     }
   });
 
@@ -177,11 +217,18 @@ const Agronomy = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [language, setLanguage] = useState('en-US');
+  const [language, setLanguage] = useState(() => toAgronomySpeechLocale(i18n?.language || 'en'));
   const [editingChatId, setEditingChatId] = useState(null);
   const [editTitle, setEditTitle] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState(null);
   const [speakingMsgId, setSpeakingMsgId] = useState(null);
+  const [answerMode, setAnswerMode] = useState('short');
+  const [useFarmContext, setUseFarmContext] = useState(true);
+  const [attachedImage, setAttachedImage] = useState(null); // { dataUrl, name }
+  const [feedbackByMsg, setFeedbackByMsg] = useState({});
+  const [voiceDraftReady, setVoiceDraftReady] = useState(false);
+
+  const imageInputRef = useRef(null);
 
   const activeSession = sessions.find(s => s.id === activeSessionId) || sessions[0];
   const messages = activeSession?.messages || [];
@@ -191,7 +238,6 @@ const Agronomy = () => {
     isListening, 
     transcript, 
     interimTranscript,
-    setTranscript, 
     resetTranscript, 
     toggleListening, 
     stopListening,
@@ -199,10 +245,11 @@ const Agronomy = () => {
     hasSupport 
   } = useSpeechRecognition(language);
 
-  // Sync speech transcript with input
+  // Sync speech transcript with input for explicit farmer review before sending
   useEffect(() => {
     if (transcript) {
       setInput(transcript);
+      setVoiceDraftReady(true);
     }
   }, [transcript]);
 
@@ -216,7 +263,7 @@ const Agronomy = () => {
   useEffect(() => {
     try {
       localStorage.setItem('agrivision_chat_history', JSON.stringify(sessions));
-    } catch (e) {}
+    } catch {}
   }, [sessions]);
 
   // Auto scroll to bottom
@@ -233,42 +280,44 @@ const Agronomy = () => {
     scrollToBottom();
   }, [messages, loading, activeSessionId, scrollToBottom]);
 
-  // Handle Speech Synthesis (TTS)
-  const handleToggleSpeak = useCallback((msg) => {
-    if (typeof window === 'undefined' || !window.speechSynthesis) return;
+  // Keep assistant language in sync with global app language
+  useEffect(() => {
+    setLanguage(toAgronomySpeechLocale(i18n?.language || 'en'));
+  }, [i18n?.language]);
 
+  // Refresh welcome greeting for fresh sessions when language changes
+  useEffect(() => {
+    const welcome = makeWelcomeMsg(language);
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.messages?.length === 1 && s.messages[0]?.id === 'welcome'
+          ? { ...s, messages: [welcome] }
+          : s
+      )
+    );
+  }, [language]);
+
+  // Handle Speech Synthesis (TTS) with async Chrome voice loading
+  const handleToggleSpeak = useCallback((msg) => {
     if (speakingMsgId === msg.id) {
-      window.speechSynthesis.cancel();
+      stopSpeaking();
       setSpeakingMsgId(null);
       return;
     }
 
-    // Cancel any ongoing speech
-    window.speechSynthesis.cancel();
-
-    // Clean markdown symbols for natural speech
-    const cleanSpeech = msg.text
-      .replace(/[*#_`•]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-    const utterance = new SpeechSynthesisUtterance(cleanSpeech);
-    utterance.lang = language || 'en-US';
-    utterance.rate = 0.95; // comfortable cadence for agricultural guidance
-
-    utterance.onend = () => setSpeakingMsgId(null);
-    utterance.onerror = () => setSpeakingMsgId(null);
-
-    setSpeakingMsgId(msg.id);
-    window.speechSynthesis.speak(utterance);
-  }, [speakingMsgId, language]);
+    speakText(msg.text, language || i18n?.language || 'en', {
+      rate: 0.95,
+      onStart: () => setSpeakingMsgId(msg.id),
+      onEnd: () => setSpeakingMsgId(null),
+      onError: () => setSpeakingMsgId(null),
+      onUnsupported: () => setSpeakingMsgId(null),
+    });
+  }, [speakingMsgId, language, i18n?.language]);
 
   // Stop speech synthesis on unmount
   useEffect(() => {
     return () => {
-      if (typeof window !== 'undefined' && window.speechSynthesis) {
-        window.speechSynthesis.cancel();
-      }
+      stopSpeaking();
     };
   }, []);
 
@@ -295,7 +344,7 @@ const Agronomy = () => {
       const newSession = {
         id: Date.now().toString(),
         title: 'New Chat',
-        messages: [WELCOME_MSG]
+        messages: [makeWelcomeMsg(language)]
       };
       setSessions(prev => [newSession, ...prev]);
       setActiveSessionId(newSession.id);
@@ -308,7 +357,7 @@ const Agronomy = () => {
     e.stopPropagation();
     const updated = sessions.filter(s => s.id !== id);
     if (updated.length === 0) {
-      const newSession = { id: Date.now().toString(), title: 'New Chat', messages: [WELCOME_MSG] };
+      const newSession = { id: Date.now().toString(), title: 'New Chat', messages: [makeWelcomeMsg(language)] };
       setSessions([newSession]);
       setActiveSessionId(newSession.id);
     } else {
@@ -341,16 +390,44 @@ const Agronomy = () => {
     }));
   };
 
+  const handleImagePick = async (e) => {
+    const raw = e.target.files?.[0];
+    if (!raw || !raw.type?.startsWith('image/')) return;
+    const compressed = await compressCropImage(raw);
+    const reader = new FileReader();
+    reader.onload = () => {
+      setAttachedImage({ dataUrl: String(reader.result || ''), name: compressed.file.name });
+    };
+    reader.readAsDataURL(compressed.file);
+    e.target.value = '';
+  };
+
+  const handleFeedback = async (msg, rating, prevUserQuery = '') => {
+    setFeedbackByMsg((prev) => ({ ...prev, [msg.id]: rating }));
+    try {
+      await api.post('/chat/feedback', {
+        message_id: msg.id,
+        rating,
+        query: prevUserQuery,
+        reply: msg.text,
+      });
+    } catch {
+      // non-blocking
+    }
+  };
+
   const handleSend = async (textOverride = null) => {
     // If speech recognition is running, stop it cleanly
     if (isListening && typeof stopListening === 'function') stopListening();
-    if (typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.cancel();
+    stopSpeaking();
     setSpeakingMsgId(null);
 
     const textToSend = typeof textOverride === 'string' ? textOverride : input;
-    if (!textToSend || !textToSend.trim() || loading) return;
+    if ((!textToSend || !textToSend.trim()) && !attachedImage) return;
+    if (loading) return;
 
-    const trimmedText = textToSend.trim();
+    const trimmedText = (textToSend || 'Please inspect this crop leaf image.').trim();
+    const imageToSubmit = attachedImage?.dataUrl || null;
 
     // Prepare multi-turn history from current session messages
     const historyPayload = messages
@@ -361,10 +438,18 @@ const Agronomy = () => {
         content: m.text
       }));
 
-    const userMsg = { id: Date.now().toString(), sender: 'user', text: trimmedText, timestamp: Date.now() };
+    const userMsg = {
+      id: Date.now().toString(),
+      sender: 'user',
+      text: trimmedText,
+      imageDataUrl: imageToSubmit,
+      timestamp: Date.now()
+    };
     const newMessages = [...messages, userMsg];
     updateActiveSession(newMessages);
     setInput('');
+    setAttachedImage(null);
+    setVoiceDraftReady(false);
     if (typeof resetTranscript === 'function') resetTranscript();
     setLoading(true);
 
@@ -372,24 +457,30 @@ const Agronomy = () => {
       const response = await api.post('/chat/message', {
         message: trimmedText,
         language: language,
-        history: historyPayload
+        history: historyPayload,
+        answer_mode: answerMode,
+        use_farm_context: useFarmContext,
+        ...(imageToSubmit ? { image_base64: imageToSubmit } : {}),
       });
-      
-      const aiMsg = { 
-        id: (Date.now() + 1).toString(), 
-        sender: 'ai', 
+
+      const aiMsg = {
+        id: (Date.now() + 1).toString(),
+        sender: 'ai',
         text: response.data.reply,
         source: response.data?.source,
         model_used: response.data?.model_used,
         warning: response.data?.warning,
+        citations: response.data?.citations || [],
+        follow_up_suggestions: response.data?.follow_up_suggestions || [],
+        quick_actions: response.data?.quick_actions || [],
         timestamp: Date.now()
       };
       updateActiveSession([...newMessages, aiMsg]);
     } catch (error) {
       console.error("Agronomy chat error:", error);
-      const errorMsg = { 
-        id: (Date.now() + 1).toString(), 
-        sender: 'ai', 
+      const errorMsg = {
+        id: (Date.now() + 1).toString(),
+        sender: 'ai',
         text: "I'm sorry, I'm having trouble connecting to the agronomy intelligence engine right now. Please tap Retry to try again.",
         isError: true,
         failedText: trimmedText,
@@ -526,24 +617,65 @@ const Agronomy = () => {
               <Sparkles size={16} className="sm:w-5 sm:h-5" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-base sm:text-xl font-black text-gray-900 dark:text-white leading-tight truncate">{t("dr agri ai")}</h1>
-              <p className="text-[10px] sm:text-xs font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-widest hidden sm:block truncate">{t("context_aware_agrono")}</p>
+              <h1 className="text-base sm:text-xl font-bold text-gray-900 dark:text-white leading-tight truncate">{t("dr agri ai")}</h1>
+              <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-widest hidden sm:block truncate">{t("context_aware_agrono")}</p>
             </div>
           </div>
           
-          <div className="relative group shrink-0">
-            <select 
-              value={language}
-              onChange={(e) => setLanguage(e.target.value)}
-              className="appearance-none bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 text-xs sm:text-sm font-bold py-1.5 sm:py-2 pl-2.5 sm:pl-4 pr-7 sm:pr-10 rounded-xl border border-gray-200 dark:border-gray-700 outline-none cursor-pointer focus:ring-2 focus:ring-emerald-500 transition"
+          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+            <label className="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 px-2.5 py-1.5 rounded-xl cursor-pointer">
+              <input
+                type="checkbox"
+                checked={useFarmContext}
+                onChange={(e) => setUseFarmContext(e.target.checked)}
+                className="accent-[#096B50]"
+              />
+              <span>{t('farm_context', 'Farm Context')}</span>
+            </label>
+
+            <div className="inline-flex bg-gray-100 dark:bg-gray-800 rounded-xl p-0.5 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setAnswerMode('short')}
+                className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                  answerMode === 'short' ? 'bg-[#096B50] text-white' : 'text-gray-600 dark:text-gray-300'
+                }`}
+              >
+                {t('short_mode', 'Short')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAnswerMode('detailed')}
+                className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                  answerMode === 'detailed' ? 'bg-[#096B50] text-white' : 'text-gray-600 dark:text-gray-300'
+                }`}
+              >
+                {t('detailed_mode', 'Detailed')}
+              </button>
+            </div>
+
+            <div className="relative group shrink-0">
+              <select
+                value={language}
+                onChange={(e) => setLanguage(e.target.value)}
+                aria-label="Select assistant language"
+                className="appearance-none bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 text-xs sm:text-sm font-bold py-1.5 sm:py-2 pl-2.5 sm:pl-4 pr-7 sm:pr-10 rounded-xl border border-gray-200 dark:border-gray-700 outline-none cursor-pointer focus:ring-2 focus:ring-[#096B50] transition"
+              >
+                <option value="en-US">English</option>
+                <option value="hi-IN">हिंदी (Hindi)</option>
+                <option value="kn-IN">ಕನ್ನಡ (Kannada)</option>
+                <option value="te-IN">తెలుగు (Telugu)</option>
+                <option value="ta-IN">தமிழ் (Tamil)</option>
+              </select>
+              <ChevronDown size={14} className="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none" />
+            </div>
+
+            <Link
+              to="/consult"
+              className="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl bg-[#096B50]/10 text-[#096B50] dark:text-[#D3F881] hover:bg-[#096B50]/20 transition"
             >
-              <option value="en-US">{t("english")}</option>
-              <option value="hi-IN">{t("hindi")}</option>
-              <option value="kn-IN">{t("kannada")}</option>
-              <option value="te-IN">{t("telugu")}</option>
-              <option value="ta-IN">{t("tamil")}</option>
-            </select>
-            <ChevronDown size={14} className="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none" />
+              <PhoneCall size={14} /> {t('human_expert', 'Human Expert')}
+            </Link>
           </div>
         </div>
         
@@ -623,7 +755,12 @@ const Agronomy = () => {
                         : 'bg-white dark:bg-gray-900 border border-gray-200/80 dark:border-gray-800 text-gray-900 dark:text-gray-100 rounded-tl-sm shadow-xs'
                     }`}>
                       {msg.sender === 'user' ? (
-                        <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{msg.text}</p>
+                        <div className="space-y-2">
+                          {msg.imageDataUrl && (
+                            <img src={msg.imageDataUrl} alt="Attached crop" className="w-40 h-28 object-cover rounded-xl border border-white/20" />
+                          )}
+                          <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{msg.text}</p>
+                        </div>
                       ) : (
                         <MarkdownMessage content={msg.text} />
                       )}
@@ -652,12 +789,12 @@ const Agronomy = () => {
                           {copiedMsgId === msg.id ? (
                             <>
                               <Check size={13} className="text-emerald-500" />
-                              <span className="text-[11px] text-emerald-500 font-semibold">Copied!</span>
+                              <span className="text-xs text-emerald-500 font-semibold">Copied!</span>
                             </>
                           ) : (
                             <>
                               <Copy size={13} />
-                              <span className="text-[11px] hidden sm:inline">Copy</span>
+                              <span className="text-xs hidden sm:inline">Copy</span>
                             </>
                           )}
                         </button>
@@ -675,21 +812,86 @@ const Agronomy = () => {
                           {speakingMsgId === msg.id ? (
                             <>
                               <VolumeX size={13} className="text-red-500 animate-pulse" />
-                              <span className="text-[11px] text-emerald-600 dark:text-emerald-400">Playing...</span>
+                              <span className="text-xs text-emerald-600 dark:text-emerald-400">{t('voice_stop', 'Stop')}</span>
                             </>
                           ) : (
                             <>
                               <Volume2 size={13} />
-                              <span className="text-[11px] hidden sm:inline">Listen</span>
+                              <span className="text-xs hidden sm:inline">{t('voice_listen', 'Listen')}</span>
                             </>
                           )}
                         </button>
 
+                        {/* Feedback (Helpful / Not Helpful) */}
+                        <button
+                          type="button"
+                          onClick={() => handleFeedback(msg, 'up')}
+                          aria-label="Mark response helpful"
+                          className={`p-1 rounded transition cursor-pointer ${
+                            feedbackByMsg[msg.id] === 'up' ? 'text-[#096B50] dark:text-[#D3F881]' : 'hover:text-[#096B50]'
+                          }`}
+                        >
+                          <ThumbsUp size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleFeedback(msg, 'down')}
+                          aria-label="Mark response not helpful"
+                          className={`p-1 rounded transition cursor-pointer ${
+                            feedbackByMsg[msg.id] === 'down' ? 'text-rose-500' : 'hover:text-rose-500'
+                          }`}
+                        >
+                          <ThumbsDown size={13} />
+                        </button>
+
                         {/* Intelligence Source Badge */}
-                        <span className="ml-auto text-[10px] uppercase tracking-wider font-bold text-gray-400 dark:text-gray-600 flex items-center gap-1">
+                        <span className="ml-auto text-xs uppercase tracking-wider font-bold text-gray-400 dark:text-gray-600 flex items-center gap-1">
                           <ShieldCheck size={11} className="text-emerald-500/70" />
-                          {msg.source === 'gemini' ? (msg.model_used || 'Gemini 2.5 Flash') : 'Agronomy Engine'}
+                          {msg.source === 'gemini' ? (msg.model_used || t('dr agri ai', 'Dr Agri AI')) : t('dr agri ai', 'Dr Agri AI')}
                         </span>
+                      </div>
+                    )}
+
+                    {/* Citations, Quick Actions & Follow-Up Questions */}
+                    {msg.sender === 'ai' && !msg.isError && (msg.citations?.length > 0 || msg.follow_up_suggestions?.length > 0) && (
+                      <div className="space-y-2 pt-1 px-1">
+                        {msg.citations?.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 text-xs font-semibold text-gray-500 dark:text-gray-400">
+                            <span>Sources:</span>
+                            {msg.citations.map((c, ci) => (
+                              <span key={ci} className="px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
+                                {c}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {msg.follow_up_suggestions?.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {msg.follow_up_suggestions.map((sug, si) => (
+                              <button
+                                key={si}
+                                type="button"
+                                onClick={() => handleSend(sug)}
+                                className="text-xs font-bold px-2.5 py-1 rounded-xl bg-[#096B50]/10 text-[#096B50] dark:text-[#D3F881] hover:bg-[#096B50]/20 transition cursor-pointer"
+                              >
+                                + {sug}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {msg.quick_actions?.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {msg.quick_actions.map((qa, qi) => (
+                              <Link
+                                key={qi}
+                                to={qa.path}
+                                className="text-xs font-bold px-2.5 py-1 rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-[#096B50]"
+                              >
+                                {qa.label} →
+                              </Link>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -723,15 +925,18 @@ const Agronomy = () => {
             {/* Quick Suggestions (Shown when conversation is short) */}
             {messages.length <= 2 && (
               <div className="flex flex-wrap gap-2 mb-3">
-                {SUGGESTIONS.map((sug, idx) => (
-                  <button
-                    key={idx}
-                    onClick={() => handleSend(sug.text)}
-                    className="flex items-center gap-2 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 text-xs font-semibold px-3.5 py-1.5 rounded-full hover:bg-emerald-50 dark:hover:bg-emerald-900/30 hover:text-emerald-700 dark:hover:text-emerald-400 hover:border-emerald-300 transition cursor-pointer"
-                  >
-                    <sug.icon size={13} className="text-emerald-500" /> {sug.text}
-                  </button>
-                ))}
+                {(SUGGESTIONS_BY_LANG[normalizeLangCode(language)] || SUGGESTIONS_BY_LANG.en).map((sugText, idx) => {
+                  const IconComp = SUGGESTION_ICONS[idx % SUGGESTION_ICONS.length];
+                  return (
+                    <button
+                      key={idx}
+                      onClick={() => handleSend(sugText)}
+                      className="flex items-center gap-2 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 text-xs font-semibold px-3.5 py-1.5 rounded-full hover:bg-emerald-50 dark:hover:bg-emerald-900/30 hover:text-emerald-700 dark:hover:text-emerald-400 hover:border-emerald-300 transition cursor-pointer"
+                    >
+                      <IconComp size={13} className="text-emerald-500" /> {sugText}
+                    </button>
+                  );
+                })}
               </div>
             )}
 
@@ -739,12 +944,55 @@ const Agronomy = () => {
             {isListening && interimTranscript && (
               <div className="mb-2 px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2 animate-pulse">
                 <Mic size={13} className="text-red-500 shrink-0" />
-                <span className="truncate">Hearing: <em>"{interimTranscript}"</em></span>
+                <span className="truncate">{t('hearing_voice', 'Hearing')}: <em>"{interimTranscript}"</em></span>
               </div>
             )}
 
+            {/* Editable Transcript Review Banner */}
+            {voiceDraftReady && input.trim() && !isListening && (
+              <div className="mb-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+                <span>{t('voice_captured_review', 'Voice transcript captured — review or edit below before sending.')}</span>
+                <button
+                  type="button"
+                  onClick={() => { setInput(''); setVoiceDraftReady(false); }}
+                  className="font-bold underline shrink-0"
+                >
+                  {t('clear_text', 'Clear')}
+                </button>
+              </div>
+            )}
+
+            {/* Attached Image Preview */}
+            {attachedImage && (
+              <div className="mb-2 flex items-center gap-2.5 bg-[#F7F9F4] dark:bg-gray-800 p-2 rounded-xl border border-gray-200 dark:border-gray-700 w-fit">
+                <img src={attachedImage.dataUrl} alt="Selected leaf" className="w-10 h-10 rounded-lg object-cover" />
+                <span className="text-xs font-bold text-gray-700 dark:text-gray-200 max-w-[140px] truncate">{attachedImage.name}</span>
+                <button type="button" onClick={() => setAttachedImage(null)} className="text-gray-400 hover:text-red-500 p-1">
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handleImagePick}
+            />
+
             {/* Input Box */}
             <div className="relative flex items-center gap-2 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded-2xl p-1.5 focus-within:ring-2 focus-within:ring-emerald-500 focus-within:border-transparent transition shadow-xs">
+              <button
+                type="button"
+                onClick={() => imageInputRef.current?.click()}
+                className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:bg-gray-100 cursor-pointer"
+                title="Attach crop image"
+                aria-label="Attach crop image"
+              >
+                <ImagePlus size={18} />
+              </button>
+
               {hasSupport && (
                 <button
                   type="button"
@@ -773,7 +1021,7 @@ const Agronomy = () => {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder={isListening ? "Listening... Speak now" : "Ask Agri AI about crops, fertilizers, pest diseases..."}
+                placeholder={isListening ? t('listening_speak_now', 'Listening... Speak now') : t('Ask Agri AI', 'Ask Agri AI about crops, fertilizers, pest diseases...', { lng: normalizeLangCode(language) })}
                 disabled={loading}
                 className="w-full bg-transparent text-gray-900 dark:text-white placeholder-gray-400 text-[15px] outline-none py-2 px-2 disabled:opacity-50"
               />
@@ -790,7 +1038,7 @@ const Agronomy = () => {
             </div>
 
             {/* Disclaimer */}
-            <p className="text-center text-[10px] font-bold text-gray-400 dark:text-gray-600 mt-2.5 uppercase tracking-wider">{t("dr agri ai can make mistake")}</p>
+            <p className="text-center text-xs font-bold text-gray-400 dark:text-gray-600 mt-2.5 uppercase tracking-wider">{t("dr agri ai can make mistake")}</p>
           </div>
         </div>
       </div>
