@@ -128,6 +128,21 @@ export function runPrerender() {
   const baseHtml = fs.readFileSync(BASE_HTML_PATH, 'utf8');
   const entries = collectPublicSeoEntries();
 
+  // Save clean SPA shell (_spa.html) for non-prerendered private/dynamic client routes with strict noindex
+  const spaShellHtml = injectHeadAndRoot(baseHtml, {
+    pathname: '/_spa',
+    lang: 'en',
+    noindex: true,
+    includeAlternates: false,
+    title: 'Dr Agri AI',
+    description: 'Dr Agri AI Workspace',
+    h1: 'Dr Agri AI Workspace',
+    highlights: ['Loading workspace...'],
+    links: [{ label: 'Home', to: '/' }],
+    schemas: [],
+  });
+  fs.writeFileSync(path.join(DIST_DIR, '_spa.html'), spaShellHtml, 'utf8');
+
   for (const entry of entries) {
     const rendered = injectHeadAndRoot(baseHtml, entry);
     if (entry.pathname === '/') {

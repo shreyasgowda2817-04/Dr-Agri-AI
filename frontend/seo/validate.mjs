@@ -100,7 +100,7 @@ function runAudit() {
     }
   }
 
-  // 4. Validate 404.html has noindex & no canonical
+  // 4. Validate 404.html & _spa.html both have noindex & no canonical
   const notFoundPath = path.join(DIST_DIR, '404.html');
   if (!fs.existsSync(notFoundPath)) {
     errors.push('Missing dist/404.html');
@@ -111,6 +111,19 @@ function runAudit() {
     }
     if (/<link\s+rel="canonical"/i.test(nf)) {
       errors.push('404.html must not emit an indexable canonical link');
+    }
+  }
+
+  const spaPath = path.join(DIST_DIR, '_spa.html');
+  if (!fs.existsSync(spaPath)) {
+    errors.push('Missing dist/_spa.html SPA shell');
+  } else {
+    const spa = fs.readFileSync(spaPath, 'utf8');
+    if (!spa.includes('content="noindex, nofollow"')) {
+      errors.push('_spa.html must include noindex, nofollow');
+    }
+    if (/<link\s+rel="canonical"/i.test(spa)) {
+      errors.push('_spa.html must not emit an indexable canonical link');
     }
   }
 

@@ -25,7 +25,7 @@
       ]
     },
     {
-      "source": "/(login|register|forgot-password|reset-password|onboarding|dashboard|scan|crops|finance|marketplace|consult|support|admin|admin/.*|deliveries|deliveries/.*|expert-dashboard|mlops|cms|advertiser|b2b|inventory|notifications|settings|settings/.*|track|track/.*|report/.*|order-success/.*|tracking/.*)",
+      "source": "/(_spa|login|register|forgot-password|reset-password|onboarding|dashboard|scan|crops|finance|marketplace|consult|support|admin|admin/.*|deliveries|deliveries/.*|expert-dashboard|mlops|cms|advertiser|b2b|inventory|notifications|settings|settings/.*|track|track/.*|report/.*|order-success/.*|tracking/.*)",
       "headers": [
         { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
         { "key": "Cache-Control", "value": "private, no-cache, no-store, must-revalidate" }
@@ -39,24 +39,25 @@
     }
   ],
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "https://dr-agri-ai.onrender.com/api/$1" },
-    { "source": "/uploads/(.*)", "destination": "https://dr-agri-ai.onrender.com/uploads/$1" },
-    { "source": "/en/crop-library/(.*)", "destination": "/index.html" },
-    { "source": "/kn/crop-library/(.*)", "destination": "/index.html" },
-    { "source": "/hi/crop-library/(.*)", "destination": "/index.html" },
-    { "source": "/en/mandi-prices/(.*)", "destination": "/index.html" },
-    { "source": "/kn/mandi-prices/(.*)", "destination": "/index.html" },
-    { "source": "/hi/mandi-prices/(.*)", "destination": "/index.html" },
-    { "source": "/track/(.*)", "destination": "/index.html" },
-    { "source": "/report/(.*)", "destination": "/index.html" },
-    { "source": "/tracking/(.*)", "destination": "/index.html" },
-    { "source": "/order-success/(.*)", "destination": "/index.html" },
-    { "source": "/settings/(.*)", "destination": "/index.html" },
-    { "source": "/deliveries/(.*)", "destination": "/index.html" },
-    { "source": "/admin/(.*)", "destination": "/index.html" },
+    { "source": "/api/:path*", "destination": "https://dr-agri-ai.onrender.com/api/:path*" },
+    { "source": "/uploads/:path*", "destination": "https://dr-agri-ai.onrender.com/uploads/:path*" },
+    { "source": "/en/crop-library/:path*", "destination": "/_spa" },
+    { "source": "/kn/crop-library/:path*", "destination": "/_spa" },
+    { "source": "/hi/crop-library/:path*", "destination": "/_spa" },
+    { "source": "/en/mandi-prices/:path*", "destination": "/_spa" },
+    { "source": "/kn/mandi-prices/:path*", "destination": "/_spa" },
+    { "source": "/hi/mandi-prices/:path*", "destination": "/_spa" },
+    { "source": "/track/:path*", "destination": "/_spa" },
+    { "source": "/report/:path*", "destination": "/_spa" },
+    { "source": "/tracking/:path*", "destination": "/_spa" },
+    { "source": "/order-success/:path*", "destination": "/_spa" },
+    { "source": "/settings/:path*", "destination": "/_spa" },
+    { "source": "/subscription/:path*", "destination": "/_spa" },
+    { "source": "/deliveries/:path*", "destination": "/_spa" },
+    { "source": "/admin/:path*", "destination": "/_spa" },
     {
-      "source": "/(login|register|forgot-password|reset-password|onboarding|dashboard|notifications|scan|history|more|finance|farm|crops|calendar|prices|drones|soil-lab|community|agronomy|marketplace|consult|support|expert-dashboard|inventory|b2b|settings|profile|weather|subscription|advertiser|deliveries|admin|mlops|cms|track|schemes|demo|privacy|terms|404)",
-      "destination": "/index.html"
+      "source": "/:appRoute(login|register|forgot-password|reset-password|onboarding|dashboard|notifications|scan|history|more|finance|farm|crops|calendar|prices|drones|soil-lab|community|agronomy|marketplace|consult|support|expert-dashboard|inventory|b2b|settings|profile|weather|subscription|advertiser|deliveries|admin|mlops|cms|track|orders|schemes|404)",
+      "destination": "/_spa"
     }
   ]
 }
