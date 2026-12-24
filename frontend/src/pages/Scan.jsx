@@ -770,7 +770,7 @@ const Scan = () => {
           tabs={[
             { id: 'new', label: t('new_scan', 'New Scan'), icon: ScanIcon },
             { id: 'history', label: t('scan_history', 'Scan History'), icon: History },
-            { id: 'reports', label: t('disease_reports', 'Disease Reports'), icon: FileText },
+            
           ]}
           activeTab={activeTab}
           onChange={handleSelectTab}
