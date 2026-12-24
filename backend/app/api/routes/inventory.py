@@ -18,13 +18,19 @@ class InventoryItemResponse(BaseModel):
     status: str
     price_per_unit: float = 0.0
 
+def _is_warehouse_privileged(user: UserResponse) -> bool:
+    role_val = str(getattr(user.role, "value", user.role) or "").upper().split(".")[-1]
+    return role_val in {"ADMIN", "SUPER_ADMIN", "WAREHOUSE_MANAGER"}
+
+
 @router.get("/stock", response_model=List[InventoryItemResponse])
 async def get_inventory(
     current_user: UserResponse = Depends(get_current_user),
     db = Depends(get_mongo_db)
 ):
-    """Get all warehouse inventory stock for the current user."""
-    items = await db["warehouse_items"].find({"user_id": str(current_user.id)}).to_list(1000)
+    """Get warehouse inventory stock for the current user or full warehouse for privileged operators."""
+    query = {} if _is_warehouse_privileged(current_user) else {"user_id": str(current_user.id)}
+    items = await db["warehouse_items"].find(query).to_list(1000)
     
 
     
@@ -54,8 +60,9 @@ async def adjust_stock(
     current_user: UserResponse = Depends(get_current_user),
     db = Depends(get_mongo_db)
 ):
-    """Manually adjust stock quantity."""
-    item = await db["warehouse_items"].find_one({"id": item_id, "user_id": str(current_user.id)})
+    """Manually adjust stock quantity and synchronize any linked marketplace SKU."""
+    scope_filter = {"id": item_id} if _is_warehouse_privileged(current_user) else {"id": item_id, "user_id": str(current_user.id)}
+    item = await db["warehouse_items"].find_one(scope_filter)
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
         
@@ -63,16 +70,23 @@ async def adjust_stock(
     
     # Do an atomic update
     result = await db["warehouse_items"].find_one_and_update(
-        {"id": item_id, "user_id": str(current_user.id)},
+        scope_filter,
         {"$inc": {"current_stock": update_val}},
         return_document=True
     )
     
     if result["current_stock"] < 0:
         result = await db["warehouse_items"].find_one_and_update(
-            {"id": item_id, "user_id": str(current_user.id)},
+            scope_filter,
             {"$set": {"current_stock": 0}},
             return_document=True
+        )
+
+    linked_prod_id = item.get("product_id") or item.get("sku")
+    if linked_prod_id:
+        await db["products"].update_one(
+            {"id": str(linked_prod_id)},
+            {"$set": {"stock_quantity": int(result["current_stock"])}},
         )
 
     # Insert log
@@ -164,8 +178,9 @@ async def get_logs(
     db = Depends(get_mongo_db)
 ):
     """Get recent inventory activity logs."""
+    query = {} if _is_warehouse_privileged(current_user) else {"user_id": str(current_user.id)}
     logs = await db["inventory_logs"].find(
-        {"user_id": str(current_user.id)}
+        query
     ).sort("timestamp", -1).limit(50).to_list(50)
     
     # Convert MongoDB _id and serialize datetime

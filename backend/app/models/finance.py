@@ -12,6 +12,7 @@ class ExpenseItem(BaseModel):
     amount: float
     description: Optional[str] = None
     receipt_url: Optional[str] = None
+    idempotency_key: Optional[str] = None
     date: datetime = Field(default_factory=datetime.utcnow)
 
     model_config = {
@@ -26,6 +27,7 @@ class RevenueItem(BaseModel):
     season: Optional[str] = None
     amount: float
     description: Optional[str] = None
+    idempotency_key: Optional[str] = None
     date: datetime = Field(default_factory=datetime.utcnow)
 
     model_config = {

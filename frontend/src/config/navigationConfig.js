@@ -43,8 +43,8 @@ export const NAV_ITEMS = [
   },
   {
     id: 'finance',
-    labelKey: 'finance',
-    defaultLabel: 'Finance',
+    labelKey: 'farm_income_expenses',
+    defaultLabel: 'Farm Income & Expenses',
     path: '/finance',
     icon: PieChart,
     activePrefixes: ['/finance'],
@@ -124,8 +124,8 @@ export const NAV_ITEMS = [
   },
   {
     id: 'b2b',
-    labelKey: 'b2b_portal',
-    defaultLabel: 'Enterprise B2B',
+    labelKey: 'bulk_crop_selling',
+    defaultLabel: 'Bulk Crop Selling',
     path: '/b2b',
     icon: Building2,
     activePrefixes: ['/b2b'],

@@ -1283,14 +1283,46 @@ async def get_admin_analytics(
     all_orders = await _safe_find_list(db["orders"], limit=1000)
     orders = [o for o in all_orders if _in_cutoff(o, cutoff, ("created_at",))] if cutoff else all_orders
     orders_total = len(orders)
-    orders_revenue = round(
-        sum(
-            float(o.get("total_amount") or 0)
-            for o in orders
-            if str(o.get("status", "")).lower() not in {"cancelled", "cancelled_cod", "refunded"}
-        ),
-        2,
-    )
+
+    gmv_inr = 0.0
+    collected_inr = 0.0
+    pending_payments_inr = 0.0
+    refunds_inr = 0.0
+    subscription_revenue_inr = 0.0
+    marketplace_revenue_inr = 0.0
+
+    for o in orders:
+        amt = float(o.get("total_amount") or 0.0)
+        st_l = str(o.get("status") or "").lower()
+        p_st_l = str(o.get("payment_status") or "").lower()
+        pm_l = str(o.get("payment_method") or "").lower()
+        items_list = o.get("items") or []
+        is_sub = str(o.get("order_type") or "").lower() == "subscription" or (
+            bool(items_list) and all(str(it.get("id") or "").startswith("sub_") for it in items_list)
+        )
+
+        if st_l in {"cancelled", "cancelled_cod"}:
+            continue
+        if st_l in {"refunded", "refund_pending"} or p_st_l in {"refunded", "refund_pending"}:
+            refunds_inr += amt
+            continue
+
+        gmv_inr += amt
+        is_paid = (
+            p_st_l in {"paid", "cod_collected"}
+            or bool(o.get("razorpay_payment_id"))
+            or (pm_l != "cod" and st_l == "completed")
+        )
+        if is_paid:
+            collected_inr += amt
+            if is_sub:
+                subscription_revenue_inr += amt
+            else:
+                marketplace_revenue_inr += amt
+        else:
+            pending_payments_inr += amt
+
+    orders_revenue = round(collected_inr if collected_inr > 0 else gmv_inr, 2)
 
     user_map = {str(u.get("id") or u.get("_id")): u for u in all_users}
 
@@ -1451,6 +1483,14 @@ async def get_admin_analytics(
         "products_total": products_total,
         "orders_total": orders_total,
         "orders_revenue_inr": orders_revenue,
+        "revenue_breakdown": {
+            "gross_merchandise_value_inr": round(gmv_inr, 2),
+            "collected_payments_inr": round(collected_inr, 2),
+            "pending_payments_inr": round(pending_payments_inr, 2),
+            "refunds_total_inr": round(refunds_inr, 2),
+            "subscription_revenue_inr": round(subscription_revenue_inr, 2),
+            "marketplace_revenue_inr": round(marketplace_revenue_inr, 2),
+        },
         "pending_ads": pending_ads,
         "active_ads": active_ads,
         "open_tickets": open_tickets,
@@ -1602,19 +1642,44 @@ async def update_admin_subscription(
     return {"id": str(sub.get("id") or sub_id), **{k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in update_fields.items()}}
 
 
+def _redact_sensitive_payload(val: Any) -> Any:
+    """Scrub API keys, bearer tokens, Razorpay keys, and DB URIs before returning error logs."""
+    import re
+    if isinstance(val, dict):
+        cleaned = {}
+        for k, v in val.items():
+            kl = str(k).lower()
+            if any(tok in kl for tok in ("password", "secret", "token", "api_key", "authorization", "auth_header")):
+                cleaned[k] = "[REDACTED]"
+            else:
+                cleaned[k] = _redact_sensitive_payload(v)
+        return cleaned
+    if isinstance(val, list):
+        return [_redact_sensitive_payload(x) for x in val]
+    if isinstance(val, str):
+        s = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED_GOOGLE_KEY]", val)
+        s = re.sub(r"rzp_(live|test)_[0-9A-Za-z]{8,}", "[REDACTED_RAZORPAY_KEY]", s)
+        s = re.sub(r"mongodb(\+srv)?://[^\s\"']+", "[REDACTED_MONGO_URI]", s)
+        s = re.sub(r"(Bearer\s+)[A-Za-z0-9\._\-]{16,}", r"\1[REDACTED_TOKEN]", s, flags=re.IGNORECASE)
+        return s
+    return val
+
+
 @router.get("/error-logs")
 async def get_admin_error_logs(
     limit: int = 100,
     current_admin: UserResponse = Depends(get_current_admin),
     db=Depends(get_mongo_db),
 ):
-    """Lists persisted backend error events captured by error monitoring."""
+    """Lists persisted backend error events captured by error monitoring with secret redaction."""
     capped = max(1, min(int(limit) if isinstance(limit, int) else 100, 300))
     logs = await db["error_logs"].find().sort("timestamp", -1).limit(capped).to_list(length=capped)
+    sanitized = []
     for item in logs:
         if "_id" in item:
             item["_id"] = str(item["_id"])
-    return logs
+        sanitized.append(_redact_sensitive_payload(item))
+    return sanitized
 
 
 @router.post("/error-logs/{error_id}/resolve")

@@ -124,11 +124,19 @@ async def get_user_subscription(db, user_or_id: Union[str, dict, Any]) -> Subscr
                 except Exception:
                     pass
         elif status in [SubscriptionStatus.ACTIVE.value, SubscriptionStatus.CANCELLED.value] and plan_id in [SubscriptionPlanId.MONTHLY.value, SubscriptionPlanId.YEARLY.value]:
+            import math
             is_premium = True
-            days_remaining = max(0, (end_date - now).days) if end_date else 30
+            if end_date:
+                secs_left = max(0.0, (end_date - now).total_seconds())
+                days_remaining = max(0, int(math.ceil(secs_left / 86400.0)))
+                is_lifetime = False
+            else:
+                days_remaining = None
+                is_lifetime = True
         else:
             is_premium = False
             days_remaining = 0
+            is_lifetime = False
 
         plan_info = AVAILABLE_PLANS.get(plan_id, AVAILABLE_PLANS[SubscriptionPlanId.FREE.value])
         return SubscriptionStatusResponse(
@@ -140,20 +148,25 @@ async def get_user_subscription(db, user_or_id: Union[str, dict, Any]) -> Subscr
             start_date=start_date,
             end_date=end_date,
             days_remaining=days_remaining,
+            is_lifetime=bool(is_lifetime if is_premium else False),
+            auto_renew=bool(sub.get("auto_renew", False) and status == SubscriptionStatus.ACTIVE.value),
             features=plan_info.get("features", [])
         )
 
-    # Legacy tier check
+    # Legacy tier check: distinguish explicit lifetime/grandfathered grant vs monthly expiring plans
     if tier == "pro":
-        pro_plan = AVAILABLE_PLANS[SubscriptionPlanId.MONTHLY.value]
         return SubscriptionStatusResponse(
             is_premium=True,
             ad_free=True,
-            plan_id=pro_plan["id"],
-            plan_name=pro_plan["name"],
+            plan_id="legacy_lifetime",
+            plan_name="Founder / Lifetime Pro Access",
             status=SubscriptionStatus.ACTIVE.value,
-            days_remaining=30,
-            features=pro_plan["features"]
+            start_date=None,
+            end_date=None,
+            days_remaining=None,
+            is_lifetime=True,
+            auto_renew=False,
+            features=AVAILABLE_PLANS[SubscriptionPlanId.YEARLY.value]["features"]
         )
 
     free_plan = AVAILABLE_PLANS[SubscriptionPlanId.FREE.value]

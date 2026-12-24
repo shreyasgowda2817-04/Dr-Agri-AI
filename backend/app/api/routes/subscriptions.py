@@ -210,14 +210,15 @@ async def verify_subscription_payment(
     await db["subscriptions"].insert_one(sub_record.model_dump())
 
     # 3. Create unified Order invoice for farmer financial history
-    sub_order = MongoOrder(
+    sub_order_dict = MongoOrder(
         user_id=str(current_user.id),
         order_ref=f"SUB-{uuid.uuid4().hex[:8].upper()}",
         items=[{
             "id": f"sub_{plan['id']}",
             "name": f"{plan['name']} ({plan['billing_period']})",
             "price": plan["price"],
-            "quantity": 1
+            "quantity": 1,
+            "category": "subscription",
         }],
         subtotal=plan["price"],
         discount_applied=0.0,
@@ -225,8 +226,9 @@ async def verify_subscription_payment(
         payment_method="razorpay",
         status="completed",
         created_at=now
-    )
-    await db["orders"].insert_one(sub_order.model_dump())
+    ).model_dump()
+    sub_order_dict["order_type"] = "subscription"
+    await db["orders"].insert_one(sub_order_dict)
 
     return SubscriptionStatusResponse(
         is_premium=True,
@@ -237,6 +239,8 @@ async def verify_subscription_payment(
         start_date=now,
         end_date=end_date,
         days_remaining=duration_days,
+        is_lifetime=False,
+        auto_renew=bool(request.consent_auto_renew),
         features=plan["features"]
     )
 

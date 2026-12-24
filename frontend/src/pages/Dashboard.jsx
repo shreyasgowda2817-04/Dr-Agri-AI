@@ -28,9 +28,9 @@ const DEFAULT_WIDGET_PREFS = {
 };
 
 const WIDGET_LABELS = [
-  { key: 'intelligence', label: 'AI Intelligence Brief' },
+  { key: 'intelligence', label: "Today's Farm Advice" },
   { key: 'kpis', label: 'KPI Summary Cards' },
-  { key: 'health_chart', label: 'Health Score & Trend Chart' },
+  { key: 'health_chart', label: 'Crop Health & Trend Chart' },
   { key: 'tasks_crops', label: 'Upcoming Tasks & My Crops' },
   { key: 'reports_experts', label: 'Recent Scans & Experts' },
   { key: 'weather', label: 'Weather & Spray Advisory' },
@@ -43,7 +43,7 @@ const Dashboard = () => {
 
   // Cached real API slices
   const { data: historyData, loading: loadingHistory } = useFetchWithCache('/reports/history', []);
-  const { data: finance, loading: loadingFinance } = useFetchWithCache('/finance/summary', { total_revenue: 0, total_expense: 0, chart_data: [] });
+  const { data: finance, loading: loadingFinance } = useFetchWithCache('/finance/summary', { total_revenue: 0, total_expenses: 0, net_profit: 0, chart_data: [] });
   const { data: farmsData, loading: loadingFarms } = useFetchWithCache('/finance/farms', []);
   const { data: cropsData, loading: loadingCrops } = useFetchWithCache('/crops', []);
 
@@ -324,7 +324,20 @@ const Dashboard = () => {
   }, [history, chartRange, healthScore?.score]);
 
   const pendingTasks = tasks.filter((tk) => !tk.is_completed).slice(0, 4);
-  const netBalance = (Number(finance?.total_revenue || 0) - Number(finance?.total_expense || 0)).toFixed(0);
+  const overdueTasksCount = useMemo(() => {
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    return tasks.filter((tk) => !tk.is_completed && tk.scheduled_date && new Date(tk.scheduled_date) < todayStart).length;
+  }, [tasks]);
+  const totalOpenTasksCount = useMemo(() => tasks.filter((tk) => !tk.is_completed).length, [tasks]);
+  const actionableAttentionCount = diseasesFound + overdueTasksCount + unreadNotifications;
+
+  const totalRevenueVal = Number(finance?.total_revenue || 0);
+  const totalExpensesVal = Number(finance?.total_expenses ?? finance?.total_expense ?? 0);
+  const netBalance = (finance?.net_profit !== undefined && finance?.net_profit !== null
+    ? Number(finance.net_profit)
+    : totalRevenueVal - totalExpensesVal
+  ).toFixed(0);
 
   const renderWeatherIcon = (code = 0, size = 14) => {
     if ([0].includes(code)) return <Sun size={size} className="text-amber-400 shrink-0" />;
@@ -511,7 +524,7 @@ const Dashboard = () => {
           </div>
           <div className="w-full min-w-0">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs sm:text-sm font-bold text-gray-900 dark:text-gray-100">{t('ai_intelligence_brief')}</h3>
+              <h3 className="text-xs sm:text-sm font-bold text-gray-900 dark:text-gray-100">Today&apos;s Farm Advice</h3>
               <Link to="/notifications" className="text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline shrink-0">
                 Notification Centre ({unreadNotifications})
               </Link>
@@ -519,6 +532,8 @@ const Dashboard = () => {
             <p className="text-gray-700 dark:text-gray-300 text-xs sm:text-sm mt-1">
               {loadingHealth ? (
                 <span className="animate-pulse bg-gray-200 dark:bg-gray-700 h-4 w-56 block rounded"></span>
+              ) : overdueTasksCount > 0 ? (
+                `You have ${overdueTasksCount} overdue farm task${overdueTasksCount === 1 ? '' : 's'}${diseasesFound > 0 ? ` and ${diseasesFound} crop health flag(s)` : ''}. Review your schedule and notifications.`
               ) : healthScore ? (
                 healthScore.score < 700
                   ? 'Crop health is below 700/1000. Review flagged disease alerts or schedule a field inspection.'
@@ -542,18 +557,24 @@ const Dashboard = () => {
             icon={<Activity className="text-[#096B50] dark:text-[#D3F881]" />}
           />
           <StatCard
-            isLoading={loadingHistory}
-            title={t('disease_alerts')}
-            value={diseasesFound.toString()}
-            trend={diseasesFound > 0 ? t('action_req') : 'All Clear'}
+            isLoading={loadingHistory || loadingTasks}
+            title="Active Farm Alerts"
+            value={actionableAttentionCount.toString()}
+            trend={
+              actionableAttentionCount > 0
+                ? `${overdueTasksCount} overdue • ${diseasesFound} scan${diseasesFound === 1 ? '' : 's'}`
+                : totalOpenTasksCount > 0
+                  ? `${totalOpenTasksCount} due soon`
+                  : 'All Clear'
+            }
             icon={<AlertTriangle className="text-amber-500" />}
-            isAlert={diseasesFound > 0}
+            isAlert={actionableAttentionCount > 0}
           />
           <StatCard
             isLoading={loadingFinance}
-            title="Net Farm Margin"
-            value={`₹${netBalance}`}
-            trend={`Rev ₹${finance?.total_revenue || 0}`}
+            title="Net Farm Balance"
+            value={`₹${Number(netBalance).toLocaleString('en-IN')}`}
+            trend={`Rev ₹${totalRevenueVal.toLocaleString('en-IN')} • Exp ₹${totalExpensesVal.toLocaleString('en-IN')}`}
             icon={<IndianRupee className="text-purple-500" />}
           />
           <StatCard
@@ -619,11 +640,11 @@ const Dashboard = () => {
           <div className="lg:col-span-2 bg-white dark:bg-[#13261F] rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F] p-4 sm:p-6 shadow-sm min-w-0">
             <div className="flex justify-between items-center mb-4 gap-2">
               <div>
-                <h2 className="text-sm sm:text-base font-bold text-gray-900 dark:text-white">{t('crop_health_index')}</h2>
+                <h2 className="text-sm sm:text-base font-bold text-gray-900 dark:text-white">Crop Health</h2>
                 <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
                   {hasRealHistoryTrend
                     ? `Derived from ${history.length} field scan report${history.length === 1 ? '' : 's'}`
-                    : 'Baseline from current farm telemetry (run crop scans to plot trend)'}
+                    : 'Baseline from current farm condition (run crop scans to plot trend)'}
                 </p>
               </div>
               <select
@@ -801,7 +822,7 @@ const Dashboard = () => {
                   return (
                     <Link
                       key={id}
-                      to={`/report/${id}`}
+                      to={`/reports/${id}`}
                       className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#F7F9F4] dark:bg-[#0D1A15] border border-gray-200/70 dark:border-[#1E3B2F] hover:border-[#096B50] transition"
                     >
                       <div className="min-w-0">

@@ -103,7 +103,9 @@ const AdminOverviewModule = ({
       {
         label: 'Total Revenue',
         value: `₹${Number(a.orders_revenue_inr ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-        hint: 'Completed marketplace orders',
+        hint: a.revenue_breakdown
+          ? `Collected ₹${Number(a.revenue_breakdown.collected_payments_inr ?? 0).toLocaleString('en-IN')} • Sub ₹${Number(a.revenue_breakdown.subscription_revenue_inr ?? 0).toLocaleString('en-IN')}`
+          : 'Collected marketplace orders',
         icon: IndianRupee,
         tab: 'payments',
       },
@@ -702,7 +704,11 @@ const AdminOverviewModule = ({
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {Object.entries(modelMap).map(([mName, info]) => (
+                {Object.entries(modelMap).map(([mName, info]) => {
+                  const reqs = info?.totalRequests ?? info?.total_requests ?? 0;
+                  const succ = info?.totalSuccesses ?? info?.total_successes ?? 0;
+                  const st = reqs === 0 && info?.status === 'HEALTHY' ? 'IDLE' : (info?.status || 'UNKNOWN');
+                  return (
                   <div
                     key={mName}
                     className="p-4 rounded-lg bg-[#F8FAFC] dark:bg-slate-800/50 border border-[#E2E8F0] dark:border-slate-700 flex items-center justify-between text-sm"
@@ -710,20 +716,25 @@ const AdminOverviewModule = ({
                     <div>
                       <p className="font-bold text-[#0F172A] dark:text-white">{mName}</p>
                       <p className="text-xs sm:text-sm text-[#64748B] dark:text-slate-400 mt-0.5">
-                        Requests: {info?.total_requests ?? 0} • Success: {info?.total_successes ?? 0}
+                        {reqs === 0
+                          ? 'No Requests Recorded'
+                          : `Requests: ${reqs} • Success: ${succ}`}
                       </p>
                     </div>
                     <span
                       className={`px-2.5 py-0.5 rounded-full font-semibold uppercase text-xs ${
-                        info?.status === 'HEALTHY'
+                        st === 'HEALTHY'
                           ? 'bg-emerald-50 text-[#047857] dark:bg-emerald-950 dark:text-emerald-300'
-                          : 'bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                          : st === 'IDLE'
+                            ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            : 'bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
                       }`}
                     >
-                      {info?.status || 'UNKNOWN'}
+                      {st === 'IDLE' ? 'No Requests Recorded' : st}
                     </span>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

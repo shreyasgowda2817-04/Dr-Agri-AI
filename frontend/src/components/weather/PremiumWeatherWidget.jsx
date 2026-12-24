@@ -145,6 +145,10 @@ const PremiumWeatherWidget = ({
     weather.agricultural_summary?.best_spray_window ||
     (rainExpected || windSpeed > 15 ? null : '6 AM – 9 AM');
 
+  if (weather.agricultural_summary?.spray_safe_now === false && farmAdvisory === t('adv_spray_clear', 'Spray window is clear in early morning or late afternoon.')) {
+    farmAdvisory = t('adv_spray_caution', 'Conditions are suboptimal for foliar spraying — check wind & rain before applying inputs.');
+  }
+
   // Next 10 hourly slots
   const hourlySlots = [];
   if (Array.isArray(hourly.time) && hourly.time.length > 0) {

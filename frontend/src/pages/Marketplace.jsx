@@ -993,26 +993,29 @@ const Marketplace = () => {
                         </div>
                       )}
 
-                      {/* AI ANALYSIS TAB */}
+                      {/* AGRONOMY & SAFETY TAB */}
                       {activeModalTab === 'ai_analysis' && (
-                        <div className="space-y-6">
-                          <div className="bg-emerald-50/50 rounded-2xl p-6 border border-emerald-100">
-                            <h3 className="font-bold text-emerald-900 mb-2 flex items-center gap-2"><Zap size={18} className="text-emerald-500"/>{t("dr_agri_core_engine")}</h3>
-                            <p className="text-sm text-emerald-800 leading-relaxed mb-6">{t("based_on_recent_sate")}</p>
-                            
-                            <div className="space-y-5">
-                              <div>
-                                <div className="flex justify-between text-sm font-bold mb-1"><span className="text-gray-700">{t("soil_compatibility")}</span><span className="text-emerald-600">96%</span></div>
-                                <div className="h-2 w-full bg-emerald-100 rounded-full overflow-hidden"><motion.div initial={{ width: 0 }} animate={{ width: '96%' }} transition={{ duration: 1, ease: 'easeOut' }} className="h-full bg-emerald-500 rounded-full"/></div>
+                        <div className="space-y-4">
+                          <div className="bg-emerald-50/50 rounded-2xl p-6 border border-emerald-100 space-y-4">
+                            <h3 className="font-bold text-emerald-900 flex items-center gap-2">
+                              <ShieldCheck size={18} className="text-emerald-600" /> Verified Product &amp; Field Handling Guide
+                            </h3>
+                            <p className="text-sm text-emerald-900/90 leading-relaxed">
+                              Follow the manufacturer packaging label for exact dilution and pre-harvest waiting periods.
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                              <div className="bg-white rounded-xl p-3.5 border border-emerald-100">
+                                <p className="font-bold text-gray-800 uppercase tracking-wide mb-1">Recommended Dosage</p>
+                                <p className="text-gray-700 font-semibold">{selectedProduct.dosage_per_acre || 'Refer to printed container leaflet'}</p>
                               </div>
-                              <div>
-                                <div className="flex justify-between text-sm font-bold mb-1"><span className="text-gray-700">{t("weather_resilience")}</span><span className="text-blue-600">{t("optimal")}</span></div>
-                                <div className="h-2 w-full bg-blue-100 rounded-full overflow-hidden"><motion.div initial={{ width: 0 }} animate={{ width: '88%' }} transition={{ duration: 1, ease: 'easeOut' }} className="h-full bg-blue-500 rounded-full"/></div>
+                              <div className="bg-white rounded-xl p-3.5 border border-emerald-100">
+                                <p className="font-bold text-gray-800 uppercase tracking-wide mb-1">Input Classification</p>
+                                <p className="text-gray-700 font-semibold">{selectedProduct.is_organic ? 'Certified Organic Input' : `${selectedProduct.category || 'Agricultural Input'} — Handle with care`}</p>
                               </div>
-                              <div>
-                                <div className="flex justify-between text-sm font-bold mb-1"><span className="text-gray-700">{t("expected_yield_impac")}</span><span className="text-amber-600">+14%</span></div>
-                                <div className="h-2 w-full bg-amber-100 rounded-full overflow-hidden"><motion.div initial={{ width: 0 }} animate={{ width: '75%' }} transition={{ duration: 1, ease: 'easeOut' }} className="h-full bg-amber-500 rounded-full"/></div>
-                              </div>
+                            </div>
+                            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-900 space-y-1">
+                              <p className="font-bold">Mandatory Safety Precautions</p>
+                              <p>Wear protective gloves and mask when mixing foliar sprays or fertilizers. Keep out of reach of children and avoid spraying against high wind.</p>
                             </div>
                           </div>
                         </div>

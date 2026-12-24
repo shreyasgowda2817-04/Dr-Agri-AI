@@ -13,8 +13,18 @@ router = APIRouter()
 
 @router.post("/expenses", response_model=ExpenseItem)
 async def create_expense(expense: ExpenseItem, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
+    if float(expense.amount or 0) <= 0:
+        raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
+
+    uid = str(current_user.id)
+    idem = (expense.idempotency_key or "").strip() or None
+    if idem:
+        existing = await db["expenses"].find_one({"user_id": uid, "idempotency_key": idem})
+        if existing:
+            return ExpenseItem.model_validate(existing)
+
     new_expense = MongoExpense(
-        user_id=str(current_user.id),
+        user_id=uid,
         farm_id=expense.farm_id,
         crop_name=expense.crop_name,
         season=expense.season,
@@ -25,13 +35,26 @@ async def create_expense(expense: ExpenseItem, current_user: UserResponse = Depe
         date=expense.date
     )
     exp_dict = new_expense.model_dump()
+    if idem:
+        exp_dict["idempotency_key"] = idem
     await db["expenses"].insert_one(exp_dict)
     return ExpenseItem.model_validate(exp_dict)
 
 @router.post("/revenues", response_model=RevenueItem)
 async def create_revenue(revenue: RevenueItem, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
+    if float(revenue.amount or 0) <= 0:
+        raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
+
+    uid = str(current_user.id)
+    idem = (revenue.idempotency_key or "").strip() or None
+    if idem:
+        existing = await db["revenues"].find_one({"user_id": uid, "idempotency_key": idem})
+        if existing:
+            res_existing = RevenueItem.model_validate({**existing, "crop_name": existing.get("crop_name") or existing.get("source") or "Crop Sale"})
+            return res_existing
+
     new_revenue = MongoRevenue(
-        user_id=str(current_user.id),
+        user_id=uid,
         farm_id=revenue.farm_id,
         crop_name=revenue.crop_name,
         season=revenue.season,
@@ -41,11 +64,86 @@ async def create_revenue(revenue: RevenueItem, current_user: UserResponse = Depe
         date=revenue.date
     )
     rev_dict = new_revenue.model_dump()
+    if idem:
+        rev_dict["idempotency_key"] = idem
     await db["revenues"].insert_one(rev_dict)
 
     res = RevenueItem.model_validate(rev_dict)
     res.crop_name = rev_dict["source"]
     return res
+
+@router.put("/expenses/{entry_id}")
+async def update_expense(
+    entry_id: str,
+    payload: Dict[str, Any],
+    current_user: UserResponse = Depends(get_current_user),
+    db = Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    existing = await db["expenses"].find_one({"id": entry_id, "user_id": uid})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Expense entry not found")
+    updates: Dict[str, Any] = {}
+    for field in ("category", "crop_name", "farm_id", "season", "description"):
+        if field in payload:
+            updates[field] = payload[field]
+    if "amount" in payload:
+        amt = float(payload["amount"] or 0)
+        if amt <= 0:
+            raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
+        updates["amount"] = amt
+    if not updates:
+        return {"status": "unchanged", "id": entry_id}
+    audit_item = {
+        "edited_at": datetime.now(timezone.utc).isoformat(),
+        "actor_id": uid,
+        "previous_amount": existing.get("amount"),
+        "fields": sorted(updates.keys()),
+    }
+    updates["updated_at"] = datetime.now(timezone.utc)
+    await db["expenses"].update_one(
+        {"id": entry_id, "user_id": uid},
+        {"$set": updates, "$push": {"edit_history": audit_item}},
+    )
+    return {"status": "updated", "id": entry_id, **updates}
+
+@router.put("/revenues/{entry_id}")
+async def update_revenue(
+    entry_id: str,
+    payload: Dict[str, Any],
+    current_user: UserResponse = Depends(get_current_user),
+    db = Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    existing = await db["revenues"].find_one({"id": entry_id, "user_id": uid})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Revenue entry not found")
+    updates: Dict[str, Any] = {}
+    if "crop_name" in payload:
+        updates["crop_name"] = payload["crop_name"]
+        updates["source"] = payload["crop_name"]
+    for field in ("farm_id", "season", "description"):
+        if field in payload:
+            updates[field] = payload[field]
+    if "amount" in payload:
+        amt = float(payload["amount"] or 0)
+        if amt <= 0:
+            raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
+        updates["amount"] = amt
+    if not updates:
+        return {"status": "unchanged", "id": entry_id}
+    audit_item = {
+        "edited_at": datetime.now(timezone.utc).isoformat(),
+        "actor_id": uid,
+        "previous_amount": existing.get("amount"),
+        "fields": sorted(updates.keys()),
+    }
+    updates["updated_at"] = datetime.now(timezone.utc)
+    await db["revenues"].update_one(
+        {"id": entry_id, "user_id": uid},
+        {"$set": updates, "$push": {"edit_history": audit_item}},
+    )
+    return {"status": "updated", "id": entry_id, **updates}
 
 @router.post("/farms", response_model=FarmPlot)
 async def create_farm(farm: FarmPlot, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
@@ -91,6 +189,9 @@ async def get_finance_summary(
     farm_id: Optional[str] = Query(None),
     crop_name: Optional[str] = Query(None),
     season: Optional[str] = Query(None),
+    fy: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
     current_user: UserResponse = Depends(get_current_user),
     db = Depends(get_mongo_db),
 ):
@@ -102,6 +203,27 @@ async def get_finance_summary(
         base_query["crop_name"] = crop_name
     if isinstance(season, str) and season:
         base_query["season"] = season
+
+    dt_filter: Dict[str, Any] = {}
+    if isinstance(fy, str) and "-" in fy:
+        try:
+            start_yr = int(fy.split("-")[0])
+            dt_filter["$gte"] = datetime(start_yr, 4, 1, tzinfo=timezone.utc)
+            dt_filter["$lt"] = datetime(start_yr + 1, 4, 1, tzinfo=timezone.utc)
+        except Exception:
+            pass
+    if isinstance(start_date, str) and start_date.strip():
+        try:
+            dt_filter["$gte"] = datetime.fromisoformat(start_date.strip().replace("Z", "+00:00"))
+        except Exception:
+            pass
+    if isinstance(end_date, str) and end_date.strip():
+        try:
+            dt_filter["$lte"] = datetime.fromisoformat(end_date.strip().replace("Z", "+00:00"))
+        except Exception:
+            pass
+    if dt_filter:
+        base_query["date"] = dt_filter
 
     expenses = await db["expenses"].find(base_query).to_list(length=1000)
     total_expenses = round(sum(float(exp.get("amount", 0) or 0) for exp in expenses), 2)
@@ -197,8 +319,10 @@ async def get_finance_summary(
 
     return {
         "total_expenses": total_expenses,
+        "total_expense": total_expenses,
         "total_revenue": total_revenue,
         "net_profit": net_profit,
+        "net_balance": net_profit,
         "total_acres": total_acres,
         "cost_per_acre": cost_per_acre,
         "roi_percent": roi_percent,
@@ -338,5 +462,7 @@ async def generate_agricredit_dossier(
             "annual_expenses": expenses,
             "net_profit": profit
         },
+        "self_reported": True,
+        "disclaimer": "Farmer-entered self-reported ledger summary; not a certified bank or audited financial statement.",
         "generated_at": datetime.now(timezone.utc).isoformat()
     }

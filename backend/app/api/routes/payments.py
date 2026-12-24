@@ -73,8 +73,49 @@ class VerifyPaymentRequest(BaseModel):
     order_ref: str
 
 
+async def _sync_linked_warehouse_item(db, item_id: Optional[str], item_name: Optional[str], delta: int, user_id: str, action: str) -> None:
+    """Keep linked warehouse_items stock synchronized with marketplace product sales and cancellations."""
+    import inspect
+    conds = []
+    if item_id:
+        conds.extend([{"product_id": item_id}, {"sku": item_id}, {"id": item_id}])
+    if item_name:
+        conds.append({"product_name": item_name})
+    if not conds:
+        return
+    try:
+        wh_call = db["warehouse_items"].find_one({"$or": conds})
+        wh_item = await wh_call if inspect.isawaitable(wh_call) else wh_call
+        if not isinstance(wh_item, dict):
+            return
+        prev_wh = int(wh_item.get("current_stock") or 0)
+        new_wh = max(0, prev_wh + int(delta))
+        upd_call = db["warehouse_items"].update_one(
+            {"id": wh_item.get("id")},
+            {"$set": {"current_stock": new_wh}},
+        )
+        if inspect.isawaitable(upd_call):
+            await upd_call
+        wh_log = MongoInventoryLog(
+            user_id=str(user_id),
+            item_id=str(wh_item.get("id") or item_id or ""),
+            item_name=wh_item.get("product_name") or item_name or "Warehouse Item",
+            action=action,
+            quantity_change=int(delta),
+            previous_stock=prev_wh,
+            new_stock=new_wh,
+        )
+        log_call = db["inventory_logs"].insert_one(wh_log.model_dump())
+        if inspect.isawaitable(log_call):
+            await log_call
+    except Exception:
+        return
+
+
 async def _deduct_stock_and_log(db, order: dict, user_id: str) -> None:
     """Deduct inventory stock atomically and log each item deduction once per completed order."""
+    if order.get("stock_deducted"):
+        return
     for item in order.get("items", []):
         product = await db["products"].find_one({"id": item.get("id")})
         if not product:
@@ -98,6 +139,15 @@ async def _deduct_stock_and_log(db, order: dict, user_id: str) -> None:
             new_stock=new_stock,
         )
         await db["inventory_logs"].insert_one(log.model_dump())
+        await _sync_linked_warehouse_item(
+            db, item.get("id"), item.get("name") or product.get("name"), -deduction, user_id, "SALE_DEDUCTION"
+        )
+
+    if order.get("id"):
+        import inspect
+        upd_ord = db["orders"].update_one({"id": order["id"]}, {"$set": {"stock_deducted": True}})
+        if inspect.isawaitable(upd_ord):
+            await upd_ord
 
 
 @router.post("/create-checkout-session")
@@ -170,8 +220,15 @@ async def create_checkout_session(
         )
 
     now_dt = datetime.now(timezone.utc)
+    if request.pincode and request.pincode.strip():
+        pin_clean = request.pincode.strip()
+        if not pin_clean.isdigit() or len(pin_clean) != 6:
+            raise HTTPException(status_code=400, detail="Delivery PIN code must be a valid 6-digit postal code.")
+
     addr_parts = [p.strip() for p in [request.shipping_address, request.village, request.taluk, request.district, request.pincode] if p and p.strip()]
-    display_addr = request.shipping_address.strip() if request.shipping_address and request.shipping_address.strip() else (", ".join(addr_parts) or current_user.location)
+    display_addr = request.shipping_address.strip() if request.shipping_address and request.shipping_address.strip() else (", ".join(addr_parts) or (current_user.location or ""))
+    if len(display_addr.strip()) < 5:
+        raise HTTPException(status_code=400, detail="Please enter a complete delivery street or village address and PIN code.")
 
     new_order = MongoOrder(
         user_id=str(current_user.id),
@@ -188,6 +245,7 @@ async def create_checkout_session(
     )
     order_doc = new_order.model_dump()
     order_doc.update({
+        "order_type": "marketplace",
         "delivery_fee": delivery_fee,
         "delivery_status": "Order Placed",
         "payment_status": "cod_pending" if is_cod else "pending",
@@ -497,9 +555,26 @@ async def cancel_order(
 
     if was_paid or order.get("payment_method") == "cod":
         for item in order.get("items", []):
-            await db["products"].update_one(
-                {"id": item.get("id")},
-                {"$inc": {"stock_quantity": int(item.get("quantity", 1))}},
+            qty_restore = int(item.get("quantity", 1))
+            prod = await db["products"].find_one({"id": item.get("id")})
+            if prod:
+                prev_s = int(prod.get("stock_quantity") or 0)
+                await db["products"].update_one(
+                    {"id": item.get("id")},
+                    {"$inc": {"stock_quantity": qty_restore}},
+                )
+                restore_log = MongoInventoryLog(
+                    user_id=str(current_user.id),
+                    item_id=str(item.get("id") or ""),
+                    item_name=item.get("name") or prod.get("name") or "Product",
+                    action="RESTOCK_ON_CANCEL",
+                    quantity_change=qty_restore,
+                    previous_stock=prev_s,
+                    new_stock=prev_s + qty_restore,
+                )
+                await db["inventory_logs"].insert_one(restore_log.model_dump())
+            await _sync_linked_warehouse_item(
+                db, item.get("id"), item.get("name"), qty_restore, str(current_user.id), "RESTOCK_ON_CANCEL"
             )
 
     await emit_delivery_event(

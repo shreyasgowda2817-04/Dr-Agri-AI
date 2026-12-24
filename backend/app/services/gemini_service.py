@@ -390,12 +390,20 @@ class ModelHealthTracker:
             models_info = {}
             for name, data in self._models.items():
                 cd_left = max(0.0, data["cooldown_until"] - now) if data["cooldown_until"] > now else 0.0
+                if data["total_requests"] == 0 and data["status"] == "HEALTHY":
+                    effective_status = "IDLE"
+                elif cd_left == 0.0 and data["status"] == "COOLDOWN":
+                    effective_status = "HEALTHY"
+                else:
+                    effective_status = data["status"]
                 models_info[name] = {
-                    "status": data["status"] if cd_left > 0 or data["status"] != "COOLDOWN" else "HEALTHY",
+                    "status": effective_status,
                     "cooldownSecondsRemaining": round(cd_left, 1),
                     "consecutiveFailures": data["consecutive_failures"],
                     "totalRequests": data["total_requests"],
+                    "total_requests": data["total_requests"],
                     "totalSuccesses": data["total_successes"],
+                    "total_successes": data["total_successes"],
                     "totalFallbacksTriggered": data["total_fallbacks_triggered"],
                     "lastErrorCode": data["last_error_code"],
                     "lastErrorType": data["last_error_type"],

@@ -135,7 +135,22 @@ const Admin = ({ defaultTab = 'overview' }) => {
   // Scheme modal state (Create + Edit)
   const [showSchemeModal, setShowSchemeModal] = useState(false);
   const [editingScheme, setEditingScheme] = useState(null);
-  const [schemeForm, setSchemeForm] = useState({ title: '', description: '', eligibility: '', apply_link: '', state: '' });
+  const [repairingSchemes, setRepairingSchemes] = useState(false);
+  const [schemeForm, setSchemeForm] = useState({
+    scheme_code: '',
+    title: '',
+    category: 'Income Support',
+    description: '',
+    eligibility: '',
+    apply_link: '',
+    state: 'All India',
+    official_source: '',
+    last_verified_at: new Date().toISOString().slice(0, 10),
+    kannada_summary: '',
+    hindi_summary: '',
+    is_approved: true,
+    is_active: true,
+  });
 
   // Organization & Members modal state
   const [showOrgModal, setShowOrgModal] = useState(false);
@@ -231,7 +246,7 @@ const Admin = ({ defaultTab = 'overview' }) => {
         setOrganizations(Array.isArray(orgRes.data) ? orgRes.data : []);
         setB2bInquiries(Array.isArray(inqRes.data) ? inqRes.data : []);
       } else if (tabToLoad === 'schemes') {
-        const res = await fetchWithCache('/schemes/');
+        const res = await fetchWithCache('/schemes/?include_unapproved=true');
         setSchemes(Array.isArray(res.data) ? res.data : []);
       } else if (tabToLoad === 'experts' || tabToLoad === 'consultations') {
         try {
@@ -430,6 +445,22 @@ const Admin = ({ defaultTab = 'overview' }) => {
       toast.error(err.response?.data?.detail || 'Failed to save scheme');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleRepairVerifiedSchemes = async () => {
+    setRepairingSchemes(true);
+    try {
+      const res = await api.post('/schemes/repair-verified');
+      const fresh = await api.get('/schemes/?include_unapproved=true');
+      setSchemes(Array.isArray(fresh.data) ? fresh.data : []);
+      toast.success(
+        `Verified baseline synced (${res.data?.repaired || 0} updated, ${res.data?.created || 0} added)`
+      );
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to sync verified scheme baseline');
+    } finally {
+      setRepairingSchemes(false);
     }
   };
 
@@ -856,19 +887,43 @@ const Admin = ({ defaultTab = 'overview' }) => {
             }
           }}
           schemes={schemes}
+          repairingSchemes={repairingSchemes}
+          onRepairVerifiedSchemes={handleRepairVerifiedSchemes}
           onOpenCreateSchemeModal={() => {
             setEditingScheme(null);
-            setSchemeForm({ title: '', description: '', eligibility: '', apply_link: '', state: '' });
+            setSchemeForm({
+              scheme_code: '',
+              title: '',
+              category: 'Income Support',
+              description: '',
+              eligibility: '',
+              apply_link: '',
+              state: 'All India',
+              official_source: '',
+              last_verified_at: new Date().toISOString().slice(0, 10),
+              kannada_summary: '',
+              hindi_summary: '',
+              is_approved: true,
+              is_active: true,
+            });
             setShowSchemeModal(true);
           }}
           onOpenEditSchemeModal={(s) => {
             setEditingScheme(s);
             setSchemeForm({
+              scheme_code: s.scheme_code || '',
               title: s.title || '',
+              category: s.category || 'Income Support',
               description: s.description || '',
               eligibility: s.eligibility || '',
               apply_link: s.apply_link || '',
-              state: s.state || '',
+              state: s.state || 'All India',
+              official_source: s.official_source || '',
+              last_verified_at: s.last_verified_at || new Date().toISOString().slice(0, 10),
+              kannada_summary: s.kannada_summary || '',
+              hindi_summary: s.hindi_summary || '',
+              is_approved: s.is_approved !== false,
+              is_active: s.is_active !== false,
             });
             setShowSchemeModal(true);
           }}
@@ -1187,13 +1242,19 @@ const Admin = ({ defaultTab = 'overview' }) => {
                 <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2"><ShieldCheck className="text-blue-600" /> {editingScheme ? 'Edit Government Scheme' : 'Add Government Scheme'}</h3>
                 <button type="button" onClick={() => setShowSchemeModal(false)} className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"><X size={18} /></button>
               </div>
-              <form onSubmit={handleSaveScheme} className="p-5 space-y-4">
-                <div>
-                  <label className="block text-xs font-bold mb-1">Scheme Title</label>
-                  <input required type="text" value={schemeForm.title} onChange={(e) => setSchemeForm({ ...schemeForm, title: e.target.value })} className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm" />
+              <form onSubmit={handleSaveScheme} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Scheme Title</label>
+                    <input required type="text" value={schemeForm.title} onChange={(e) => setSchemeForm({ ...schemeForm, title: e.target.value })} className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Category</label>
+                    <input type="text" value={schemeForm.category} onChange={(e) => setSchemeForm({ ...schemeForm, category: e.target.value })} placeholder="Income Support / Crop Insurance" className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm" />
+                  </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">Description</label>
+                  <label className="block text-xs font-bold mb-1">Description (English)</label>
                   <textarea required rows={2} value={schemeForm.description} onChange={(e) => setSchemeForm({ ...schemeForm, description: e.target.value })} className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm" />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
@@ -1206,9 +1267,39 @@ const Admin = ({ defaultTab = 'overview' }) => {
                     <input type="text" value={schemeForm.state} onChange={(e) => setSchemeForm({ ...schemeForm, state: e.target.value })} placeholder="All India / Karnataka" className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm" />
                   </div>
                 </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Official Portal URL</label>
+                    <input required type="url" value={schemeForm.apply_link} onChange={(e) => setSchemeForm({ ...schemeForm, apply_link: e.target.value })} placeholder="https://..." className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Last Verified Date</label>
+                    <input type="date" value={schemeForm.last_verified_at} onChange={(e) => setSchemeForm({ ...schemeForm, last_verified_at: e.target.value })} className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm" />
+                  </div>
+                </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">Application URL</label>
-                  <input required type="url" value={schemeForm.apply_link} onChange={(e) => setSchemeForm({ ...schemeForm, apply_link: e.target.value })} placeholder="https://..." className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm" />
+                  <label className="block text-xs font-bold mb-1">Official Source / Agency</label>
+                  <input type="text" value={schemeForm.official_source} onChange={(e) => setSchemeForm({ ...schemeForm, official_source: e.target.value })} placeholder="Ministry of Agriculture / Dept of Agriculture Karnataka" className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Kannada Summary</label>
+                    <textarea rows={2} value={schemeForm.kannada_summary} onChange={(e) => setSchemeForm({ ...schemeForm, kannada_summary: e.target.value })} className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Hindi Summary</label>
+                    <textarea rows={2} value={schemeForm.hindi_summary} onChange={(e) => setSchemeForm({ ...schemeForm, hindi_summary: e.target.value })} className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm" />
+                  </div>
+                </div>
+                <div className="flex items-center gap-6 pt-1">
+                  <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                    <input type="checkbox" checked={schemeForm.is_approved} onChange={(e) => setSchemeForm({ ...schemeForm, is_approved: e.target.checked })} className="w-4 h-4 rounded text-blue-600" />
+                    Approved for Public Display
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                    <input type="checkbox" checked={schemeForm.is_active} onChange={(e) => setSchemeForm({ ...schemeForm, is_active: e.target.checked })} className="w-4 h-4 rounded text-blue-600" />
+                    Active
+                  </label>
                 </div>
                 <div className="flex gap-3 pt-2">
                   <button type="button" onClick={() => setShowSchemeModal(false)} className="flex-1 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-sm">Cancel</button>

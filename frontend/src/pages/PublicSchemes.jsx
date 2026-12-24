@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useState, useEffect } from 'react';
-import { FileText, Calendar, ArrowRight, ExternalLink, Landmark } from 'lucide-react';
+import { FileText, Calendar, ArrowRight, ExternalLink, Landmark, ShieldCheck } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import PublicPageLayout from '../components/layout/PublicPageLayout.jsx';
 import SEO from '../seo/SEO.jsx';
@@ -23,6 +23,8 @@ const PublicSchemes = ({ forcedLang = null }) => {
   const [acreageInput, setAcreageInput] = useState('2');
   const [stateInput, setStateInput] = useState('Karnataka');
   const [eligibilityResult, setEligibilityResult] = useState(null);
+  const [categoryFilter, setCategoryFilter] = useState('All');
+  const [stateFilter, setStateFilter] = useState('All');
 
   const fetchSchemes = async () => {
     setLoading(true);
@@ -49,23 +51,34 @@ const PublicSchemes = ({ forcedLang = null }) => {
       }
 
       if (schemeRes.status === 'fulfilled' && Array.isArray(schemeRes.value?.data)) {
-        schemeRes.value.data.forEach((s) => {
-          const key = String(s.title || '').trim().toLowerCase();
-          if (!seenTitles.has(key)) {
-            seenTitles.add(key);
-            combined.push({
-              id: s.id,
-              title: s.title,
-              content: `${s.description || ''}\n\n**Eligibility:** ${s.eligibility || 'Refer official portal'}`,
-              eligibility: s.eligibility,
-              apply_link: s.apply_link,
-              state: s.state,
-              max_land_area_acres: s.max_land_area_acres,
-              tags: [s.state || 'India', 'Scheme'].filter(Boolean),
-              created_at: s.created_at || '2026-12-20',
-            });
-          }
-        });
+        schemeRes.value.data
+          .filter((s) => s && s.is_approved !== false && s.is_active !== false)
+          .forEach((s) => {
+            const key = String(s.title || '').trim().toLowerCase();
+            if (!seenTitles.has(key)) {
+              seenTitles.add(key);
+              const localizedBody =
+                (lang === 'kn' && s.kannada_summary) ||
+                (lang === 'hi' && s.hindi_summary) ||
+                s.description ||
+                '';
+              combined.push({
+                id: s.id,
+                scheme_code: s.scheme_code,
+                title: s.title,
+                category: s.category || 'Government Scheme',
+                official_source: s.official_source,
+                last_verified_at: s.last_verified_at,
+                content: `${localizedBody}\n\n**Eligibility:** ${s.eligibility || 'Refer official portal'}`,
+                eligibility: s.eligibility,
+                apply_link: s.apply_link,
+                state: s.state || 'All India',
+                max_land_area_acres: s.max_land_area_acres,
+                tags: [s.state || 'All India', s.category || 'Scheme'].filter(Boolean),
+                created_at: s.last_verified_at || s.created_at || '2026-12-24',
+              });
+            }
+          });
       }
 
       if (cmsRes.status === 'rejected' && schemeRes.status === 'rejected') {
@@ -87,6 +100,14 @@ const PublicSchemes = ({ forcedLang = null }) => {
   const toggleExpand = (id) => {
     setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
   };
+
+  const categories = ['All', ...new Set(schemes.map((s) => s.category || 'Scheme').filter(Boolean))];
+  const states = ['All', ...new Set(schemes.map((s) => s.state || 'All India').filter(Boolean))];
+  const filteredSchemes = schemes.filter((s) => {
+    const catOk = categoryFilter === 'All' || (s.category || 'Scheme') === categoryFilter;
+    const stateOk = stateFilter === 'All' || (s.state || 'All India') === stateFilter;
+    return catOk && stateOk;
+  });
 
   const meta = getRouteMetadata('government-schemes', lang);
   const path = forcedLang ? buildLocalizedPath(lang, '/government-schemes') : '/schemes';
@@ -127,6 +148,27 @@ const PublicSchemes = ({ forcedLang = null }) => {
         <p className="text-sm sm:text-base text-emerald-100 max-w-3xl">{meta.description}</p>
       </section>
 
+      {!loading && schemes.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 bg-white dark:bg-[#0F2920] p-4 rounded-2xl border border-[#096B50]/15">
+          <select
+            aria-label="Filter by category"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-[#096B50]/20 bg-[#F7F9F4] dark:bg-[#071A14] text-xs font-bold"
+          >
+            {categories.map((c) => <option key={c} value={c}>{c === 'All' ? 'All Categories' : c}</option>)}
+          </select>
+          <select
+            aria-label="Filter by region"
+            value={stateFilter}
+            onChange={(e) => setStateFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-[#096B50]/20 bg-[#F7F9F4] dark:bg-[#071A14] text-xs font-bold"
+          >
+            {states.map((st) => <option key={st} value={st}>{st === 'All' ? 'All Regions' : st}</option>)}
+          </select>
+        </div>
+      )}
+
       {loading ? (
         <div className="flex justify-center p-12">
           <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#096B50]" />
@@ -142,7 +184,7 @@ const PublicSchemes = ({ forcedLang = null }) => {
             Retry
           </button>
         </div>
-      ) : schemes.length === 0 ? (
+      ) : filteredSchemes.length === 0 ? (
         <div className="text-center bg-white dark:bg-[#0F2920] rounded-3xl p-12 border border-[#096B50]/15">
           <FileText size={44} className="mx-auto text-gray-300 dark:text-gray-600 mb-3" />
           <h2 className="text-xl font-black mb-1">{t('No Active Schemes')}</h2>
@@ -150,7 +192,7 @@ const PublicSchemes = ({ forcedLang = null }) => {
         </div>
       ) : (
         <div className="grid gap-6">
-          {schemes.map((scheme) => (
+          {filteredSchemes.map((scheme) => (
             <article
               key={scheme.id || scheme.title}
               className="bg-white dark:bg-[#0F2920] rounded-3xl overflow-hidden border border-[#096B50]/15 flex flex-col md:flex-row"
@@ -177,9 +219,19 @@ const PublicSchemes = ({ forcedLang = null }) => {
 
               <div className="w-full md:w-2/3 p-6 flex flex-col justify-between space-y-4">
                 <div>
-                  <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 font-semibold mb-2">
-                    <Calendar size={13} />
-                    <span>{scheme.created_at ? new Date(scheme.created_at).toLocaleDateString('en-IN') : 'Active'}</span>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400 font-semibold mb-2">
+                    <span className="inline-flex items-center gap-1">
+                      <Calendar size={13} />
+                      <span>{scheme.created_at ? new Date(scheme.created_at).toLocaleDateString('en-IN') : 'Active'}</span>
+                    </span>
+                    {scheme.last_verified_at && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-bold">
+                        <ShieldCheck size={12} /> Verified {scheme.last_verified_at}
+                      </span>
+                    )}
+                    {scheme.official_source && (
+                      <span className="text-gray-500 dark:text-gray-400">• {scheme.official_source}</span>
+                    )}
                   </div>
                   <h2 className="text-xl font-black text-[#103D32] dark:text-white mb-2">{scheme.title}</h2>
                   <div className="prose prose-sm dark:prose-invert text-gray-700 dark:text-gray-300 line-clamp-3">

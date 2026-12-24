@@ -109,7 +109,13 @@ const EnterpriseB2B = () => {
                         </p>
                       </div>
                       <div className="text-right">
-                        <p className="font-black text-xl text-gray-900">{crop.volume_tons} <span className="text-sm text-gray-500 font-medium">{t("tons")}</span></p>
+                        <p className="font-black text-xl text-gray-900">
+                          {crop.is_estimated ? `~${crop.volume_tons}` : crop.volume_tons}{' '}
+                          <span className="text-sm text-gray-500 font-medium">{t("tons")}</span>
+                        </p>
+                        {crop.is_estimated && (
+                          <p className="text-[11px] font-medium text-amber-700">Estimated harvest yield</p>
+                        )}
                         <button
                           type="button"
                           disabled={submittingKey === key}
@@ -125,7 +131,9 @@ const EnterpriseB2B = () => {
               
               <div className="bg-gray-50 p-4 border-t border-gray-100 flex items-center justify-between">
                 <p className="text-sm font-medium text-gray-500 flex items-center gap-2">
-                  <ShieldCheck size={18} className="text-emerald-500"/>{t("verified_by_dr_agri_")}</p>
+                  <ShieldCheck size={18} className={partner.is_verified ? 'text-emerald-500' : 'text-amber-500'}/>
+                  {partner.is_verified ? t("verified_by_dr_agri_") : 'Registered Organization (Verification Pending)'}
+                </p>
               </div>
             </motion.div>
           ))}

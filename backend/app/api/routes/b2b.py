@@ -168,12 +168,15 @@ async def get_b2b_partners(db=Depends(get_mongo_db)):
                     "name": c_name,
                     "disease_risk": risk,
                     "volume_tons": round(total_area * 2.5, 1),
+                    "is_estimated": True,
+                    "volume_basis": "Estimated capacity from registered acreage (~2.5 t/ac nominal)",
                 })
 
         partners.append({
             "id": org_id,
             "name": org.get("name", "Agricultural Organization"),
             "organization_type": org.get("org_type", "FPO"),
+            "is_verified": bool(org.get("is_verified", org.get("verified", False))),
             "farm_health_score": avg_score,
             "available_crops": crop_summaries,
         })

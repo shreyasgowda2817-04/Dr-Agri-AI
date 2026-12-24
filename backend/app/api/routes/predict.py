@@ -155,6 +155,34 @@ def _is_generic_placeholder(text: Optional[str]) -> bool:
     }
 
 
+def _normalize_scan_labels(crop_raw: Optional[str], disease_raw: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """Clean PlantVillage-style underscores (Tomato___Early_blight -> Tomato / Early Blight)."""
+    crop_clean = None
+    if crop_raw and not _is_generic_placeholder(crop_raw):
+        crop_part = str(crop_raw).split("___")[0].replace("_", " ").strip()
+        crop_clean = " ".join(crop_part.split()) if crop_part else None
+        if _is_generic_placeholder(crop_clean):
+            crop_clean = None
+
+    disease_clean = None
+    if disease_raw and not _is_generic_placeholder(disease_raw):
+        raw_str = str(disease_raw).strip()
+        if "___" in raw_str:
+            parts = raw_str.split("___", 1)
+            if not crop_clean and parts[0].strip():
+                candidate_crop = " ".join(parts[0].replace("_", " ").split())
+                if not _is_generic_placeholder(candidate_crop):
+                    crop_clean = candidate_crop
+            raw_str = parts[1]
+        d_norm = " ".join(raw_str.replace("_", " ").split())
+        if crop_clean and d_norm.lower().startswith(crop_clean.lower() + " "):
+            d_norm = d_norm[len(crop_clean):].strip()
+        if d_norm and not _is_generic_placeholder(d_norm):
+            disease_clean = d_norm.title() if d_norm.islower() or "_" in str(disease_raw) else d_norm
+
+    return crop_clean, disease_clean
+
+
 @router.post("/predict", status_code=status.HTTP_201_CREATED)
 async def predict_disease(
     file: Optional[UploadFile] = File(None),
@@ -166,6 +194,7 @@ async def predict_disease(
     crop_name: Optional[str] = Form(None),
     symptoms: Optional[str] = Form(None),
     parent_report_id: Optional[str] = Form(None),
+    idempotency_key: Optional[str] = Form(None),
     current_user: UserResponse = Depends(get_current_user),
     db=Depends(get_mongo_db),
 ):
@@ -177,6 +206,17 @@ async def predict_disease(
         crop_hint = crop_name.strip()[:80] if isinstance(crop_name, str) and crop_name.strip() else None
         symptoms_note = symptoms.strip()[:400] if isinstance(symptoms, str) and symptoms.strip() else None
         parent_id = parent_report_id.strip() if isinstance(parent_report_id, str) and parent_report_id.strip() else None
+        idem_key = idempotency_key.strip()[:120] if isinstance(idempotency_key, str) and idempotency_key.strip() else None
+
+        if idem_key:
+            existing_report = await db["disease_reports"].find_one(
+                {"user_id": str(current_user.id), "idempotency_key": idem_key}
+            )
+            if existing_report:
+                if "_id" in existing_report:
+                    existing_report["_id"] = str(existing_report["_id"])
+                    existing_report["id"] = existing_report["_id"]
+                return existing_report
 
         upload_list: List[UploadFile] = []
         if isinstance(files, (list, tuple)):
@@ -284,7 +324,7 @@ async def predict_disease(
         diag = prediction_result.get("diagnosis") if isinstance(prediction_result.get("diagnosis"), dict) else {}
         crop_info = prediction_result.get("crop") if isinstance(prediction_result.get("crop"), dict) else {}
 
-        # Extract crop name strictly without inventing one
+        # Extract crop & disease names strictly without inventing either
         extracted_crop = (
             crop_info.get("name")
             or crop_info.get("crop_name")
@@ -292,9 +332,6 @@ async def predict_disease(
             or (prediction_result.get("crop") if isinstance(prediction_result.get("crop"), str) else None)
             or prediction_result.get("crop_name")
         )
-        crop_name_out = None if _is_generic_placeholder(extracted_crop) else str(extracted_crop).strip()
-
-        # Extract disease name strictly without inventing one
         extracted_disease = (
             diag.get("disease_name")
             or diag.get("name")
@@ -302,7 +339,7 @@ async def predict_disease(
             or (prediction_result.get("diagnosis") if isinstance(prediction_result.get("diagnosis"), str) else None)
             or prediction_result.get("disease_name")
         )
-        disease_name_out = None if _is_generic_placeholder(extracted_disease) else str(extracted_disease).strip()
+        crop_name_out, disease_name_out = _normalize_scan_labels(extracted_crop, extracted_disease)
 
         # Parse confidence strictly — NEVER fabricate 65.0 or 42.0 defaults
         confidence_val = diag.get("confidence")
@@ -317,15 +354,19 @@ async def predict_disease(
 
         conf_score = _parse_optional_pct(confidence_val)
 
-        # Distinguish unclear/non-plant vs uncertain crop/diagnosis vs valid prediction
+        # Distinguish unclear/non-plant vs uncertain crop/diagnosis vs valid prediction.
+        # Prevent high-confidence unknown reports (e.g. disease="Unknown" with 90%+ score).
         is_uncertain = bool(
             is_rejected_non_plant
             or raw_status == "uncertain_crop"
             or prediction_result.get("crop_detected") is False
             or prediction_result.get("is_uncertain")
             or (conf_score is not None and conf_score < 55.0)
-            or (not is_rejected_non_plant and not disease_name_out and not crop_name_out)
+            or not disease_name_out
+            or not crop_name_out
         )
+        if not disease_name_out or not crop_name_out or is_rejected_non_plant:
+            conf_score = None
 
         # Severity validation — NEVER fabricate "Moderate" or "Unconfirmed" pretending it's a grade
         raw_severity = diag.get("severity") or prediction_result.get("severity")
@@ -684,6 +725,7 @@ async def predict_disease(
             "quality_metrics": prediction_result.get("quality_metrics"),
             "image_quality_issues": prediction_result.get("image_quality_issues") or [],
             "scan_id": scan_id,
+            "idempotency_key": idem_key,
             "parent_report_id": parent_id,
             "farm_plot_id": plot_id,
             "farm_plot_name": farm_plot_name,
@@ -752,7 +794,7 @@ async def predict_disease(
                 priority="high" if str(severity or "").lower() in ("high", "severe", "critical") else "normal",
                 entity_id=created_report["id"],
                 entity_type="disease_report",
-                action_url=f"/report/{created_report['id']}",
+                action_url=f"/reports/{created_report['id']}",
                 dedup_key=f"scan_done:{created_report['id']}",
                 channels=["in_app", "push"],
             )

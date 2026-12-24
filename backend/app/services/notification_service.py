@@ -902,10 +902,8 @@ async def run_scheduled_notifications(db, now_utc: Optional[datetime] = None) ->
         sched = _ensure_utc(task.get("scheduled_date"))
         if not sched or sched > now_dt + timedelta(hours=2):
             continue
-        prefs = await get_effective_preferences(db, uid)
-        local_day = now_dt.astimezone(_safe_zoneinfo(prefs.get("timezone"))).strftime("%Y-%m-%d")
         tid = str(task.get("id") or task.get("_id"))
-        dedup = f"task_due:{tid}:{local_day}"
+        dedup = f"task_due:{tid}"
         if not await _claim_scheduled_job(db, f"{uid}:{dedup}"):
             continue
         res = await send_notification(
@@ -961,7 +959,7 @@ async def run_scheduled_notifications(db, now_utc: Optional[datetime] = None) ->
         upd = _ensure_utc(sh.get("updated_at") or sh.get("created_at"))
         if upd and (now_dt - upd).total_seconds() >= 1800:
             oid = str(sh.get("order_id") or "")
-            un_dedup = f"unassigned:{oid}:{day_key}"
+            un_dedup = f"unassigned:{oid}"
             if not await _claim_scheduled_job(db, un_dedup):
                 continue
             cnt = await notify_admins(

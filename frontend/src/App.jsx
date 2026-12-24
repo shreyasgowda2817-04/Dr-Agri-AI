@@ -28,6 +28,7 @@ const Onboarding = lazy(() => import('./pages/Onboarding'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Scan = lazy(() => import('./pages/Scan'));
+const OwnerReport = lazy(() => import('./pages/OwnerReport'));
 const MoreHub = lazy(() => import('./pages/MoreHub'));
 const DemoScan = lazy(() => import('./pages/DemoScan'));
 const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
@@ -233,6 +234,7 @@ function App() {
             <Route path="dashboard" element={<Dashboard />} />
             <Route path="notifications" element={<Notifications />} />
             <Route path="scan" element={<Scan />} />
+            <Route path="reports/:id" element={<OwnerReport />} />
             <Route path="history" element={<Navigate to="/scan?tab=history" replace />} />
             <Route path="more" element={<MoreHub />} />
             <Route path="finance" element={<Finance />} />

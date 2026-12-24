@@ -30,3 +30,20 @@
 - [x] Live headless Google Chrome CDP verification passed for navigation stability (`NAV_AUTH_REQUESTS=0`, `SAME_ASIDE=True`, `DOC_RELOADS=0`), 15-module Admin (`REAL_CHROME_CDP_ADMIN_VERIFIED`), and 7-viewport Admin/Delivery redesign (`ALL 7-VIEWPORT CHROME CDP E2E CHECKS PASSED`).
 - [x] Code-split production bundle built cleanly (`402ms`, 0 lint errors).
 - [ ] Execute multi-step Playwright UI scenarios & external third-party sandbox integration (Gemini, Razorpay webhooks, Twilio, Google OAuth) once staging secrets are loaded.
+
+
+---
+
+## 24 December 2026 Audit Release Validation (`T-01`–`T-18`)
+
+| Suite / Check | Command Executed | Scope | Observed Result (Post Final Edit) |
+| :--- | :--- | :--- | :--- |
+| **Backend Pytest** | `cd backend && ./env/bin/python -m pytest -q` | All 16 backend test modules including `test_phase1_stabilization.py`, `test_phase2_reliability.py`, `test_phase3_governance_security.py` | **131 passed, 0 failed** (`4.66s`) |
+| **Frontend Vitest** | `cd frontend && npx vitest run --reporter=dot` | All 35 frontend test files including `Phase1Stabilization.test.jsx`, `Phase2Reliability.test.jsx`, `Phase3Governance.test.jsx`, `SidebarNavigationAudit.test.jsx` | **35 files / 177 tests passed, 0 failed** (`9.20s`) |
+| **Frontend Oxlint** | `cd frontend && npm run lint` | Complete frontend codebase | **0 errors** (pre-existing legacy warnings only) |
+| **Production Build & Pre-render** | `cd frontend && npm run build && rm -rf ../dist && cp -R dist ../dist` | Vite bundle + sitemap + 77 pre-rendered HTML pages + `404.html` + SEO validator + root `/dist` sync | **Passed (`built in 504ms`, 77 pages audited)** |
+| **Live Production Reachability** | `curl` against `dragri-ai.vercel.app` and `dr-agri-ai.onrender.com/api/v1/health` | Production Vercel SPA, localized programmatic SEO route, and Render FastAPI health endpoint | **HTTP 200** on Vercel routes & `{"status":"ok"}` on Render |
+
+### `T-01`–`T-18` Release Matrix Status
+- **Verified via Automated Tests**: `T-02` (AI honesty/unknowns/outages), `T-03` (owner/agronomist/share expiry ACL), `T-04` (EN/KN/HI switching & persistence), `T-05` (canonical finance ledger + idempotency + edit history), `T-06` (offline/error fallback recovery), `T-07` (Razorpay signature & idempotency), `T-08` (cancel + restock + refund/return flow), `T-09` (delivery assignment, blockers, offer expiry, GPS fallback, OTP fulfillment), `T-10` (cross-role `401/403` security gate), `T-11` (mobile/accessibility/contrast audits), `T-13` (PM-KISAN/PMFBY scheme verification), `T-14` (lifetime vs expiring billing + ad-free guarantee), `T-15` (pre-rendered public routes, sitemap, robots, `404`), `T-16` (dynamic catalog, Agmarknet filters, kg/Quintal units, insufficient-data forecast honesty), `T-17` (expert verification, zero-review rating honesty, consultation calls, support), `T-18` (notification deduplication & completion auto-resolution).
+- **Partially Verified / Infrastructure Pending**: `T-01` (email/phone OTP, JWT refresh rotation, and session revocation verified; mandatory TOTP/MFA for administrator logins not yet implemented), `T-12` (API key/secret redaction in error logs verified; scheduled MongoDB Atlas backup restore drills and live owner alerting pipeline require production ops provisioning).

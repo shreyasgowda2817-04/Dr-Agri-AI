@@ -4,7 +4,7 @@ from app.services.delivery_engine import record_status_event, validate_coords, e
 from app.api.dependencies import get_current_user
 from app.models.user import UserResponse
 from app.models.marketplace import Product, CropListing, Bid, ProductReview
-from app.models.mongo_models import MongoOrder, MongoShipment, MongoWarehouseItem
+from app.models.mongo_models import MongoOrder, MongoShipment, MongoWarehouseItem, MongoInventoryLog
 from app.services.notification_service import NotificationService
 from app.core.database import get_mongo_db
 from datetime import datetime, timezone
@@ -144,24 +144,78 @@ class OrderRequest(BaseModel):
 
 @router.post("/orders")
 async def create_order(order: OrderRequest, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
-    """Creates a new order with verified optional coordinates (never defaults to fake GPS)."""
+    """Creates a new marketplace order with atomic stock checks and warehouse inventory sync."""
+    if not order.items:
+        raise HTTPException(status_code=400, detail="Order must contain at least one item.")
+    if not order.shipping_address or len(order.shipping_address.strip()) < 5:
+        raise HTTPException(status_code=400, detail="Valid delivery street or village address is required.")
+
     ref_code = "ORD-" + "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
     v_lat, v_lng, has_coords = validate_coords(order.lat, order.lng)
     now_dt = datetime.now(timezone.utc)
 
+    verified_items = []
+    computed_total = 0.0
+    stock_deducted_any = False
+
+    for item in order.items:
+        prod = await db["products"].find_one({"id": item.product_id})
+        item_dict = item.model_dump()
+        if prod:
+            avail = int(prod.get("stock_quantity") or 0)
+            if avail < item.quantity:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Insufficient stock for {prod.get('name', item.name)}. Only {avail} left.",
+                )
+            base_p = float(prod.get("price") or 0.0)
+            disc_p = float(prod.get("discount_percentage") or 0.0)
+            unit_p = round(base_p * (1.0 - max(0.0, min(90.0, disc_p)) / 100.0), 2)
+            item_dict["price"] = unit_p
+            computed_total += unit_p * item.quantity
+        else:
+            computed_total += float(item.price or 0.0) * item.quantity
+        verified_items.append(item_dict)
+
+    final_total = round(computed_total if computed_total > 0 else float(order.total_amount), 2)
+
     new_order = MongoOrder(
         user_id=str(current_user.id),
         order_ref=ref_code,
-        items=[item.model_dump() for item in order.items],
-        subtotal=order.total_amount,
-        total_amount=order.total_amount,
+        items=verified_items,
+        subtotal=final_total,
+        total_amount=final_total,
         payment_method="cod",
         status="pending",
         shipping_address=order.shipping_address.strip(),
         created_at=now_dt
     )
     order_dict = new_order.model_dump()
+    for item in verified_items:
+        prod = await db["products"].find_one({"id": item.get("product_id")})
+        if prod:
+            qty = int(item.get("quantity", 1))
+            updated_prod = await db["products"].find_one_and_update(
+                {"id": item.get("product_id"), "stock_quantity": {"$gte": qty}},
+                {"$inc": {"stock_quantity": -qty}},
+                return_document=True,
+            )
+            prev_s = int(prod.get("stock_quantity") or 0)
+            new_s = int(updated_prod.get("stock_quantity", max(0, prev_s - qty))) if updated_prod else max(0, prev_s - qty)
+            await db["inventory_logs"].insert_one(MongoInventoryLog(
+                user_id=str(current_user.id),
+                item_id=str(item.get("product_id")),
+                item_name=item.get("name") or prod.get("name") or "Product",
+                action="SALE_DEDUCTION",
+                quantity_change=-qty,
+                previous_stock=prev_s,
+                new_stock=new_s,
+            ).model_dump())
+            stock_deducted_any = True
+
     order_dict.update({
+        "order_type": "marketplace",
+        "stock_deducted": stock_deducted_any,
         "delivery_status": "Order Placed",
         "payment_status": "cod_pending",
         "delivery_lat": v_lat if has_coords else None,

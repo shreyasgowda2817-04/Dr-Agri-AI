@@ -125,15 +125,32 @@ const CropManager = () => {
   const handleSave = async () => {
     
 
-    if (!form.farm_id || !form.crop_name) {
+    if (!form.farm_id || !form.crop_name?.trim()) {
       toast.error('Please select a farm and enter a crop name.');
       return;
+    }
+    if (form.planting_date && form.expected_harvest_date && new Date(form.expected_harvest_date) < new Date(form.planting_date)) {
+      toast.error('Expected harvest date cannot be earlier than planting date.');
+      return;
+    }
+    const parsedArea = form.area_acres ? parseFloat(form.area_acres) : null;
+    if (parsedArea !== null) {
+      if (parsedArea <= 0) {
+        toast.error('Crop area must be greater than zero acres.');
+        return;
+      }
+      const targetFarm = farms.find((f) => f.id === form.farm_id);
+      if (targetFarm?.area_acres && parsedArea > Number(targetFarm.area_acres)) {
+        toast.error(`Crop area cannot exceed plot size (${targetFarm.area_acres} acres).`);
+        return;
+      }
     }
     setSaving(true);
     try {
       const payload = {
         ...form,
-        area_acres: form.area_acres ? parseFloat(form.area_acres) : null,
+        crop_name: form.crop_name.trim(),
+        area_acres: parsedArea,
       };
       if (editingCrop) {
         const res = await api.put(`/crops/${editingCrop.id}`, payload);
@@ -145,10 +162,20 @@ const CropManager = () => {
         toast.success('Crop registered!');
       }
       setShowModal(false);
-    } catch {
-      toast.error('Failed to save crop.');
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to save crop.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleCloseHarvestCycle = async (crop) => {
+    try {
+      const res = await api.post(`/crops/${crop.id}/close-harvest`);
+      setCrops((prev) => prev.map((c) => (c.id === crop.id ? res.data : c)));
+      toast.success(`${crop.crop_name} marked as harvested & closed.`);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Could not update crop harvest status.');
     }
   };
 
@@ -231,7 +258,7 @@ const CropManager = () => {
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 flex items-center gap-2 sm:gap-3">
             <Leaf className="text-green-600 shrink-0" />{t("crop_manager")}</h1>
-          <p className="text-gray-500 text-xs sm:text-sm mt-1">{t("")}</p>
+          <p className="text-gray-500 text-xs sm:text-sm mt-1">Track crop growth stages, acreage allocations, and harvest schedules.</p>
         </div>
         <button
           onClick={openAdd}
@@ -275,7 +302,7 @@ const CropManager = () => {
           <Leaf className="w-16 h-16 text-gray-300 mx-auto mb-4" />
           <h3 className="text-xl font-bold text-gray-600 mb-2">{t("no_crops_registered_")}</h3>
           <p className="text-gray-400 mb-6 text-sm">{t("register_crops_to_tr")}</p>
-          <button onClick={openAdd} className="bg-green-600 text-white px-6 py-3 rounded-xl font-bold hover:bg-green-700 transition text-sm">{t("__register_first_cro")}</button>
+          <button onClick={openAdd} className="bg-green-600 text-white px-6 py-3 rounded-xl font-bold hover:bg-green-700 transition text-sm">{t('register_first_crop', 'Register First Crop')}</button>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
@@ -352,6 +379,22 @@ const CropManager = () => {
                       </div>
                     )}
                   </div>
+
+                  {/* Harvest Overdue Reconciliation Banner */}
+                  {(crop.is_harvest_overdue || crop.needs_stage_reconciliation) && crop.crop_stage !== 'Post-Harvest' && (
+                    <div className="mb-3 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-2">
+                      <span className="font-semibold">
+                        Harvest overdue{crop.days_overdue ? ` (${crop.days_overdue}d)` : ''} — stage reconciliation needed
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCloseHarvestCycle(crop)}
+                        className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-700 transition shrink-0 cursor-pointer"
+                      >
+                        Mark Harvested
+                      </button>
+                    </div>
+                  )}
 
                   {/* Notes */}
                   {crop.notes && (

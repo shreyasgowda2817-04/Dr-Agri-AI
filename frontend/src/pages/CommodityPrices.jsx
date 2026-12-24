@@ -192,6 +192,7 @@ const CommodityPrices = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('price_desc');
   const [transportCost, setTransportCost] = useState('');
+  const [priceUnit, setPriceUnit] = useState('quintal'); // 'quintal' | 'kg'
   const [page, setPage] = useState(1);
 
   // Predictor Tab State
@@ -1125,13 +1126,31 @@ const CommodityPrices = () => {
                   </span>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => setActiveTab('predictor')}
-                className="px-3.5 py-2 rounded-xl bg-[#047857] text-white text-xs font-bold hover:bg-[#065f46] cursor-pointer"
-              >
-                {t('price_predictor', 'Price Predictor')}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-xl border border-gray-200 dark:border-[#1E3B2F] p-0.5 bg-[#F8FAFC] dark:bg-[#0D1A15] text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setPriceUnit('quintal')}
+                    className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${priceUnit === 'quintal' ? 'bg-[#047857] text-white' : 'text-gray-600 dark:text-gray-300'}`}
+                  >
+                    ₹ / Quintal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPriceUnit('kg')}
+                    className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${priceUnit === 'kg' ? 'bg-[#047857] text-white' : 'text-gray-600 dark:text-gray-300'}`}
+                  >
+                    ₹ / kg
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('predictor')}
+                  className="px-3.5 py-2 rounded-xl bg-[#047857] text-white text-xs font-bold hover:bg-[#065f46] cursor-pointer"
+                >
+                  {t('price_predictor', 'Price Predictor')}
+                </button>
+              </div>
             </div>
 
             {ratesError ? (
@@ -1162,7 +1181,15 @@ const CommodityPrices = () => {
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {filteredRates.map((m, idx) => {
-                    const netReturn = m.modal_price && costNum > 0 ? Math.max(0, m.modal_price - costNum) : null;
+                    const isKg = priceUnit === 'kg';
+                    const factor = isKg ? 0.01 : 1;
+                    const displayModal = m.modal_price > 0 ? (isKg ? (m.modal_price / 100).toFixed(2) : m.modal_price) : 0;
+                    const displayMin = isKg ? (Number(m.min_price || 0) / 100).toFixed(2) : m.min_price;
+                    const displayMax = isKg ? (Number(m.max_price || 0) / 100).toFixed(2) : m.max_price;
+                    const unitCost = isKg ? costNum / 100 : costNum;
+                    const netReturn = m.modal_price && costNum > 0
+                      ? Math.max(0, Number(m.modal_price * factor - unitCost)).toFixed(isKg ? 2 : 0)
+                      : null;
                     const chg = m.change_pct;
                     const rowIsLive = m.price_status === 'live';
                     return (
@@ -1213,18 +1240,20 @@ const CommodityPrices = () => {
 
                           <div className="mt-2.5 flex items-baseline gap-2">
                             <span className="text-2xl font-black text-[#047857] dark:text-[#D3F881]">
-                              {m.modal_price > 0 ? `₹${m.modal_price}` : t('market_price_unavailable', 'Price unavailable')}
+                              {m.modal_price > 0 ? `₹${displayModal}` : t('market_price_unavailable', 'Price unavailable')}
                             </span>
-                            <span className="text-xs text-gray-500 dark:text-gray-400">/ {m.unit || 'Quintal'}</span>
+                            <span className="text-xs text-gray-500 dark:text-gray-400">
+                              / {isKg ? 'kg (1 Qtl = 100 kg)' : (m.unit || 'Quintal')}
+                            </span>
                           </div>
 
                           <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                            {t('market_min_max_range', 'Min–Max')}: ₹{m.min_price} – ₹{m.max_price} • {m.date}
+                            {t('market_min_max_range', 'Min–Max')}: ₹{displayMin} – ₹{displayMax} • {m.date}
                           </div>
 
                           {netReturn !== null && (
                             <div className="mt-1.5 text-xs font-bold text-[#096B50] dark:text-[#D3F881]">
-                              {t('market_net_rate', 'Est. Net Return')}: ₹{netReturn}
+                              {t('market_net_rate', 'Est. Net Return')}: ₹{netReturn} / {isKg ? 'kg' : 'Quintal'}
                             </div>
                           )}
                         </div>

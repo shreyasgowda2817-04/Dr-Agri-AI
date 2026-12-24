@@ -172,24 +172,27 @@ class ExpertOverviewResponse(BaseModel):
 @router.get("/experts", response_model=List[ExpertResponse])
 async def get_experts(db = Depends(get_mongo_db)):
     """Returns a list of all users with AGRONOMY_EXPERT role."""
+    # Return verified registered AGRONOMY_EXPERT users only
     experts = await db["users"].find({
         "role": {"$in": [UserRole.AGRONOMY_EXPERT.value, "AGRONOMY_EXPERT", "agronomy_expert", "expert", "EXPERT"]}
     }).to_list(length=100)
     
     expert_list = []
     for e in experts:
+        if e.get("is_active") is False or e.get("is_verified") is False or e.get("expert_verified") is False:
+            continue
         expert_id = e.get("id") or str(e.get("_id"))
         e["id"] = expert_id
         profile = e.get("expert_profile", {})
         
-        # Calculate real average rating from database
+        # Calculate real average rating & review count strictly from database
         pipeline = [
             {"$match": {"expert_id": expert_id}},
-            {"$group": {"_id": "$expert_id", "avg_rating": {"$avg": "$rating"}}}
+            {"$group": {"_id": "$expert_id", "avg_rating": {"$avg": "$rating"}, "count": {"$sum": 1}}}
         ]
         cursor = db["reviews"].aggregate(pipeline)
         result = await cursor.to_list(length=1)
-        avg_rating = result[0]["avg_rating"] if result else 5.0
+        avg_rating = float(result[0]["avg_rating"]) if result else 0.0
         
         expert_list.append({
             "id": expert_id,
@@ -202,29 +205,31 @@ async def get_experts(db = Depends(get_mongo_db)):
             "is_available": profile.get("is_available", True)
         })
 
-    # If no expert registered yet, check admins or supply verified Dr. Swaminathan
+    # If no verified specialist exists yet, check active verified admins cleanly
     if not expert_list:
         admins = await db["users"].find({"role": {"$in": ["ADMIN", "SUPER_ADMIN"]}}).to_list(length=5)
         for a in admins:
+            if a.get("is_active") is False:
+                continue
             aid = str(a.get("id") or a.get("_id"))
             a_profile = a.get("expert_profile", {})
             expert_list.append({
                 "id": aid,
                 "name": a.get("name") or "Chief Agronomist",
                 "title": a_profile.get("title") or "Senior Agronomy Specialist",
-                "rating": 5.0,
+                "rating": 0.0,
                 "img": f"https://ui-avatars.com/api/?name={(a.get('name') or 'Agronomist').replace(' ', '+')}&background=047857&color=fff",
                 "price": float(a_profile.get("fee_per_consultation", 0.0)),
                 "lang": "English, Hindi, Kannada",
                 "is_available": a_profile.get("is_available", True)
             })
 
-    if not expert_list:
+    if not expert_list and settings.ENVIRONMENT.lower() != "production":
         expert_list.append({
             "id": "exp-1",
             "name": "Dr. Swaminathan",
             "title": "Chief Agronomist & Crop Pathologist",
-            "rating": 4.9,
+            "rating": 0.0,
             "img": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80",
             "price": 0.0,
             "lang": "English, Hindi, Kannada, Telugu",

@@ -123,4 +123,6 @@ class SubscriptionStatusResponse(BaseModel):
     start_date: Optional[datetime] = None
     end_date: Optional[datetime] = None
     days_remaining: Optional[int] = None
+    is_lifetime: bool = False
+    auto_renew: bool = False
     features: List[str] = []

@@ -1129,10 +1129,12 @@ const Settings = () => {
 
                       {isPremiumUser && (
                         <div className="text-left md:text-right">
-                          <span className="text-3xl font-extrabold text-emerald-600 dark:text-emerald-400">
-                            {sub?.days_remaining ?? 0}
+                          <span className="text-2xl sm:text-3xl font-extrabold text-emerald-600 dark:text-emerald-400">
+                            {sub?.is_lifetime || !sub?.end_date ? 'Lifetime' : (sub?.days_remaining ?? 0)}
                           </span>
-                          <span className="text-xs text-gray-500 dark:text-gray-400 block font-medium">Days Remaining</span>
+                          <span className="text-xs text-gray-500 dark:text-gray-400 block font-medium">
+                            {sub?.is_lifetime || !sub?.end_date ? 'No Expiration' : 'Days Remaining'}
+                          </span>
                         </div>
                       )}
                     </div>
@@ -1142,13 +1144,23 @@ const Settings = () => {
                       <div>
                         <span className="text-xs text-gray-400 font-medium block mb-0.5">Billing Period</span>
                         <p className="text-sm font-bold text-gray-900 dark:text-white">
-                          {isPremiumUser ? (sub?.plan_id === 'yearly' ? 'Yearly (₹799/yr)' : 'Monthly (₹99/mo)') : 'Free (₹0/mo)'}
+                          {isPremiumUser
+                            ? sub?.is_lifetime
+                              ? 'Lifetime Grant (₹0 renewal)'
+                              : sub?.plan_id === 'yearly'
+                                ? 'Yearly (₹799/yr)'
+                                : 'Monthly (₹99/mo)'
+                            : 'Free (₹0/mo)'}
                         </p>
                       </div>
                       <div>
                         <span className="text-xs text-gray-400 font-medium block mb-0.5">Renewal / Expiry Date</span>
                         <p className="text-sm font-bold text-gray-900 dark:text-white">
-                          {sub?.end_date ? new Date(sub.end_date).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'Never'}
+                          {sub?.end_date
+                            ? new Date(sub.end_date).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+                            : isPremiumUser
+                              ? 'Never (Lifetime Plan)'
+                              : 'No Expiry'}
                         </p>
                       </div>
                       <div>

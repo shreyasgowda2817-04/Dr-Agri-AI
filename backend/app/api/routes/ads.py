@@ -97,6 +97,11 @@ async def get_eligible_ads(
 
     results = []
     for ad in ads:
+        adv_id = ad.get("advertiser_id")
+        if adv_id:
+            adv_user = await db["users"].find_one({"id": adv_id})
+            if adv_user and (adv_user.get("is_active") is False or adv_user.get("is_verified") is False):
+                continue
         results.append(AdPublicResponse(
             id=ad["id"],
             title=ad["title"],
@@ -255,6 +260,8 @@ async def create_ad_campaign(
     Submits a new advertisement campaign.
     Campaigns remain in 'pending' status until verified and approved by an administrator.
     """
+    if current_user.is_active is False:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Suspended advertiser accounts cannot create campaigns.")
     if campaign_in.end_date <= campaign_in.start_date:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

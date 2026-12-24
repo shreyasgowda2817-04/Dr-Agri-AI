@@ -268,11 +268,21 @@ const ScanHistory = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredReports.map((report) => {
             const id = report.id || report._id;
-            const disease = report.disease_name || report.disease || 'Unknown Diagnosis';
-            const crop = report.crop_name || report.crop || 'Crop';
-            const isUncertain = Boolean(report.is_uncertain || report.diagnostic_status === 'needs_retake' || report.diagnostic_status === 'unavailable');
+            const rawDisease = String(report.disease_name || report.disease || '').trim();
+            const disease = (rawDisease ? rawDisease.replace(/___/g, ' - ').replace(/_/g, ' ').replace(/\s+/g, ' ').trim() : '') || 'Unknown Diagnosis';
+            const rawCrop = String(report.crop_name || report.crop || '').trim();
+            const crop = (rawCrop ? rawCrop.replace(/___/g, ' ').replace(/_/g, ' ').replace(/\s+/g, ' ').trim() : '') || 'Unidentified Crop';
+            const diseaseIsGeneric = /^(unknown|unknown diagnosis|unconfirmed|potential foliar stress.*|crop plant.*|none|n\/a)$/i.test(disease);
+            const cropIsGeneric = /^(unknown|unidentified crop|crop|crop plant.*)$/i.test(crop);
+            const isUncertain = Boolean(
+              report.is_uncertain ||
+              report.diagnostic_status === 'needs_retake' ||
+              report.diagnostic_status === 'unavailable' ||
+              diseaseIsGeneric ||
+              cropIsGeneric
+            );
             const isHealthy = !isUncertain && (disease.toLowerCase().includes('healthy') || disease.toLowerCase().includes('normal'));
-            const confidence = report.confidence_score ?? report.confidence ?? 0;
+            const confidence = !isUncertain ? (report.confidence_score ?? report.confidence ?? 0) : 0;
             const created = report.created_at ? new Date(report.created_at).toLocaleDateString() : '';
 
             return (
@@ -304,6 +314,7 @@ const ScanHistory = ({
                     <div className="flex items-center gap-3 text-xs text-gray-500 dark:text-gray-400 mt-1">
                       <span className="inline-flex items-center gap-1"><Clock size={12} /> {created}</span>
                       {!isUncertain && confidence > 0 && <span>Confidence: {Number(confidence).toFixed(0)}%</span>}
+                      {isUncertain && <span>Clearer photo recommended</span>}
                     </div>
                   </div>
                 </div>
@@ -333,7 +344,7 @@ const ScanHistory = ({
                       </button>
                     )}
                     <Link
-                      to={`/report/${id}`}
+                      to={`/reports/${id}`}
                       className="inline-flex items-center gap-1 text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline"
                     >
                       View Report <ExternalLink size={13} />

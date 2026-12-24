@@ -379,9 +379,12 @@ const Deliveries = () => {
   }, [selectedOrderId, currentLocation, mappedActiveStops]);
 
   const handleOpenExternalNavigation = (order) => {
+    const fallbackAddr = [order.address, order.village, order.taluk, order.district, order.pincode]
+      .filter((part) => part && String(part).trim())
+      .join(', ');
     const url = order.has_coordinates && isValidCoordPair(order.lat, order.lng)
       ? `https://www.google.com/maps/dir/?api=1&destination=${order.lat},${order.lng}`
-      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.address || '')}`;
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fallbackAddr)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
@@ -745,7 +748,7 @@ const Deliveries = () => {
                             {distKm !== null ? (
                               <span className="text-xs font-medium text-[#047857] dark:text-emerald-300">{distKm} km away</span>
                             ) : (
-                              <span className="text-xs text-[#64748B]">Location unavailable</span>
+                              <span className="text-xs text-amber-700 dark:text-amber-300">GPS pin missing — address route ready</span>
                             )}
                           </div>
                           <h3 className="agri-section-title text-[#0F172A] dark:text-white mt-1.5">{order.customer_name}</h3>

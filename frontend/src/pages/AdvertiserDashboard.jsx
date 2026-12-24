@@ -136,7 +136,7 @@ const AdvertiserDashboard = () => {
             Advertiser Portal
           </h1>
           <p className="agri-page-subtitle text-gray-500 dark:text-gray-400 mt-1">
-            Promote agricultural products, seeds, tools, and services directly to thousands of verified farmers.
+            Promote agricultural products, seeds, tools, and services to farmers on eligible free-tier accounts.
           </p>
         </div>
 

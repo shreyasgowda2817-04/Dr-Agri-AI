@@ -120,6 +120,14 @@ const CartSidebar = () => {
   const handleCheckout = async () => {
     if (items.length === 0) return;
     const cleanAddress = shippingAddress.trim() || [village, taluk, district, pincode].filter((v) => v && v.trim()).join(', ');
+    if (cleanAddress.trim().length < 5) {
+      toast.error('Please provide a complete delivery street or village address.');
+      return;
+    }
+    if (pincode.trim() && !/^\d{6}$/.test(pincode.trim())) {
+      toast.error('Please enter a valid 6-digit PIN code.');
+      return;
+    }
 
     const processPayment = async (addressPayload, coords = null) => {
       try {

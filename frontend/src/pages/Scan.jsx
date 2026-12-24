@@ -149,6 +149,7 @@ const Scan = () => {
   const nativeCameraInputRef = useRef(null);
   const abortRef = useRef(null);
   const inFlightRef = useRef(false);
+  const scanIdempotencyKeyRef = useRef('');
 
   const primaryFile = images[0]?.file || null;
   const primaryPreview = images[0]?.preview || null;
@@ -248,6 +249,7 @@ const Scan = () => {
     setImages([]);
     setReportTab('overview');
     setParentReportId(null);
+    scanIdempotencyKeyRef.current = '';
   }, []);
 
   const startFollowUpScan = (report) => {
@@ -293,6 +295,9 @@ const Scan = () => {
       const merged = availableSlots > 0 ? [...prev, ...processed] : processed;
       return merged.slice(0, MAX_SCAN_IMAGES);
     });
+    scanIdempotencyKeyRef.current = typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `scan-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     setResult(null);
     setAnalysisError(null);
     stopCamera();
@@ -306,6 +311,7 @@ const Scan = () => {
   };
 
   const handleRemoveImage = (idx) => {
+    scanIdempotencyKeyRef.current = `scan-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     setImages((prev) => prev.filter((_, i) => i !== idx));
   };
 
@@ -494,6 +500,12 @@ const Scan = () => {
       if (coords?.latitude) formData.append('latitude', String(coords.latitude));
       if (coords?.longitude) formData.append('longitude', String(coords.longitude));
       formData.append('language', i18n?.language || user?.preferred_language || 'en');
+      if (!scanIdempotencyKeyRef.current) {
+        scanIdempotencyKeyRef.current = typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `scan-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+      }
+      formData.append('idempotency_key', scanIdempotencyKeyRef.current);
 
       setAnalysisStage('uploading');
       const res = await api.post('/ml/predict', formData, {
@@ -770,7 +782,7 @@ const Scan = () => {
           tabs={[
             { id: 'new', label: t('new_scan', 'New Scan'), icon: ScanIcon },
             { id: 'history', label: t('scan_history', 'Scan History'), icon: History },
-            
+            { id: 'reports', label: t('disease_reports', 'Disease Reports'), icon: FileText },
           ]}
           activeTab={activeTab}
           onChange={handleSelectTab}

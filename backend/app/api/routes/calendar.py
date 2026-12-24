@@ -213,6 +213,14 @@ async def update_task(
             {"$set": updates},
         )
         existing.update(updates)
+        if updates.get("is_completed"):
+            try:
+                await db["notifications"].update_many(
+                    {"user_id": str(current_user.id), "entity_id": task_id, "entity_type": "crop_task"},
+                    {"$set": {"is_read": True, "is_resolved": True, "resolved_at": datetime.now(timezone.utc)}},
+                )
+            except Exception:
+                pass
     existing.setdefault("priority", "normal")
     existing.setdefault("recurrence", "none")
     return existing
@@ -240,6 +248,14 @@ async def complete_task(
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Task not found")
+
+    try:
+        await db["notifications"].update_many(
+            {"user_id": str(current_user.id), "entity_id": task_id, "entity_type": "crop_task"},
+            {"$set": {"is_read": True, "is_resolved": True, "resolved_at": now_utc}},
+        )
+    except Exception:
+        pass
 
     next_task_id = None
     if existing and existing.get("recurrence") in ("daily", "every_3_days", "weekly"):

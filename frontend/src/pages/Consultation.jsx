@@ -447,8 +447,10 @@ const Consultation = () => {
                     </div>
                     <p className="text-sm text-green-600 font-medium">{expert.title}</p>
                     <div className="flex items-center gap-1 mt-1 text-yellow-500">
-                      <Star size={14} className="fill-current" />
-                      <span className="text-xs font-bold text-gray-600 ml-1">{expert.rating.toFixed(1)} / 5.0</span>
+                      <Star size={14} className={Number(expert.rating || 0) > 0 ? 'fill-current' : ''} />
+                      <span className="text-xs font-bold text-gray-600 ml-1">
+                        {Number(expert.rating || 0) > 0 ? `${expert.rating.toFixed(1)} / 5.0` : 'Unrated'}
+                      </span>
                     </div>
                   </div>
                 </div>

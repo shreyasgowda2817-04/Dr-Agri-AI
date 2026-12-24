@@ -18,6 +18,8 @@ const Finance = () => {
   const [crops, setCrops] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [txIdempotencyKey, setTxIdempotencyKey] = useState(() => `fin-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const [formData, setFormData] = useState({
     type: 'expense',
     category: 'Seeds',
@@ -30,6 +32,7 @@ const Finance = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterFarmId, setFilterFarmId] = useState('');
   const [filterSeason, setFilterSeason] = useState('');
+  const [filterFy, setFilterFy] = useState('');
   const [budgetTarget, setBudgetTarget] = useState(() => {
     try {
       return Number(localStorage.getItem('dr_agri_season_budget') || 25000);
@@ -47,6 +50,7 @@ const Finance = () => {
       const params = {};
       if (filterFarmId) params.farm_id = filterFarmId;
       if (filterSeason) params.season = filterSeason;
+      if (filterFy) params.fy = filterFy;
       const [sumRes, farmsRes, cropsRes] = await Promise.all([
         api.get('/finance/summary', { params }),
         api.get('/farms').catch(() => ({ data: [] })),
@@ -60,7 +64,7 @@ const Finance = () => {
     } finally {
       setLoading(false);
     }
-  }, [filterFarmId, filterSeason]);
+  }, [filterFarmId, filterSeason, filterFy]);
 
   useEffect(() => {
     fetchSummary();
@@ -94,6 +98,8 @@ const Finance = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
     try {
       if (formData.type === 'expense') {
         await api.post('/finance/expenses', {
@@ -103,6 +109,7 @@ const Finance = () => {
           crop_name: formData.crop_name || undefined,
           season: formData.season || undefined,
           description: formData.description,
+          idempotency_key: txIdempotencyKey,
         });
       } else {
         await api.post('/finance/revenues', {
@@ -111,15 +118,19 @@ const Finance = () => {
           farm_id: formData.farm_id || undefined,
           season: formData.season || undefined,
           description: formData.description,
+          idempotency_key: txIdempotencyKey,
         });
       }
       setShowModal(false);
+      setTxIdempotencyKey(`fin-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       fetchSummary();
       setFormData({ type: 'expense', category: 'Seeds', amount: '', crop_name: '', farm_id: '', season: 'Kharif', description: '' });
       toast.success('Ledger entry saved!');
     } catch (error) {
       console.error('Error saving log', error);
-      toast.error('Failed to save entry.');
+      toast.error(error?.response?.data?.detail || 'Failed to save entry.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -459,8 +470,8 @@ const Finance = () => {
       {/* Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-6 gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white tracking-tight">{t("financial_ledger")}</h1>
-          <p className="text-[#096B50] dark:text-[#D3F881] font-bold mt-1 uppercase tracking-widest text-xs">Plot, Crop & Seasonal P&L</p>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white tracking-tight">Farm Income &amp; Expenses</h1>
+          <p className="text-[#096B50] dark:text-[#D3F881] font-bold mt-1 uppercase tracking-widest text-xs">Plot, Crop &amp; Seasonal P&amp;L</p>
         </div>
         <div className="flex flex-wrap gap-2 w-full md:w-auto">
           <button
@@ -481,11 +492,15 @@ const Finance = () => {
             onClick={handleGenerateDossier}
             disabled={generatingDossier}
             className="text-xs sm:text-sm bg-[#096B50]/10 text-[#096B50] dark:text-[#D3F881] px-4 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 hover:bg-[#096B50]/20 transition disabled:opacity-50"
+            title="Self-reported summary (not an audited financial statement)"
           >
-            <FileText size={15} /> Loan Dossier
+            <FileText size={15} /> Self-Reported Dossier
           </button>
           <button
-            onClick={() => setShowModal(true)}
+            onClick={() => {
+              setTxIdempotencyKey(`fin-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+              setShowModal(true);
+            }}
             className="text-xs sm:text-sm bg-[#096B50] text-white px-4 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 hover:bg-[#103D32] transition shadow-md"
           >
             <Plus size={16} />{t("transaction")}
@@ -524,9 +539,20 @@ const Finance = () => {
             className="bg-[#F7F9F4] dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-xs font-bold"
           >
             <option value="">All Seasons</option>
-            <option value="Kharif">Kharif</option>
-            <option value="Rabi">Rabi</option>
-            <option value="Zaid">Zaid</option>
+            <option value="Kharif">Monsoon Season (Kharif)</option>
+            <option value="Rabi">Winter Season (Rabi)</option>
+            <option value="Zaid">Summer Season (Zaid)</option>
+            <option value="Annual">Year-Round</option>
+          </select>
+          <select
+            value={filterFy}
+            onChange={(e) => setFilterFy(e.target.value)}
+            aria-label="Filter finances by financial year"
+            className="bg-[#F7F9F4] dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-xs font-bold"
+          >
+            <option value="">All Financial Years</option>
+            <option value="2026-27">FY 2026–27</option>
+            <option value="2025-26">FY 2025–26</option>
           </select>
         </div>
 
@@ -763,10 +789,10 @@ const Finance = () => {
                       onChange={(e) => setFormData({ ...formData, season: e.target.value })}
                       className="w-full bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded-xl p-2.5 text-xs font-medium"
                     >
-                      <option value="Kharif">Kharif</option>
-                      <option value="Rabi">Rabi</option>
-                      <option value="Zaid">Zaid</option>
-                      <option value="Annual">Annual</option>
+                      <option value="Kharif">Monsoon Season</option>
+                      <option value="Rabi">Winter Season</option>
+                      <option value="Zaid">Summer Season</option>
+                      <option value="Annual">Year-Round</option>
                     </select>
                   </div>
                 </div>
@@ -861,8 +887,9 @@ const Finance = () => {
                   >{t("cancel")}</button>
                   <button 
                     type="submit" 
-                    className="flex-1 bg-gray-900 dark:bg-white text-white dark:text-gray-900 py-3 rounded-xl font-bold hover:scale-[1.02] transition shadow-md"
-                  >{t("save_entry")}</button>
+                    disabled={submitting}
+                    className="flex-1 bg-gray-900 dark:bg-white text-white dark:text-gray-900 py-3 rounded-xl font-bold hover:scale-[1.02] transition shadow-md disabled:opacity-60 cursor-pointer"
+                  >{submitting ? 'Saving...' : t("save_entry")}</button>
                 </div>
               </form>
             </motion.div>

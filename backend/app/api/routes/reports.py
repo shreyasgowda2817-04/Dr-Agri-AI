@@ -14,6 +14,64 @@ from app.api.dependencies import get_current_user
 
 router = APIRouter()
 
+_LEGACY_GENERIC_TOKENS = {
+    "",
+    "unknown",
+    "none",
+    "null",
+    "n/a",
+    "unconfirmed",
+    "unverified image",
+    "unconfirmed crop",
+    "unclear leaf",
+    "uncertain",
+    "uncertain leaf image",
+    "image quality issue",
+    "potential foliar stress (unconfirmed)",
+    "crop plant (verification recommended)",
+}
+
+
+def _normalize_report_for_display(report: dict) -> dict:
+    """Standardize raw ML labels and clear contradictory high confidence on unknown scans (BUG-07)."""
+    if not isinstance(report, dict):
+        return report
+    out = dict(report)
+    raw_crop = str(out.get("crop_name") or "").strip()
+    raw_dis = str(out.get("disease_name") or "").strip()
+
+    if "___" in raw_dis:
+        c_part, d_part = raw_dis.split("___", 1)
+        if not raw_crop or raw_crop.lower() in _LEGACY_GENERIC_TOKENS:
+            raw_crop = " ".join(c_part.replace("_", " ").split())
+        raw_dis = " ".join(d_part.replace("_", " ").split())
+    elif "_" in raw_dis:
+        raw_dis = " ".join(raw_dis.replace("_", " ").split())
+
+    if "___" in raw_crop or "_" in raw_crop:
+        raw_crop = " ".join(raw_crop.replace("___", " ").replace("_", " ").split())
+
+    if raw_crop.lower() in _LEGACY_GENERIC_TOKENS:
+        out["crop_name"] = "Unknown"
+    else:
+        out["crop_name"] = raw_crop
+
+    if raw_dis.lower() in _LEGACY_GENERIC_TOKENS:
+        out["disease_name"] = "Unknown"
+        out["confidence_score"] = None
+        out["is_uncertain"] = True
+        if out.get("diagnostic_status") not in ("unavailable", "needs_retake"):
+            out["diagnostic_status"] = "needs_retake"
+    else:
+        if raw_dis.islower() or "_" in str(report.get("disease_name") or ""):
+            raw_dis = raw_dis.title()
+        out["disease_name"] = raw_dis
+        if out.get("crop_name") == "Unknown":
+            out["confidence_score"] = None
+            out["is_uncertain"] = True
+
+    return out
+
 
 # ── Schemas for Recovery Tracking & Expert Consultation ───────────────────────
 
@@ -35,6 +93,7 @@ class ExpertReviewRequest(BaseModel):
 class ShareConsentRequest(BaseModel):
     is_public: bool = True
     include_location: bool = False
+    expires_in_days: Optional[int] = Field(default=None, ge=1, le=365)
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -72,14 +131,17 @@ async def get_user_reports(
     reports = await cursor.to_list(length=limit_num)
     valid_reports = []
     for report in reports:
-        report["_id"] = str(report["_id"])
-        report["id"] = report["_id"]
+        if "_id" in report:
+            report["_id"] = str(report["_id"])
+            report["id"] = report["_id"]
+        elif report.get("id"):
+            report["_id"] = str(report["id"])
+        normalized = _normalize_report_for_display(report)
         try:
-            valid_reports.append(DiseaseReportResponse(**report))
-        except Exception as e:
-            # Fallback mapping if legacy doc is missing required pydantic fields
-            report["created_at"] = report.get("created_at") or datetime.now(timezone.utc)
-            valid_reports.append(DiseaseReportResponse(**report))
+            valid_reports.append(DiseaseReportResponse(**normalized))
+        except Exception:
+            normalized["created_at"] = normalized.get("created_at") or datetime.now(timezone.utc)
+            valid_reports.append(DiseaseReportResponse(**normalized))
 
     if is_paginated:
         total_pages = (total + limit_num - 1) // limit_num if total > 0 else 1
@@ -172,20 +234,39 @@ async def get_report_by_id(
 ):
     """
     Fetch a specific disease report by ID.
-    Enforces user ownership to prevent unauthorized cross-farmer access.
+    Authorizes report owner or an agronomy expert linked via a formal consultation/review.
     """
+    role_val = str(getattr(current_user.role, "value", current_user.role) or "").upper()
+    role_norm = role_val.split(".")[-1]
+    is_agronomist = role_norm in ("AGRONOMY_EXPERT", "EXPERT")
+
     try:
         obj_id = ObjectId(report_id)
-        report = await db["disease_reports"].find_one({
-            "_id": obj_id,
-            "user_id": str(current_user.id)
-        })
+        base_filter: Dict[str, Any] = {"_id": obj_id}
     except InvalidId:
-        # Fallback query by string id if stored that way
-        report = await db["disease_reports"].find_one({
-            "$or": [{"id": report_id}, {"report_id": report_id}, {"scan_id": report_id}],
-            "user_id": str(current_user.id)
-        })
+        base_filter = {"$or": [{"id": report_id}, {"report_id": report_id}, {"scan_id": report_id}]}
+
+    if is_agronomist:
+        report = await db["disease_reports"].find_one(base_filter)
+        if report and str(report.get("user_id")) != str(current_user.id):
+            rid_candidates = [str(report.get("id") or ""), str(report.get("_id") or ""), str(report_id)]
+            rid_candidates = [x for x in rid_candidates if x]
+            linked_consult = await db["consultations"].find_one({
+                "$and": [
+                    {"$or": [{"farmer_id": str(report.get("user_id"))}, {"report_id": {"$in": rid_candidates}}]},
+                    {"$or": [{"expert_id": str(current_user.id)}, {"invited_expert_id": str(current_user.id)}]},
+                ]
+            })
+            has_review_link = bool(
+                linked_consult
+                or report.get("assigned_expert_id") == str(current_user.id)
+                or report.get("expert_review_requested")
+            )
+            if not has_review_link:
+                report = None
+    else:
+        owner_filter = {**base_filter, "user_id": str(current_user.id)}
+        report = await db["disease_reports"].find_one(owner_filter)
 
     if not report:
         raise HTTPException(
@@ -193,9 +274,12 @@ async def get_report_by_id(
             detail="Report not found or access denied."
         )
 
-    report["_id"] = str(report["_id"])
-    report["id"] = report["_id"]
-    return DiseaseReportResponse(**report)
+    if "_id" in report:
+        report["_id"] = str(report["_id"])
+        report["id"] = report["_id"]
+    elif report.get("id"):
+        report["_id"] = str(report["id"])
+    return DiseaseReportResponse(**_normalize_report_for_display(report))
 
 
 @router.post("/{report_id}/share")
@@ -217,6 +301,19 @@ async def update_report_share_consent(
         raise HTTPException(status_code=404, detail="Report not found or access denied.")
 
     share_token = report.get("share_token") or uuid.uuid4().hex[:16]
+    expires_at = None
+    if payload.is_public and payload.expires_in_days:
+        from datetime import timedelta
+        expires_at = datetime.now(timezone.utc) + timedelta(days=int(payload.expires_in_days))
+
+    audit_entry = {
+        "action": "share_enabled" if payload.is_public else "share_revoked",
+        "actor_id": str(current_user.id),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "include_location": bool(payload.include_location),
+        "expires_at": expires_at.isoformat() if expires_at else None,
+    }
+
     await db["disease_reports"].update_one(
         filter_query,
         {
@@ -226,13 +323,16 @@ async def update_report_share_consent(
                 "share_include_location": bool(payload.include_location),
                 "share_token": share_token,
                 "shared_at": datetime.now(timezone.utc) if payload.is_public else None,
-            }
+                "share_expires_at": expires_at,
+            },
+            "$push": {"access_audit_log": audit_entry},
         }
     )
     return {
         "is_public": bool(payload.is_public),
         "share_token": share_token,
         "include_location": bool(payload.include_location),
+        "share_expires_at": expires_at.isoformat() if expires_at else None,
     }
 
 
@@ -329,6 +429,22 @@ async def get_public_report(
             detail="Invalid share token for this report."
         )
 
+    exp_raw = report.get("share_expires_at")
+    if exp_raw:
+        try:
+            exp_dt = exp_raw if isinstance(exp_raw, datetime) else datetime.fromisoformat(str(exp_raw).replace("Z", "+00:00"))
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) > exp_dt:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Share link expired or has been revoked by the owner."
+                )
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+
     report["_id"] = str(report["_id"])
     report["id"] = report["_id"]
     # Mask owner id and private location unless consented
@@ -336,7 +452,7 @@ async def get_public_report(
     if not report.get("share_include_location"):
         report["farm_plot_id"] = None
         report["farm_plot_name"] = None
-    return DiseaseReportResponse(**report)
+    return DiseaseReportResponse(**_normalize_report_for_display(report))
 
 
 @router.post("/{report_id}/timeline")
@@ -474,3 +590,29 @@ async def delete_report(
         raise HTTPException(status_code=404, detail="Report not found or access denied.")
 
     return {"success": True, "message": "Report deleted successfully."}
+
+
+@router.post("/normalize-legacy")
+async def normalize_legacy_scan_reports(
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Non-destructively standardize raw/legacy disease labels & remove contradictory high confidence on unknowns."""
+    role_val = str(getattr(current_user.role, "value", current_user.role) or "").upper().split(".")[-1]
+    if role_val not in ("ADMIN", "SUPER_ADMIN"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required.")
+
+    cursor = db["disease_reports"].find({})
+    docs = await cursor.to_list(length=500)
+    updated = 0
+    for doc in docs:
+        cleaned = _normalize_report_for_display(doc)
+        patch = {}
+        for k in ("crop_name", "disease_name", "confidence_score", "is_uncertain", "diagnostic_status"):
+            if cleaned.get(k) != doc.get(k):
+                patch[k] = cleaned.get(k)
+        if patch:
+            match_f = {"_id": doc["_id"]} if "_id" in doc else {"id": doc.get("id")}
+            await db["disease_reports"].update_one(match_f, {"$set": patch})
+            updated += 1
+    return {"scanned": len(docs), "updated": updated}

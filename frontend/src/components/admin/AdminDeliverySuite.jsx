@@ -74,6 +74,7 @@ const AdminDeliverySuite = ({ mode, onNavigateTab }) => {
   // Drawers / Modals
   const [assignOrder, setAssignOrder] = useState(null);
   const [eligiblePartners, setEligiblePartners] = useState([]);
+  const [eligibleBlocker, setEligibleBlocker] = useState(null);
   const [selectedDriverId, setSelectedDriverId] = useState('');
   const [expectedDateInput, setExpectedDateInput] = useState('');
   const [assignReason, setAssignReason] = useState('');
@@ -161,9 +162,11 @@ const AdminDeliverySuite = ({ mode, onNavigateTab }) => {
     setExpectedDateInput(order.expected_delivery ? order.expected_delivery.slice(0, 10) : '');
     setAssignReason('');
     setEligiblePartners([]);
+    setEligibleBlocker(null);
     try {
       const res = await api.get(`/admin/delivery/eligible-partners/${order.order_id}`);
       setEligiblePartners(res.data?.partners || []);
+      setEligibleBlocker(res.data?.dispatch_blocker_message || null);
     } catch (err) {
       toast.error(err?.response?.data?.detail || 'Failed to load eligible delivery partners');
     }
@@ -466,6 +469,11 @@ const AdminDeliverySuite = ({ mode, onNavigateTab }) => {
                   <Sparkles size={13} /> Auto-Assign Best
                 </button>
               </div>
+              {eligibleBlocker && (
+                <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs font-medium text-amber-800 dark:text-amber-300">
+                  Auto-dispatch blocker: {eligibleBlocker}
+                </div>
+              )}
               {eligiblePartners.length === 0 ? (
                 <p className="text-sm text-[#64748B] py-4">No delivery partners found. Create one in Delivery Partners.</p>
               ) : (
@@ -682,6 +690,9 @@ const AdminDeliverySuite = ({ mode, onNavigateTab }) => {
     return (
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-[#64748B] dark:text-slate-400">
+            {metrics?.scope_note || 'Physical marketplace delivery orders'}
+          </div>
           <div className="flex gap-2">
             <button type="button" onClick={handleExpireOffers} disabled={busy} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium cursor-pointer">
               <Clock size={15} /> Check Expired Offers
@@ -691,6 +702,12 @@ const AdminDeliverySuite = ({ mode, onNavigateTab }) => {
             </button>
           </div>
         </div>
+
+        {(metrics?.unassigned_orders ?? 0) > 0 && (metrics?.online_delivery_partners ?? 0) === 0 && (
+          <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs font-medium text-amber-900 dark:text-amber-200">
+            {metrics.unassigned_orders} order(s) are waiting in the unassigned queue because 0 delivery partners are currently Online. Ask partners to toggle Online Duty or manually assign an offline verified partner.
+          </div>
+        )}
 
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3">
           {kpis.map((k) => (

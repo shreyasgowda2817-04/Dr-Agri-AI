@@ -1,23 +1,35 @@
 import { useTranslation } from "react-i18next";
 import React, { useEffect, useState } from 'react';
-import { CloudRain, Droplets, Bug, TrendingUp, Sprout, Bell, ChevronRight } from 'lucide-react';
+import { CloudRain, Droplets, Bug, TrendingUp, Sprout, Bell, ChevronRight, AlertTriangle } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import api from '../../services/api';
 import { fetchWithCache } from '../../hooks/useFetchWithCache';
 
 const SmartFarmAlerts = () => {
   const { t } = useTranslation();
-  
-  
+
   const [alerts, setAlerts] = useState([]);
+  const [overdueTasks, setOverdueTasks] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchAlerts = async () => {
       try {
-        const res = await fetchWithCache('/notifications/hub');
-        // Filter only the ALERT types we just created
-        const farmAlerts = res.data.filter(n => n.type.startsWith('ALERT_'));
-        setAlerts(farmAlerts);
+        const [notifRes, tasksRes] = await Promise.all([
+          fetchWithCache('/notifications/hub').catch(() => ({ data: [] })),
+          api.get('/calendar/tasks').catch(() => ({ data: [] })),
+        ]);
+        const list = Array.isArray(notifRes?.data) ? notifRes.data : [];
+        const actionable = list.filter((n) => !n.is_resolved && !n.is_read);
+        setAlerts(actionable);
+
+        const todayStart = new Date();
+        todayStart.setHours(0, 0, 0, 0);
+        const rawTasks = Array.isArray(tasksRes?.data) ? tasksRes.data : [];
+        const overdue = rawTasks.filter(
+          (tk) => !tk.is_completed && tk.scheduled_date && new Date(tk.scheduled_date) < todayStart
+        );
+        setOverdueTasks(overdue);
       } catch (err) {
         console.error("Failed to fetch smart alerts:", err);
       } finally {
@@ -28,7 +40,7 @@ const SmartFarmAlerts = () => {
   }, []);
 
   const getAlertIcon = (type) => {
-    switch(type) {
+    switch (type) {
       case 'ALERT_WEATHER': return <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-blue-900/40 flex items-center justify-center text-blue-600 dark:text-blue-400"><CloudRain size={20} /></div>;
       case 'ALERT_IRRIGATION': return <div className="w-10 h-10 rounded-full bg-cyan-100 dark:bg-cyan-900/40 flex items-center justify-center text-cyan-600 dark:text-cyan-400"><Droplets size={20} /></div>;
       case 'ALERT_DISEASE': return <div className="w-10 h-10 rounded-full bg-red-100 dark:bg-red-900/40 flex items-center justify-center text-red-600 dark:text-red-400"><Bug size={20} /></div>;
@@ -43,7 +55,7 @@ const SmartFarmAlerts = () => {
       <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm p-6 w-full animate-pulse">
         <div className="h-6 bg-gray-200 dark:bg-gray-700 rounded w-48 mb-6"></div>
         <div className="space-y-4">
-          {[1, 2, 3].map(i => (
+          {[1, 2, 3].map((i) => (
             <div key={i} className="flex gap-4">
               <div className="w-10 h-10 rounded-full bg-gray-200 dark:bg-gray-700 shrink-0"></div>
               <div className="flex-1 space-y-2 py-1">
@@ -57,9 +69,8 @@ const SmartFarmAlerts = () => {
     );
   }
 
-
-  // Instead of hiding entirely, show an "All clear" state for real SaaS feel
-  if (alerts.length === 0) {
+  // Only show "All Clear" when zero unread/unresolved alerts AND zero overdue farm tasks exist
+  if (alerts.length === 0 && overdueTasks.length === 0) {
     return (
       <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden mb-8 w-full">
         <div className="p-5 border-b border-gray-100 dark:border-gray-700/50 flex items-center justify-between">
@@ -79,21 +90,40 @@ const SmartFarmAlerts = () => {
     );
   }
 
-
   return (
     <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden mb-8 w-full">
       <div className="p-5 border-b border-gray-100 dark:border-gray-700/50 flex items-center justify-between">
         <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
-          <Bell className="text-emerald-500" size={20} />{t("smart_farm_alerts")}</h3>
+          <Bell className="text-emerald-500" size={20} />{t("smart_farm_alerts")} ({alerts.length + overdueTasks.length})
+        </h3>
         <Link to="/notifications" className="text-sm font-medium text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 flex items-center gap-1">{t("view_all")}<ChevronRight size={16} />
         </Link>
       </div>
 
       <div className="flex flex-col divide-y divide-gray-100 dark:divide-gray-800/60">
+        {overdueTasks.slice(0, 3).map((tk) => (
+          <Link
+            key={`overdue-${tk.id}`}
+            to="/crops?tab=tasks"
+            className="flex items-start gap-4 p-5 bg-amber-50/40 dark:bg-amber-950/15 hover:bg-amber-50 dark:hover:bg-amber-950/30 transition-colors"
+          >
+            <div className="w-10 h-10 rounded-full bg-amber-100 dark:bg-amber-900/40 flex items-center justify-center text-amber-700 dark:text-amber-300 shrink-0">
+              <AlertTriangle size={20} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <h4 className="text-sm font-bold text-gray-900 dark:text-white mb-0.5 leading-tight">
+                Overdue Task: {tk.title}
+              </h4>
+              <p className="text-xs text-gray-600 dark:text-gray-300">
+                {tk.task_type} scheduled for {new Date(tk.scheduled_date).toLocaleDateString()} — open tasks to mark completed.
+              </p>
+            </div>
+          </Link>
+        ))}
         {alerts.slice(0, 5).map((alert) => (
-          <Link 
-            key={alert.id} 
-            to={alert.action_url || '#'}
+          <Link
+            key={alert.id}
+            to={alert.action_url || '/notifications'}
             className="flex items-start gap-4 p-5 hover:bg-gray-50 dark:hover:bg-gray-750 transition-colors group"
           >
             <div className="shrink-0 mt-0.5 shadow-sm group-hover:scale-110 transition-transform duration-300">
@@ -104,7 +134,7 @@ const SmartFarmAlerts = () => {
                 {alert.title}
               </h4>
               <p className="text-sm text-gray-500 dark:text-gray-400 line-clamp-2 leading-relaxed">
-                {alert.description}
+                {alert.message || alert.description}
               </p>
             </div>
           </Link>

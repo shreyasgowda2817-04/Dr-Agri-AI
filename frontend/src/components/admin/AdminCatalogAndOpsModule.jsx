@@ -46,6 +46,8 @@ const AdminCatalogAndOpsModule = ({
   onUpdateB2bInquiryStatus,
   // Schemes
   schemes = [],
+  repairingSchemes = false,
+  onRepairVerifiedSchemes,
   onOpenCreateSchemeModal,
   onOpenEditSchemeModal,
   onRequestDeleteScheme,
@@ -877,13 +879,26 @@ const AdminCatalogAndOpsModule = ({
           <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <ShieldCheck size={20} className="text-blue-600" /> Manage Government Schemes ({filteredSchemes.length})
           </h2>
-          <button
-            type="button"
-            onClick={onOpenCreateSchemeModal}
-            className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <Plus size={16} /> Add Scheme
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onRepairVerifiedSchemes && (
+              <button
+                type="button"
+                disabled={repairingSchemes}
+                onClick={onRepairVerifiedSchemes}
+                className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <RefreshCw size={15} className={repairingSchemes ? 'animate-spin' : ''} />
+                {repairingSchemes ? 'Syncing...' : 'Sync Verified Baseline'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenCreateSchemeModal}
+              className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Plus size={16} /> Add Scheme
+            </button>
+          </div>
         </div>
 
         <AdminDataToolbar
@@ -902,8 +917,8 @@ const AdminCatalogAndOpsModule = ({
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-100 dark:border-slate-800 text-xs uppercase text-slate-500 font-bold">
-                <th className="px-6 py-3.5">Title</th>
-                <th className="px-6 py-3.5">Eligibility</th>
+                <th className="px-6 py-3.5">Title &amp; Category</th>
+                <th className="px-6 py-3.5">Eligibility &amp; Verification</th>
                 <th className="px-6 py-3.5">Portal</th>
                 <th className="px-6 py-3.5 text-right">Actions</th>
               </tr>
@@ -926,9 +941,21 @@ const AdminCatalogAndOpsModule = ({
                   <tr key={s.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition">
                     <td className="px-6 py-4">
                       <p className="font-bold text-slate-900 dark:text-white">{s.title}</p>
-                      {s.state && <p className="text-xs text-slate-500">{s.state}</p>}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        {s.category && <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">{s.category}</span>}
+                        {s.state && <span className="text-xs text-slate-500">{s.state}</span>}
+                        <span className={`text-[11px] font-semibold px-2 py-0.5 rounded ${s.is_approved !== false && s.is_active !== false ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'}`}>
+                          {s.is_approved !== false && s.is_active !== false ? 'Active' : 'Draft/Hidden'}
+                        </span>
+                      </div>
                     </td>
-                    <td className="px-6 py-4 text-slate-600 dark:text-slate-300 max-w-xs truncate">{s.eligibility}</td>
+                    <td className="px-6 py-4 text-slate-600 dark:text-slate-300 max-w-xs">
+                      <p className="truncate">{s.eligibility}</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {s.last_verified_at ? `Verified ${s.last_verified_at}` : 'Unverified date'}
+                        {s.official_source ? ` • ${s.official_source}` : ''}
+                      </p>
+                    </td>
                     <td className="px-6 py-4">
                       {s.apply_link && (
                         <a

@@ -113,6 +113,8 @@ async def _build_enriched_orders(db, limit: int = 500) -> List[Dict[str, Any]]:
     for o in orders:
         oid = str(o.get("id") or o.get("_id") or "")
         # Exclude pure digital subscriptions from physical logistics queues
+        if str(o.get("order_type") or "").lower() == "subscription":
+            continue
         items = o.get("items") or []
         if items and all(str(it.get("id") or "").startswith("sub_") for it in items):
             continue
@@ -257,11 +259,32 @@ class DeliverySettingsUpdate(BaseModel):
 # 1. Dashboard Metrics
 # ---------------------------------------------------------------------------
 
+def _diagnose_dispatch_blocker(partners: List[Dict[str, Any]]) -> tuple[Optional[str], Optional[str]]:
+    if not partners:
+        return "no_partners_registered", "No delivery partners are registered yet."
+    if any(p.get("eligible") for p in partners):
+        return None, None
+    active_p = [p for p in partners if p.get("is_active") and not p.get("is_suspended")]
+    if not active_p:
+        return "all_partners_suspended", "All registered delivery partners are inactive or suspended."
+    online_p = [p for p in active_p if p.get("is_online")]
+    if not online_p:
+        return "all_partners_offline", "All active delivery partners are currently offline. Partners must toggle Online Duty or be manually assigned."
+    verified_p = [p for p in online_p if p.get("is_verified")]
+    if not verified_p:
+        return "partners_unverified", "Online delivery partners await admin profile verification."
+    area_p = [p for p in verified_p if p.get("area_match")]
+    if not area_p:
+        return "service_area_mismatch", "No online verified partner covers this delivery district/PIN service area."
+    return "capacity_exhausted", "All matching online verified partners have reached maximum active delivery capacity."
+
+
 @router.get("/metrics")
 async def get_delivery_metrics(
     current_user: UserResponse = Depends(RequireRole(ADMIN_OR_WAREHOUSE)),
     db=Depends(get_mongo_db),
 ):
+    raw_orders_total = await db["orders"].count_documents({})
     rows = await _build_enriched_orders(db, limit=1000)
     today = datetime.now(timezone.utc).date()
 
@@ -280,8 +303,23 @@ async def get_delivery_metrics(
             if dt and dt.date() == today:
                 delivered_today += 1
 
+    excluded_digital = max(0, int(raw_orders_total) - len(rows))
+    unpaid_pending = sum(
+        1
+        for r in rows
+        if r["payment_method"] != "cod" and r["payment_status"] == "pending"
+    )
+    scope_note = (
+        f"{len(rows)} physical delivery order(s)"
+        + (f" ({excluded_digital} digital subscription order(s) excluded from logistics)" if excluded_digital > 0 else "")
+    )
+
     return {
         "total_orders": len(rows),
+        "raw_platform_orders": int(raw_orders_total),
+        "excluded_digital_orders": excluded_digital,
+        "unpaid_pending_orders": unpaid_pending,
+        "scope_note": scope_note,
         "unassigned_orders": sum(
             1
             for r in rows
@@ -483,7 +521,14 @@ async def get_eligible_partners(
         raise HTTPException(status_code=404, detail="Order not found")
     shipment = await db["shipments"].find_one({"order_id": str(order["id"])})
     partners = await score_eligible_partners(db, order, shipment=shipment)
-    return {"order_id": str(order["id"]), "order_ref": order.get("order_ref"), "partners": partners}
+    blocker_code, blocker_msg = _diagnose_dispatch_blocker(partners)
+    return {
+        "order_id": str(order["id"]),
+        "order_ref": order.get("order_ref"),
+        "partners": partners,
+        "dispatch_blocker": blocker_code,
+        "dispatch_blocker_message": blocker_msg,
+    }
 
 
 @router.post("/orders/{order_id}/assign")

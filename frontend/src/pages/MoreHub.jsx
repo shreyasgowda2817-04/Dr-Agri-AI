@@ -73,7 +73,7 @@ const MoreHub = () => {
         },
         {
           title: t('ai_assistant', 'AI Agronomy Assistant'),
-          desc: '24/7 bilingual crop & dosage advice',
+          desc: 'Kannada, Hindi & English crop guidance',
           to: '/agronomy',
           icon: FlaskConical,
           color: 'bg-teal-50 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300',
@@ -112,7 +112,7 @@ const MoreHub = () => {
           color: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300',
         },
         {
-          title: t('finance', 'Farm Finance & Reports'),
+          title: 'Farm Income & Expenses',
           desc: 'Income, expenses, CSV & loan dossier',
           to: '/finance',
           icon: PieChart,
@@ -168,7 +168,7 @@ const MoreHub = () => {
   }
   if (role === 'WAREHOUSE_MANAGER' || role === 'ADMIN' || role === 'SUPER_ADMIN') {
     roleItems.push({ title: 'Inventory & B2B', desc: 'Stock & enterprise contracts', to: '/inventory', icon: Package });
-    roleItems.push({ title: 'Enterprise B2B', desc: 'Wholesale buyer bids', to: '/b2b', icon: Building2 });
+    roleItems.push({ title: 'Bulk Crop Selling', desc: 'Wholesale buyer bids', to: '/b2b', icon: Building2 });
   }
   if (role === 'DELIVERY_PARTNER' || role === 'ADMIN' || role === 'SUPER_ADMIN') {
     roleItems.push({ title: 'Deliveries', desc: 'Assigned fulfillment tasks', to: '/deliveries', icon: Truck });

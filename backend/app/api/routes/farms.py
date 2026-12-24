@@ -44,6 +44,9 @@ class CropCreate(BaseModel):
 
 class CropUpdate(CropCreate):
     farm_id: str = ""
+    is_active: Optional[bool] = None
+    actual_harvest_date: Optional[str] = None
+    harvest_notes: Optional[str] = None
 
 
 class CropPhotoPayload(BaseModel):
@@ -261,9 +264,9 @@ def _compute_crop_telemetry(c: dict) -> dict:
 
     progress_pct = 0
     identified_stage = c.get("crop_stage") or "Seedling"
+    now = datetime.now(timezone.utc)
 
     if planting and isinstance(planting, datetime):
-        now = datetime.now(timezone.utc)
         p_aware = planting if planting.tzinfo else planting.replace(tzinfo=timezone.utc)
         elapsed_days = max(0, (now - p_aware).days)
         progress_pct = min(100, max(5, int((elapsed_days / max(1, cycle_days)) * 100)))
@@ -282,6 +285,22 @@ def _compute_crop_telemetry(c: dict) -> dict:
         if not c.get("crop_stage"):
             identified_stage = auto_stage
 
+    terminal_stages = {"harvested", "post-harvest", "closed"}
+    is_active_crop = c.get("is_active", True) is not False and identified_stage.lower() not in terminal_stages
+    is_harvest_overdue = False
+    days_overdue = 0
+    if is_active_crop and harvest and isinstance(harvest, datetime):
+        h_aware = harvest if harvest.tzinfo else harvest.replace(tzinfo=timezone.utc)
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        if h_aware < today_start:
+            is_harvest_overdue = True
+            days_overdue = max(1, (today_start - h_aware).days)
+
+    needs_stage_reconciliation = bool(
+        is_harvest_overdue
+        or (is_active_crop and is_harvest_overdue and identified_stage.lower() in {"seedling", "vegetative"})
+    )
+
     area = float(c.get("area_acres") or 0)
     stage_validated = identified_stage in ("Vegetative", "Flowering", "Fruiting", "Ripening", "Harvest") or progress_pct >= 25
     yield_estimate = None
@@ -299,12 +318,16 @@ def _compute_crop_telemetry(c: dict) -> dict:
         "growth_progress_pct": progress_pct,
         "identified_growth_stage": identified_stage,
         "yield_estimate": yield_estimate,
+        "is_harvest_overdue": is_harvest_overdue,
+        "days_overdue": days_overdue,
+        "needs_stage_reconciliation": needs_stage_reconciliation,
     }
 
 
 def _serialize_crop(c: dict) -> dict:
     tel = _compute_crop_telemetry(c)
     harvest_dt = tel["computed_harvest"] or c.get("expected_harvest_date")
+    actual_harvest = c.get("actual_harvest_date")
     return {
         "id": c.get("id"),
         "farm_id": c.get("farm_id"),
@@ -312,13 +335,17 @@ def _serialize_crop(c: dict) -> dict:
         "variety": c.get("variety"),
         "planting_date": c.get("planting_date").isoformat() if c.get("planting_date") and hasattr(c.get("planting_date"), "isoformat") else None,
         "expected_harvest_date": harvest_dt.isoformat() if harvest_dt and hasattr(harvest_dt, "isoformat") else None,
+        "actual_harvest_date": actual_harvest.isoformat() if actual_harvest and hasattr(actual_harvest, "isoformat") else actual_harvest,
         "crop_stage": tel["identified_growth_stage"],
         "growth_progress_pct": tel["growth_progress_pct"],
         "yield_estimate": tel["yield_estimate"],
+        "is_harvest_overdue": tel["is_harvest_overdue"],
+        "days_overdue": tel["days_overdue"],
+        "needs_stage_reconciliation": tel["needs_stage_reconciliation"],
         "area_acres": c.get("area_acres"),
         "notes": c.get("notes"),
         "images": c.get("images") or [],
-        "is_active": c.get("is_active"),
+        "is_active": c.get("is_active", True),
         "created_at": c.get("created_at").isoformat() if c.get("created_at") and hasattr(c.get("created_at"), "isoformat") else None,
     }
 
@@ -345,25 +372,57 @@ async def create_crop(
     current_user: UserResponse = Depends(get_current_user),
     db = Depends(get_mongo_db)
 ):
-    """Add a new crop to a farm."""
+    """Add a new crop to a farm with lifecycle date and plot acreage validation."""
+    crop_name_clean = (data.crop_name or "").strip()
+    if not crop_name_clean:
+        raise HTTPException(status_code=400, detail="Crop name is required.")
+
     # Verify farm belongs to user
     farm = await db["farm_plots"].find_one({"id": data.farm_id, "user_id": str(current_user.id)})
     if not farm:
         raise HTTPException(status_code=404, detail="Farm not found or access denied")
 
-    from datetime import date
     def parse_date(s):
-        if not s: return None
-        dt = datetime.fromisoformat(s)
+        if not s:
+            return None
+        dt = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
         return datetime(dt.year, dt.month, dt.day, tzinfo=timezone.utc)
+
+    p_dt = parse_date(data.planting_date)
+    h_dt = parse_date(data.expected_harvest_date)
+    if p_dt and h_dt and h_dt < p_dt:
+        raise HTTPException(
+            status_code=400,
+            detail="Expected harvest date cannot be earlier than planting date.",
+        )
+
+    if data.area_acres is not None:
+        if data.area_acres <= 0:
+            raise HTTPException(status_code=400, detail="Crop area must be greater than zero acres.")
+        plot_area = float(farm.get("area_acres") or 0)
+        if plot_area > 0:
+            existing_on_farm = await db["crops"].find(
+                {"farm_id": data.farm_id, "user_id": str(current_user.id)}
+            ).to_list(length=100)
+            active_used = sum(
+                float(x.get("area_acres") or 0)
+                for x in existing_on_farm
+                if x.get("is_active", True) is not False
+                and str(x.get("crop_stage") or "").lower() not in {"harvested", "post-harvest", "closed"}
+            )
+            if data.area_acres > plot_area or (active_used + data.area_acres) > (plot_area + 1e-6):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Allocated crop acreage ({active_used + data.area_acres:.2f} ac) exceeds plot capacity ({plot_area:.2f} ac).",
+                )
 
     crop = MongoCrop(
         farm_id=data.farm_id,
         user_id=str(current_user.id),
-        crop_name=data.crop_name,
+        crop_name=crop_name_clean,
         variety=data.variety,
-        planting_date=parse_date(data.planting_date),
-        expected_harvest_date=parse_date(data.expected_harvest_date),
+        planting_date=p_dt,
+        expected_harvest_date=h_dt,
         crop_stage=data.crop_stage,
         area_acres=data.area_acres,
         notes=data.notes,
@@ -399,28 +458,88 @@ async def update_crop(
     current_user: UserResponse = Depends(get_current_user),
     db = Depends(get_mongo_db)
 ):
-    """Update a crop."""
+    """Update a crop with date sequence and plot acreage validation."""
     crop = await db["crops"].find_one({"id": crop_id, "user_id": str(current_user.id)})
     if not crop:
         raise HTTPException(status_code=404, detail="Crop not found")
 
-    from datetime import date
     update_data = data.model_dump(exclude_unset=True)
-    
-    for field in ("planting_date", "expected_harvest_date"):
+    if not update_data.get("farm_id"):
+        update_data.pop("farm_id", None)
+
+    for field in ("planting_date", "expected_harvest_date", "actual_harvest_date"):
         if field in update_data and isinstance(update_data[field], str):
             if update_data[field]:
-                dt = datetime.fromisoformat(update_data[field])
+                dt = datetime.fromisoformat(update_data[field].replace("Z", "+00:00"))
                 update_data[field] = datetime(dt.year, dt.month, dt.day, tzinfo=timezone.utc)
             else:
                 update_data[field] = None
-                
+
+    effective_planting = update_data.get("planting_date", crop.get("planting_date"))
+    effective_harvest = update_data.get("expected_harvest_date", crop.get("expected_harvest_date"))
+    if effective_planting and effective_harvest:
+        p_aw = effective_planting if effective_planting.tzinfo else effective_planting.replace(tzinfo=timezone.utc)
+        h_aw = effective_harvest if effective_harvest.tzinfo else effective_harvest.replace(tzinfo=timezone.utc)
+        if h_aw < p_aw:
+            raise HTTPException(status_code=400, detail="Expected harvest date cannot be earlier than planting date.")
+
+    if "area_acres" in update_data and update_data["area_acres"] is not None:
+        if float(update_data["area_acres"]) <= 0:
+            raise HTTPException(status_code=400, detail="Crop area must be greater than zero acres.")
+        target_farm_id = update_data.get("farm_id") or crop.get("farm_id")
+        farm = await db["farm_plots"].find_one({"id": target_farm_id, "user_id": str(current_user.id)})
+        plot_area = float(farm.get("area_acres") or 0) if farm else 0
+        if plot_area > 0:
+            others = await db["crops"].find({"farm_id": target_farm_id, "user_id": str(current_user.id)}).to_list(length=100)
+            active_used = sum(
+                float(x.get("area_acres") or 0)
+                for x in others
+                if x.get("id") != crop_id
+                and x.get("is_active", True) is not False
+                and str(x.get("crop_stage") or "").lower() not in {"harvested", "post-harvest", "closed"}
+            )
+            if (active_used + float(update_data["area_acres"])) > (plot_area + 1e-6):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Allocated crop acreage ({active_used + float(update_data['area_acres']):.2f} ac) exceeds plot capacity ({plot_area:.2f} ac).",
+                )
+
+    if str(update_data.get("crop_stage") or "").lower() in {"harvested", "post-harvest", "closed"}:
+        update_data.setdefault("is_active", False)
+        update_data.setdefault("actual_harvest_date", datetime.now(timezone.utc))
+
     if update_data:
         await db["crops"].update_one(
             {"id": crop_id},
             {"$set": update_data}
         )
-        
+
+    updated_crop = await db["crops"].find_one({"id": crop_id})
+    return _serialize_crop(updated_crop)
+
+
+@router.post("/crops/{crop_id}/close-harvest")
+async def close_crop_harvest(
+    crop_id: str,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Reconcile an overdue/completed crop cycle by marking it Harvested and closing active tracking."""
+    crop = await db["crops"].find_one({"id": crop_id, "user_id": str(current_user.id)})
+    if not crop:
+        raise HTTPException(status_code=404, detail="Crop not found")
+
+    now = datetime.now(timezone.utc)
+    await db["crops"].update_one(
+        {"id": crop_id},
+        {
+            "$set": {
+                "crop_stage": "Post-Harvest",
+                "is_active": False,
+                "actual_harvest_date": now,
+            }
+        },
+    )
     updated_crop = await db["crops"].find_one({"id": crop_id})
     return _serialize_crop(updated_crop)
 

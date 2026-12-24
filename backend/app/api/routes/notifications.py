@@ -111,7 +111,7 @@ async def _sync_live_weather_and_tasks_into_db(db, current_user: UserResponse):
                 entity_type="crop_task",
                 action_url="/crops?tab=tasks",
                 actions=[{"id": "complete_task", "label": "Mark Complete", "method": "PUT", "endpoint": f"/calendar/tasks/{tid}/complete"}],
-                dedup_key=f"task_due:{tid}:{day_key}",
+                dedup_key=f"task_due:{tid}",
                 legacy_type="CALENDAR",
             )
 

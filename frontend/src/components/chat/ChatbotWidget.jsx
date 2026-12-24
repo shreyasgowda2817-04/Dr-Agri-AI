@@ -160,11 +160,15 @@ const ChatbotWidget = () => {
       const uiCode = normalizeLangCode(i18n?.language || language);
       const dict = GREETING_TEMPLATES[uiCode] || GREETING_TEMPLATES.en;
 
+      const isDismissed = sessionStorage.getItem("chatbot_greeting_dismissed") === "true";
+
       if (!user) {
         greetedKeyRef.current = null;
         setProactiveGreeting(dict.defaultBot);
         setMessages((prev) => (prev.length ? prev : [{ text: dict.defaultBot, sender: "bot" }]));
-        setTimeout(() => setShowProactiveBubble(true), 2000);
+        if (!isDismissed) {
+          setTimeout(() => setShowProactiveBubble(true), 2000);
+        }
         return;
       }
 
@@ -201,7 +205,9 @@ const ChatbotWidget = () => {
             ? prev
             : [{ text: greeting, sender: "bot" }]
         );
-        setTimeout(() => setShowProactiveBubble(true), 2000);
+        if (!isDismissed) {
+          setTimeout(() => setShowProactiveBubble(true), 2000);
+        }
       } catch (error) {
         console.error("Greeting error:", error);
       }
@@ -310,8 +316,11 @@ const ChatbotWidget = () => {
     stopSpeaking();
     setSpeakingIdx(null);
 
-    sessionStorage.setItem("chat_session_active", "false");
-    sessionStorage.removeItem("chatbot_widget_messages");
+    try {
+      sessionStorage.setItem("chat_session_active", "false");
+      sessionStorage.setItem("chatbot_greeting_dismissed", "true");
+      sessionStorage.removeItem("chatbot_widget_messages");
+    } catch {}
 
     setTimeout(() => {
       setMessages(
@@ -558,6 +567,7 @@ const ChatbotWidget = () => {
                   className="absolute right-2 top-2 p-1"
                   onClick={(e) => {
                     e.stopPropagation();
+                    try { sessionStorage.setItem("chatbot_greeting_dismissed", "true"); } catch {}
                     setShowProactiveBubble(false);
                   }}
                   aria-label="Dismiss greeting"

@@ -1,36 +1,34 @@
 import { useTranslation } from "react-i18next";
 import React, { useState, useEffect } from 'react';
-import { Landmark, ExternalLink } from 'lucide-react';
+import { Landmark, ExternalLink, ShieldCheck } from 'lucide-react';
 import api from '../services/api';
 
 const GovernmentSchemes = ({ user }) => {
-  const { t } = useTranslation();
-  
+  const { t, i18n } = useTranslation();
 
   const [schemes, setSchemes] = useState([]);
   const [loading, setLoading] = useState(true);
+  const isKannada = (i18n?.language || '').toLowerCase().startsWith('kn');
+  const isHindi = (i18n?.language || '').toLowerCase().startsWith('hi');
 
   useEffect(() => {
     const fetchSchemes = async () => {
-      
-
       try {
-        // We use the farmer's farm details if available, else fallback
         const acres = parseFloat(user?.farm_details?.total_acreage) || 2.0;
         const state = user?.farm_details?.state || "Karnataka";
-        
+
         const res = await api.post('/schemes/recommend', {
           land_area_acres: acres,
           state: state
         });
-        setSchemes(res.data);
+        setSchemes(Array.isArray(res.data) ? res.data : []);
       } catch (err) {
         console.error("Failed to fetch schemes", err);
       } finally {
         setLoading(false);
       }
     };
-    
+
     if (user) {
       fetchSchemes();
     }
@@ -63,24 +61,42 @@ const GovernmentSchemes = ({ user }) => {
           <p className="text-sm text-gray-500 p-4 text-center">{t("no_schemes_found_for")}</p>
         ) : (
           <div className="grid md:grid-cols-2 gap-3">
-            {schemes.map((scheme, i) => (
-              <div key={i} className="group p-4 rounded-xl border border-gray-100 dark:border-gray-700 hover:border-amber-300 dark:hover:border-amber-600 transition bg-white dark:bg-gray-800 hover:shadow-md flex flex-col justify-between">
-                <div>
-                  <h4 className="font-bold text-gray-900 dark:text-white mb-1 group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">{scheme.title}</h4>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mb-3 line-clamp-2">{scheme.description}</p>
+            {schemes.map((scheme, i) => {
+              const summaryText =
+                (isKannada && scheme.kannada_summary) ||
+                (isHindi && scheme.hindi_summary) ||
+                scheme.description;
+              return (
+                <div key={scheme.id || i} className="group p-4 rounded-xl border border-gray-100 dark:border-gray-700 hover:border-amber-300 dark:hover:border-amber-600 transition bg-white dark:bg-gray-800 hover:shadow-md flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300">
+                        {scheme.category || scheme.state || 'Government Scheme'}
+                      </span>
+                      {scheme.last_verified_at && (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-gray-500 dark:text-gray-400">
+                          <ShieldCheck size={11} className="text-emerald-600" /> Verified {scheme.last_verified_at}
+                        </span>
+                      )}
+                    </div>
+                    <h4 className="font-bold text-gray-900 dark:text-white mb-1 group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">{scheme.title}</h4>
+                    <p className="text-xs text-gray-600 dark:text-gray-300 mb-3 line-clamp-3">{summaryText}</p>
+                  </div>
+                  <div className="flex items-start justify-between gap-3 mt-2 pt-2 border-t border-gray-50 dark:border-gray-700">
+                    <span className="text-xs font-medium text-gray-500 dark:text-gray-400 leading-snug">
+                      Eligibility: {scheme.eligibility || 'Verify category & rules on official portal'}
+                    </span>
+                    <a
+                      href={scheme.apply_link}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400 hover:text-amber-700 transition shrink-0"
+                    >{t("apply")}<ExternalLink size={12} />
+                    </a>
+                  </div>
                 </div>
-                <div className="flex items-start justify-between gap-3 mt-2 pt-2 border-t border-gray-50 dark:border-gray-700">
-                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400 leading-snug">{t("eligibility_")} {scheme.eligibility}</span>
-                  <a 
-                    href={scheme.apply_link} 
-                    target="_blank" 
-                    rel="noreferrer"
-                    className="flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400 hover:text-amber-700 transition shrink-0"
-                  >{t("apply")}<ExternalLink size={12} />
-                  </a>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
