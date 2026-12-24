@@ -400,6 +400,7 @@ const AdminUsersAndExpertsModule = ({
             { role: 'ADMIN', access: 'Operations, users, catalog, deliveries, ads, and moderation' },
             { role: 'AGRONOMY_EXPERT', access: 'Assigned consultations, prescriptions, and farmer crop triage' },
             { role: 'DELIVERY_PARTNER', access: 'Isolated delivery portal for assigned order fulfillment only' },
+            { role: 'SELLER', access: 'Verified vendor portal for products, packing orders, returns, and payouts' },
           ].map((item) => (
             <div key={item.role} className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-slate-800/50 border border-[#E2E8F0] dark:border-slate-700">
               <p className="font-semibold text-[#047857] dark:text-emerald-300">{item.role}</p>
@@ -453,6 +454,7 @@ const AdminUsersAndExpertsModule = ({
                 { value: 'DELIVERY_PARTNER', label: 'Delivery Partner' },
                 { value: 'WAREHOUSE_MANAGER', label: 'Warehouse Manager' },
                 { value: 'NURSERY_MANAGER', label: 'Nursery Manager' },
+                { value: 'SELLER', label: 'Seller / Vendor' },
                 { value: 'ADVERTISER', label: 'Advertiser' },
                 { value: 'ADMIN', label: 'Admin' },
                 { value: 'SUPER_ADMIN', label: 'Super Admin' },

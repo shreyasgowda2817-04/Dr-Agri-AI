@@ -1,7 +1,7 @@
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 import razorpay
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -37,28 +37,45 @@ router = APIRouter()
 
 class CartItem(BaseModel):
     id: str
+    product_id: Optional[str] = None
+    variant_id: Optional[str] = None
+    purchase_mode: str = "onetime"
     name: str
     price: float = 0.0
     quantity: int = Field(..., ge=1, le=500)
+
+
+class CouponValidateRequest(BaseModel):
+    code: str
+    items: List[CartItem] = []
+    subtotal: Optional[float] = None
 
 
 class CheckoutRequest(BaseModel):
     items: List[CartItem]
     coupon_code: str | None = None
     payment_method: str = "card"  # card, upi, cod
+    delivery_slot: str = "standard"  # standard, express
     shipping_address: str | None = None
+    recipient_name: Optional[str] = None
+    recipient_phone: Optional[str] = None
     village: Optional[str] = None
     taluk: Optional[str] = None
     district: Optional[str] = None
+    state: Optional[str] = None
     pincode: Optional[str] = None
     landmark: Optional[str] = None
     delivery_instructions: Optional[str] = None
     delivery_lat: Optional[float] = None
     delivery_lng: Optional[float] = None
+    idempotency_key: Optional[str] = None
 
 
 class ReturnRequestBody(BaseModel):
     reason: str = Field(min_length=3, max_length=300)
+    request_type: str = "refund"  # refund | replacement
+    items: Optional[List[Dict[str, Any]]] = None
+    evidence_photos: List[str] = []
 
 
 class RateDeliveryBody(BaseModel):
@@ -116,38 +133,281 @@ async def _deduct_stock_and_log(db, order: dict, user_id: str) -> None:
     """Deduct inventory stock atomically and log each item deduction once per completed order."""
     if order.get("stock_deducted"):
         return
+    shortages = []
     for item in order.get("items", []):
-        product = await db["products"].find_one({"id": item.get("id")})
+        pid = item.get("id") or item.get("product_id")
+        if not pid:
+            continue
+        product = await db["products"].find_one({"id": pid})
         if not product:
             continue
         deduction = int(item.get("quantity", 1))
         updated_prod = await db["products"].find_one_and_update(
-            {"id": item.get("id"), "stock_quantity": {"$gte": deduction}},
+            {"id": pid, "stock_quantity": {"$gte": deduction}},
             {"$inc": {"stock_quantity": -deduction}},
             return_document=True,
         )
-        previous_stock = product.get("stock_quantity", 0)
-        new_stock = updated_prod.get("stock_quantity", max(0, previous_stock - deduction)) if updated_prod else max(0, previous_stock - deduction)
+        previous_stock = int(product.get("stock_quantity") or 0)
+        if not updated_prod:
+            shortages.append(item.get("name") or product.get("name") or pid)
+            new_stock = previous_stock
+        else:
+            new_stock = int(updated_prod.get("stock_quantity", max(0, previous_stock - deduction)))
 
         log = MongoInventoryLog(
             user_id=user_id,
-            item_id=item.get("id"),
+            item_id=pid,
             item_name=item.get("name") or product.get("name"),
             action="SALE_DEDUCTION",
-            quantity_change=-deduction,
+            quantity_change=-deduction if updated_prod else 0,
             previous_stock=previous_stock,
             new_stock=new_stock,
         )
         await db["inventory_logs"].insert_one(log.model_dump())
-        await _sync_linked_warehouse_item(
-            db, item.get("id"), item.get("name") or product.get("name"), -deduction, user_id, "SALE_DEDUCTION"
-        )
+        if updated_prod:
+            await _sync_linked_warehouse_item(
+                db, pid, item.get("name") or product.get("name"), -deduction, user_id, "SALE_DEDUCTION"
+            )
 
     if order.get("id"):
         import inspect
-        upd_ord = db["orders"].update_one({"id": order["id"]}, {"$set": {"stock_deducted": True}})
+        upd_ord = db["orders"].update_one(
+            {"id": order["id"]},
+            {"$set": {"stock_deducted": not bool(shortages), "stock_shortage": bool(shortages), "shortage_items": shortages}},
+        )
         if inspect.isawaitable(upd_ord):
             await upd_ord
+
+
+def _default_gst_rate_for_category(category: str) -> float:
+    low = str(category or "").strip().lower()
+    if any(k in low for k in ("seed", "nursery", "organic")):
+        return 0.0
+    if "fertilizer" in low:
+        return 5.0
+    return 18.0
+
+
+async def _resolve_verified_items(db, req_items: List[CartItem]):
+    subtotal = 0.0
+    gst_total = 0.0
+    verified_items: List[dict] = []
+    recurring_cats = {"fertilizer", "organic fertilizer", "bio fertilizer", "pesticide", "fungicide"}
+
+    for item in req_items:
+        pid = item.product_id or item.id
+        product = await db["products"].find_one({"id": pid})
+        if not product:
+            raise HTTPException(status_code=404, detail=f"Product {item.name} not found.")
+        if product.get("is_active") is False or str(product.get("moderation_status") or "approved").lower() != "approved":
+            raise HTTPException(status_code=400, detail=f"Product {product.get('name', item.name)} is unavailable.")
+
+        variants = product.get("variants") if isinstance(product.get("variants"), list) else []
+        selected_var = None
+        if item.variant_id and variants:
+            selected_var = next(
+                (v for v in variants if str(v.get("variant_id") or v.get("id") or "") == str(item.variant_id)),
+                None,
+            )
+            if not selected_var:
+                raise HTTPException(status_code=400, detail=f"Invalid variant selected for {product.get('name', item.name)}.")
+
+        available = int((selected_var or product).get("stock_quantity", 0))
+        if available < item.quantity:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient stock for {product.get('name', item.name)}. Only {available} left.",
+            )
+
+        base_price = round(float((selected_var or product).get("price", 0.0)), 2)
+        cat_str = str(product.get("category") or "")
+        eligible_sub = bool(product.get("is_subscription_eligible")) or (cat_str.strip().lower() in recurring_cats)
+        sub_active = eligible_sub and item.purchase_mode == "subscribe"
+        unit_price = round(base_price * (0.9 if sub_active else 1.0), 2)
+        gst_rate = float(
+            (selected_var or product).get("gst_rate")
+            if (selected_var or product).get("gst_rate") is not None
+            else _default_gst_rate_for_category(cat_str)
+        )
+        line_total = unit_price * item.quantity
+        # Selling price is GST-inclusive; expose tax component transparently
+        line_gst = round(line_total - (line_total / (1.0 + gst_rate / 100.0)), 2) if gst_rate > 0 else 0.0
+
+        subtotal += line_total
+        gst_total += line_gst
+        verified_items.append(
+            {
+                "id": product["id"],
+                "product_id": product["id"],
+                "variant_id": str(selected_var.get("variant_id")) if selected_var else item.variant_id,
+                "variant_label": (selected_var.get("label") or selected_var.get("pack_size")) if selected_var else (product.get("pack_size") or product.get("unit")),
+                "name": product.get("name", item.name),
+                "category": cat_str,
+                "price": unit_price,
+                "quantity": item.quantity,
+                "gst_rate": gst_rate,
+                "gst_amount": line_gst,
+                "purchase_mode": "subscribe" if sub_active else "onetime",
+                "seller_id": product.get("seller_id"),
+                "seller_name": product.get("seller_name"),
+            }
+        )
+    return round(subtotal, 2), round(gst_total, 2), verified_items
+
+
+async def _evaluate_coupon(db, code: Optional[str], subtotal: float, user_id: str, verified_items: List[dict]) -> dict:
+    clean_code = str(code or "").strip().upper()
+    if not clean_code:
+        return {"valid": False, "discount": 0.0, "coupon": None, "reason": "No coupon code entered."}
+
+    coupon = await db["coupons"].find_one({"code": clean_code, "is_active": True})
+    if not coupon:
+        return {"valid": False, "discount": 0.0, "coupon": None, "reason": "Coupon code is invalid or inactive."}
+
+    now_dt = datetime.now(timezone.utc)
+    if coupon.get("valid_from"):
+        vf = _ensure_utc(coupon["valid_from"])
+        if vf and vf > now_dt:
+            return {"valid": False, "discount": 0.0, "coupon": coupon, "reason": "This coupon is not active yet."}
+    if coupon.get("valid_until"):
+        vu = _ensure_utc(coupon["valid_until"])
+        if vu and vu < now_dt:
+            return {"valid": False, "discount": 0.0, "coupon": coupon, "reason": "This coupon has expired."}
+
+    max_uses = coupon.get("max_uses")
+    uses_cnt = int(coupon.get("uses_count") or 0)
+    if max_uses is not None and uses_cnt >= int(max_uses):
+        return {"valid": False, "discount": 0.0, "coupon": coupon, "reason": "Coupon usage limit reached."}
+
+    min_amt = float(coupon.get("min_order_amount") or 0.0)
+    if subtotal < min_amt:
+        return {"valid": False, "discount": 0.0, "coupon": coupon, "reason": f"Minimum order amount ₹{min_amt:.0f} required."}
+
+    if coupon.get("first_order_only"):
+        try:
+            prior_cnt = await db["orders"].count_documents({"user_id": user_id, "status": "completed"})
+            if prior_cnt > 0:
+                return {"valid": False, "discount": 0.0, "coupon": coupon, "reason": "Valid only on your first completed order."}
+        except Exception:
+            pass
+
+    if coupon.get("per_user_limit"):
+        try:
+            used_by_user = await db["orders"].count_documents({
+                "user_id": user_id,
+                "coupon_code": clean_code,
+                "status": "completed",
+            })
+            if used_by_user >= int(coupon["per_user_limit"]):
+                return {"valid": False, "discount": 0.0, "coupon": coupon, "reason": "Per-user redemption limit reached for this coupon."}
+        except Exception:
+            pass
+
+    applicable_cats = [str(c).strip().lower() for c in (coupon.get("applicable_categories") or []) if str(c).strip()]
+    eligible_subtotal = subtotal
+    if applicable_cats and verified_items:
+        eligible_subtotal = sum(
+            float(it["price"]) * int(it["quantity"])
+            for it in verified_items
+            if str(it.get("category") or "").strip().lower() in applicable_cats
+        )
+        if eligible_subtotal <= 0:
+            return {"valid": False, "discount": 0.0, "coupon": coupon, "reason": f"Applicable only on {', '.join(coupon.get('applicable_categories') or [])}."}
+
+    dtype = str(coupon.get("discount_type") or "percentage").lower()
+    dval = float(coupon.get("discount_value") if coupon.get("discount_value") is not None else (coupon.get("discount_percentage") or 0.0))
+    if dtype == "flat":
+        discount = min(eligible_subtotal, round(dval, 2))
+    else:
+        discount = round(eligible_subtotal * (max(0.0, min(90.0, dval)) / 100.0), 2)
+    cap = coupon.get("max_discount_cap")
+    if cap is not None and float(cap) > 0:
+        discount = min(discount, round(float(cap), 2))
+
+    return {"valid": True, "discount": discount, "coupon": coupon, "reason": None}
+
+
+@router.post("/coupons/validate")
+async def validate_coupon_endpoint(
+    payload: CouponValidateRequest,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Non-mutating coupon validation returning verified discount breakdown."""
+    verified_items: List[dict] = []
+    if payload.items:
+        subtotal, _, verified_items = await _resolve_verified_items(db, payload.items)
+    else:
+        subtotal = round(float(payload.subtotal or 0.0), 2)
+
+    ev = await _evaluate_coupon(db, payload.code, subtotal, str(current_user.id), verified_items)
+    if not ev["valid"]:
+        raise HTTPException(status_code=400, detail=ev["reason"] or "Invalid coupon code")
+    return {
+        "valid": True,
+        "code": payload.code.strip().upper(),
+        "discount_amount": ev["discount"],
+        "subtotal": subtotal,
+        "discounted_subtotal": round(max(0.0, subtotal - ev["discount"]), 2),
+        "description": (ev["coupon"] or {}).get("description") or "Coupon applied successfully.",
+    }
+
+
+@router.post("/checkout/quote")
+async def get_checkout_quote(
+    request: CheckoutRequest,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Computes server-authoritative totals, GST component, delivery fee, and product shipping eligibility."""
+    if not request.items:
+        raise HTTPException(status_code=400, detail="Cart cannot be empty.")
+
+    subtotal, gst_total, verified_items = await _resolve_verified_items(db, request.items)
+    discount_applied = 0.0
+    coupon_reason = None
+    if request.coupon_code and request.coupon_code.strip():
+        ev = await _evaluate_coupon(db, request.coupon_code, subtotal, str(current_user.id), verified_items)
+        if ev["valid"]:
+            discount_applied = ev["discount"]
+        else:
+            coupon_reason = ev["reason"]
+
+    v_lat, v_lng, has_coords = validate_coords(request.delivery_lat, request.delivery_lng)
+    cfg = await get_delivery_settings(db)
+    dist_km = haversine_km(cfg.get("pickup_lat"), cfg.get("pickup_lng"), v_lat, v_lng) if has_coords else None
+    delivery_fee = calculate_delivery_charge(max(0.0, subtotal - discount_applied), dist_km, cfg)
+    if request.delivery_slot == "express":
+        delivery_fee = round(delivery_fee + 35.0, 2)
+
+    pin = str(request.pincode or "").strip()
+    serviceability_warnings: List[str] = []
+    has_nursery = any(str(it.get("category") or "").strip().lower() == "nursery" for it in verified_items)
+    if pin and (not pin.isdigit() or len(pin) != 6):
+        serviceability_warnings.append("PIN code must be a valid 6-digit postal code.")
+    elif pin and has_nursery and not pin.startswith(("5", "6")):
+        serviceability_warnings.append("Live nursery saplings ship only within South India hub PIN codes (5xxxxx–6xxxxx).")
+
+    total_amount = round(max(0.0, subtotal - discount_applied + delivery_fee), 2)
+    min_days, max_days = (1, 2) if request.delivery_slot == "express" else (2, 4)
+    now_dt = datetime.now(timezone.utc)
+    return {
+        "items": verified_items,
+        "subtotal": subtotal,
+        "discount_applied": discount_applied,
+        "coupon_valid": bool(request.coupon_code and not coupon_reason),
+        "coupon_error": coupon_reason,
+        "delivery_fee": delivery_fee,
+        "free_delivery_above": float(cfg.get("free_delivery_threshold", 999.0)),
+        "gst_total": gst_total,
+        "cgst": round(gst_total / 2.0, 2),
+        "sgst": round(gst_total / 2.0, 2),
+        "total_amount": total_amount,
+        "estimated_delivery_from": (now_dt + timedelta(days=min_days)).date().isoformat(),
+        "estimated_delivery_to": (now_dt + timedelta(days=max_days)).date().isoformat(),
+        "serviceability_warnings": serviceability_warnings,
+        "cod_eligible": total_amount <= 15000.0 and not has_nursery or total_amount <= 5000.0,
+    }
 
 
 @router.post("/create-checkout-session")
@@ -156,45 +416,39 @@ async def create_checkout_session(
     current_user: UserResponse = Depends(get_current_user),
     db=Depends(get_mongo_db),
 ) -> Any:
-    """Creates a checkout session using server-verified catalog prices and stock."""
+    """Creates a checkout session using server-verified catalog prices, idempotency protection, and stock checks."""
     if not request.items:
         raise HTTPException(status_code=400, detail="Cart cannot be empty.")
 
-    subtotal = 0.0
-    verified_items: List[dict] = []
+    uid = str(current_user.id)
+    if request.idempotency_key:
+        try:
+            existing_idem = await db["orders"].find_one({"user_id": uid, "idempotency_key": request.idempotency_key})
+            if isinstance(existing_idem, dict) and existing_idem.get("order_ref"):
+                is_cod_existing = existing_idem.get("payment_method") == "cod"
+                return {
+                    "order_id": existing_idem.get("id"),
+                    "order_ref": existing_idem.get("order_ref"),
+                    "delivery_fee": float(existing_idem.get("delivery_fee") or 0.0),
+                    "total": float(existing_idem.get("total_amount") or 0.0),
+                    "razorpay_order_id": existing_idem.get("razorpay_order_id"),
+                    "razorpay_key_id": settings.RAZORPAY_KEY_ID if not is_cod_existing else None,
+                    "payment_type": "cod" if is_cod_existing else "razorpay",
+                    "idempotent": True,
+                }
+        except Exception:
+            pass
 
-    for item in request.items:
-        product = await db["products"].find_one({"id": item.id})
-        if not product:
-            raise HTTPException(status_code=404, detail=f"Product {item.name} not found.")
-        available = int(product.get("stock_quantity", 0))
-        if available < item.quantity:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Insufficient stock for {product.get('name', item.name)}. Only {available} left.",
-            )
-
-        base_price = float(product.get("price", 0.0))
-        prod_discount = float(product.get("discount_percentage", 0.0) or 0.0)
-        unit_price = round(base_price * (1.0 - max(0.0, min(90.0, prod_discount)) / 100.0), 2)
-        subtotal += unit_price * item.quantity
-        verified_items.append(
-            {
-                "id": product["id"],
-                "name": product.get("name", item.name),
-                "price": unit_price,
-                "quantity": item.quantity,
-            }
-        )
+    subtotal, gst_total, verified_items = await _resolve_verified_items(db, request.items)
 
     discount_applied = 0.0
-    if request.coupon_code:
-        coupon = await db["coupons"].find_one({"code": request.coupon_code.upper(), "is_active": True})
-        if coupon and (coupon.get("max_uses") is None or coupon.get("uses_count", 0) < coupon.get("max_uses")):
-            discount_applied = round(subtotal * (coupon.get("discount_percentage", 0) / 100), 2)
-            await db["coupons"].update_one({"id": coupon["id"]}, {"$inc": {"uses_count": 1}})
+    applied_coupon_doc = None
+    if request.coupon_code and request.coupon_code.strip():
+        ev = await _evaluate_coupon(db, request.coupon_code, subtotal, uid, verified_items)
+        if ev["valid"]:
+            discount_applied = ev["discount"]
+            applied_coupon_doc = ev["coupon"]
 
-    # Validate optional GPS coordinates strictly (never substitute (0,0) or fake defaults)
     v_lat, v_lng, has_coords = validate_coords(request.delivery_lat, request.delivery_lng)
     if (request.delivery_lat is not None or request.delivery_lng is not None) and not has_coords:
         raise HTTPException(status_code=400, detail="Provided delivery GPS coordinates are invalid.")
@@ -202,9 +456,19 @@ async def create_checkout_session(
     cfg = await get_delivery_settings(db)
     dist_km = haversine_km(cfg.get("pickup_lat"), cfg.get("pickup_lng"), v_lat, v_lng) if has_coords else None
     delivery_fee = calculate_delivery_charge(max(0.0, subtotal - discount_applied), dist_km, cfg)
+    if request.delivery_slot == "express":
+        delivery_fee = round(delivery_fee + 35.0, 2)
     total_amount = round(max(0.0, subtotal - discount_applied + delivery_fee), 2)
     order_ref = "ORD-" + str(uuid.uuid4())[:8].upper()
     is_cod = request.payment_method == "cod"
+
+    if request.pincode and request.pincode.strip():
+        pin_clean = request.pincode.strip()
+        if not pin_clean.isdigit() or len(pin_clean) != 6:
+            raise HTTPException(status_code=400, detail="Delivery PIN code must be a valid 6-digit postal code.")
+        has_nursery = any(str(it.get("category") or "").strip().lower() == "nursery" for it in verified_items)
+        if has_nursery and not pin_clean.startswith(("5", "6")):
+            raise HTTPException(status_code=400, detail="Live nursery saplings ship only within South India hub PIN codes (5xxxxx–6xxxxx).")
 
     rzp_order = None
     if not is_cod:
@@ -220,44 +484,49 @@ async def create_checkout_session(
         )
 
     now_dt = datetime.now(timezone.utc)
-    if request.pincode and request.pincode.strip():
-        pin_clean = request.pincode.strip()
-        if not pin_clean.isdigit() or len(pin_clean) != 6:
-            raise HTTPException(status_code=400, detail="Delivery PIN code must be a valid 6-digit postal code.")
-
-    addr_parts = [p.strip() for p in [request.shipping_address, request.village, request.taluk, request.district, request.pincode] if p and p.strip()]
+    addr_parts = [p.strip() for p in [request.shipping_address, request.village, request.taluk, request.district, request.state, request.pincode] if p and p.strip()]
     display_addr = request.shipping_address.strip() if request.shipping_address and request.shipping_address.strip() else (", ".join(addr_parts) or (current_user.location or ""))
     if len(display_addr.strip()) < 5:
         raise HTTPException(status_code=400, detail="Please enter a complete delivery street or village address and PIN code.")
 
     new_order = MongoOrder(
-        user_id=str(current_user.id),
+        user_id=uid,
         order_ref=order_ref,
         items=verified_items,
         subtotal=round(subtotal, 2),
         discount_applied=round(discount_applied, 2),
+        delivery_fee=delivery_fee,
+        gst_total=gst_total,
         total_amount=total_amount,
+        coupon_code=applied_coupon_doc.get("code") if applied_coupon_doc else None,
         payment_method=request.payment_method,
         shipping_address=display_addr,
         status="completed" if is_cod else "pending",
         razorpay_order_id=rzp_order["id"] if rzp_order else None,
+        idempotency_key=request.idempotency_key,
+        invoice_number=f"INV-{order_ref}",
         created_at=now_dt,
     )
     order_doc = new_order.model_dump()
     order_doc.update({
         "order_type": "marketplace",
+        "delivery_slot": request.delivery_slot,
         "delivery_fee": delivery_fee,
+        "gst_total": gst_total,
         "delivery_status": "Order Placed",
         "payment_status": "cod_pending" if is_cod else "pending",
+        "recipient_name": request.recipient_name or current_user.name,
+        "recipient_phone": request.recipient_phone or getattr(current_user, "phone", None),
         "village": request.village,
         "taluk": request.taluk,
         "district": request.district,
+        "state": request.state,
         "pincode": request.pincode,
         "landmark": request.landmark,
         "delivery_instructions": request.delivery_instructions,
         "delivery_lat": v_lat if has_coords else None,
         "delivery_lng": v_lng if has_coords else None,
-        "expected_delivery": now_dt + timedelta(days=3),
+        "expected_delivery": now_dt + timedelta(days=1 if request.delivery_slot == "express" else 3),
         "updated_at": now_dt,
     })
     await db["orders"].insert_one(order_doc)
@@ -289,7 +558,13 @@ async def create_checkout_session(
     )
 
     if is_cod:
-        await _deduct_stock_and_log(db, order_doc, str(current_user.id))
+        await _deduct_stock_and_log(db, order_doc, uid)
+        if applied_coupon_doc and applied_coupon_doc.get("id"):
+            await db["coupons"].update_one({"id": applied_coupon_doc["id"]}, {"$inc": {"uses_count": 1}})
+        try:
+            await db["carts"].update_one({"user_id": uid}, {"$set": {"items": [], "updated_at": now_dt}})
+        except Exception:
+            pass
         await emit_delivery_event(
             "DELIVERY_STATUS_CHANGED",
             {"order_id": new_order.id, "order_ref": order_ref, "status": "Order Placed", "message": f"New COD order {order_ref} placed."},
@@ -351,6 +626,9 @@ async def verify_payment(
     existing_order = await db["orders"].find_one({"order_ref": request.order_ref, "user_id": str(current_user.id)})
     if not existing_order:
         raise HTTPException(status_code=404, detail="Order not found")
+
+    if existing_order.get("razorpay_order_id") and existing_order.get("razorpay_order_id") != request.razorpay_order_id:
+        raise HTTPException(status_code=400, detail="Razorpay order ID does not match this order.")
 
     if existing_order.get("status") == "completed":
         return {"message": "Payment already verified successfully", "order_id": existing_order["id"], "idempotent": True}
@@ -419,6 +697,15 @@ async def verify_payment(
         pass
 
     await _deduct_stock_and_log(db, updated_order, str(current_user.id))
+    if updated_order.get("coupon_code"):
+        try:
+            await db["coupons"].update_one({"code": updated_order["coupon_code"]}, {"$inc": {"uses_count": 1}})
+        except Exception:
+            pass
+    try:
+        await db["carts"].update_one({"user_id": str(current_user.id)}, {"$set": {"items": [], "updated_at": datetime.now(timezone.utc)}})
+    except Exception:
+        pass
 
     import asyncio
     asyncio.create_task(send_purchase_receipt(current_user.email, updated_order["order_ref"], updated_order["total_amount"]))
@@ -487,6 +774,66 @@ async def get_order_history(
     return results
 
 
+@router.get("/orders/{order_ref}")
+async def get_single_order_detail(
+    order_ref: str,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Returns full order summary, breakdown, delivery info, and return state for confirmation/order views."""
+    uid = str(current_user.id)
+    o = await db["orders"].find_one({"order_ref": order_ref, "user_id": uid})
+    if not o:
+        raise HTTPException(status_code=404, detail="Order not found")
+    oid = str(o.get("id") or "")
+    sh = await db["shipments"].find_one({"order_id": oid}) or {}
+    ret = await db["delivery_returns"].find_one({"order_id": oid})
+    d_status = normalize_delivery_status(o.get("delivery_status") or o.get("status"), sh.get("delivery_status") or sh.get("status"))
+    p_method = str(o.get("payment_method") or "online").lower()
+    p_status = o.get("payment_status") or ("paid" if o.get("status") == "completed" and p_method != "cod" else ("cod_pending" if p_method == "cod" else "pending"))
+    return {
+        "id": oid,
+        "order_ref": o.get("order_ref"),
+        "invoice_number": o.get("invoice_number") or f"INV-{o.get('order_ref')}",
+        "items": o.get("items") or [],
+        "subtotal": float(o.get("subtotal") or 0.0),
+        "discount_applied": float(o.get("discount_applied") or 0.0),
+        "delivery_fee": float(o.get("delivery_fee") or 0.0),
+        "gst_total": float(o.get("gst_total") or 0.0),
+        "total_amount": float(o.get("total_amount") or 0.0),
+        "payment_method": p_method,
+        "payment_status": p_status,
+        "delivery_status": d_status,
+        "status": o.get("status"),
+        "shipping_address": o.get("shipping_address"),
+        "expected_delivery": serialize_dt(sh.get("estimated_delivery") or o.get("expected_delivery")),
+        "return_request": {
+            "id": ret.get("id"),
+            "request_type": ret.get("request_type", "refund"),
+            "status": ret.get("status"),
+            "reason": ret.get("reason"),
+        } if ret else None,
+        "created_at": serialize_dt(o.get("created_at")),
+    }
+
+
+@router.get("/returns")
+async def list_customer_returns(
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    rows = await db["delivery_returns"].find({"customer_id": uid}).to_list(100)
+    out = []
+    for r in (rows or []):
+        d = dict(r)
+        d.pop("_id", None)
+        d["created_at"] = serialize_dt(d.get("created_at"))
+        d["updated_at"] = serialize_dt(d.get("updated_at"))
+        out.append(d)
+    return out
+
+
 @router.post("/orders/{order_ref}/cancel")
 async def cancel_order(
     order_ref: str,
@@ -553,19 +900,22 @@ async def cancel_order(
     )
     await record_status_event(db, order["id"], order_ref, d_status, "Cancelled", str(current_user.id), normalize_role(current_user.role), "Cancelled by customer")
 
-    if was_paid or order.get("payment_method") == "cod":
+    if (was_paid or order.get("payment_method") == "cod") and order.get("stock_deducted", True):
         for item in order.get("items", []):
+            pid = item.get("id") or item.get("product_id")
+            if not pid:
+                continue
             qty_restore = int(item.get("quantity", 1))
-            prod = await db["products"].find_one({"id": item.get("id")})
+            prod = await db["products"].find_one({"id": pid})
             if prod:
                 prev_s = int(prod.get("stock_quantity") or 0)
                 await db["products"].update_one(
-                    {"id": item.get("id")},
+                    {"id": pid},
                     {"$inc": {"stock_quantity": qty_restore}},
                 )
                 restore_log = MongoInventoryLog(
                     user_id=str(current_user.id),
-                    item_id=str(item.get("id") or ""),
+                    item_id=str(pid),
                     item_name=item.get("name") or prod.get("name") or "Product",
                     action="RESTOCK_ON_CANCEL",
                     quantity_change=qty_restore,
@@ -574,7 +924,7 @@ async def cancel_order(
                 )
                 await db["inventory_logs"].insert_one(restore_log.model_dump())
             await _sync_linked_warehouse_item(
-                db, item.get("id"), item.get("name"), qty_restore, str(current_user.id), "RESTOCK_ON_CANCEL"
+                db, pid, item.get("name"), qty_restore, str(current_user.id), "RESTOCK_ON_CANCEL"
             )
 
     await emit_delivery_event(
@@ -612,13 +962,20 @@ async def request_order_return(
         raise HTTPException(status_code=400, detail="The return window for this order has expired.")
 
     now_dt = datetime.now(timezone.utc)
+    req_type = str(payload.request_type or "refund").strip().lower()
+    if req_type not in {"refund", "replacement"}:
+        req_type = "refund"
     ret_doc = {
         "id": str(uuid.uuid4()),
         "order_id": oid,
         "order_ref": order_ref,
         "customer_id": str(current_user.id),
+        "request_type": req_type,
+        "items": payload.items or order.get("items") or [],
+        "evidence_photos": payload.evidence_photos or [],
         "reason": payload.reason.strip(),
         "status": "requested",
+        "qc_status": "pending",
         "previous_delivery_status": "Delivered",
         "pickup_driver_id": None,
         "created_at": now_dt,
@@ -762,13 +1119,22 @@ async def razorpay_webhook(request: Request, db=Depends(get_mongo_db)):
         raise HTTPException(status_code=400, detail="Webhook verification failed")
 
     data = json.loads(payload)
+    event_id = request.headers.get("X-Razorpay-Event-Id")
+    if event_id:
+        try:
+            existing_ev = await db["webhook_events"].find_one({"event_id": event_id})
+            if isinstance(existing_ev, dict):
+                return {"status": "ok", "idempotent": True}
+            await db["webhook_events"].insert_one({"event_id": event_id, "event": data.get("event"), "received_at": datetime.now(timezone.utc)})
+        except Exception:
+            pass
+
     event_name = data.get("event")
     if event_name == "payment.captured":
         payment_entity = data.get("payload", {}).get("payment", {}).get("entity", {})
         rzp_order_id = payment_entity.get("order_id")
         rzp_payment_id = payment_entity.get("id")
         if rzp_order_id and rzp_payment_id:
-            # Atomic transition guarantees duplicate webhook deliveries never double-deduct stock
             order = await db["orders"].find_one_and_update(
                 {"razorpay_order_id": rzp_order_id, "payment_status": {"$ne": "paid"}},
                 {"$set": {"status": "completed", "payment_status": "paid", "delivery_status": "Confirmed", "razorpay_payment_id": rzp_payment_id, "updated_at": datetime.now(timezone.utc)}},
@@ -781,11 +1147,32 @@ async def razorpay_webhook(request: Request, db=Depends(get_mongo_db)):
                 )
                 await record_status_event(db, order["id"], order["order_ref"], "Order Placed", "Confirmed", "RAZORPAY_WEBHOOK", "SYSTEM", "Payment captured webhook")
                 await _deduct_stock_and_log(db, order, str(order["user_id"]))
+                if order.get("coupon_code"):
+                    try:
+                        await db["coupons"].update_one({"code": order["coupon_code"]}, {"$inc": {"uses_count": 1}})
+                    except Exception:
+                        pass
                 user_doc = await db["users"].find_one({"id": str(order["user_id"])})
                 if user_doc and user_doc.get("email"):
                     import asyncio
                     asyncio.create_task(
                         send_purchase_receipt(user_doc["email"], order["order_ref"], order["total_amount"])
                     )
+    elif event_name == "payment.failed":
+        payment_entity = data.get("payload", {}).get("payment", {}).get("entity", {})
+        rzp_order_id = payment_entity.get("order_id")
+        if rzp_order_id:
+            await db["orders"].update_one(
+                {"razorpay_order_id": rzp_order_id, "payment_status": {"$ne": "paid"}},
+                {"$set": {"status": "payment_failed", "payment_status": "failed", "updated_at": datetime.now(timezone.utc)}},
+            )
+    elif event_name == "refund.processed":
+        refund_entity = data.get("payload", {}).get("refund", {}).get("entity", {})
+        rzp_payment_id = refund_entity.get("payment_id")
+        if rzp_payment_id:
+            await db["orders"].update_one(
+                {"razorpay_payment_id": rzp_payment_id},
+                {"$set": {"status": "refunded", "payment_status": "refunded", "updated_at": datetime.now(timezone.utc)}},
+            )
 
     return {"status": "ok"}

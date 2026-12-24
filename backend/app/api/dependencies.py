@@ -23,6 +23,9 @@ _ROLE_ALIASES = {
     "ADMINISTRATOR": UserRole.ADMIN.value,
     "SUPER_ADMIN": UserRole.SUPER_ADMIN.value,
     "SUPERADMIN": UserRole.SUPER_ADMIN.value,
+    "SELLER": UserRole.SELLER.value,
+    "VENDOR": UserRole.SELLER.value,
+    "SUPPLIER": UserRole.SELLER.value,
     "FARMER": UserRole.FARMER.value,
     "USER": UserRole.FARMER.value,
 }

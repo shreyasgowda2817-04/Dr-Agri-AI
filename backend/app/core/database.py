@@ -80,6 +80,15 @@ async def connect_to_databases():
         await db_instance.db["active_calls"].create_index([("status", 1), ("created_at", -1)])
         await db_instance.db["ads"].create_index([("status", 1), ("start_date", 1), ("end_date", 1)])
         await db_instance.db["audit_logs"].create_index([("created_at", -1)])
+        await db_instance.db["carts"].create_index("user_id", unique=True)
+        await db_instance.db["wishlists"].create_index("user_id", unique=True)
+        await db_instance.db["recently_viewed"].create_index([("user_id", 1), ("viewed_at", -1)])
+        await db_instance.db["seller_profiles"].create_index("user_id", unique=True)
+        await db_instance.db["seller_payouts"].create_index([("seller_id", 1), ("created_at", -1)])
+        await db_instance.db["stock_reservations"].create_index("expires_at", expireAfterSeconds=0)
+        await db_instance.db["stock_reservations"].create_index("order_ref", sparse=True)
+        await db_instance.db["webhook_events"].create_index("event_id", unique=True)
+        await db_instance.db["coupons"].create_index("code", unique=True, sparse=True)
         
         # Indexes for market predictions & price alerts
         await db_instance.db["market_prices"].create_index(

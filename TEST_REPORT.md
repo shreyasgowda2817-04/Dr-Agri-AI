@@ -47,3 +47,36 @@
 ### `T-01`–`T-18` Release Matrix Status
 - **Verified via Automated Tests**: `T-02` (AI honesty/unknowns/outages), `T-03` (owner/agronomist/share expiry ACL), `T-04` (EN/KN/HI switching & persistence), `T-05` (canonical finance ledger + idempotency + edit history), `T-06` (offline/error fallback recovery), `T-07` (Razorpay signature & idempotency), `T-08` (cancel + restock + refund/return flow), `T-09` (delivery assignment, blockers, offer expiry, GPS fallback, OTP fulfillment), `T-10` (cross-role `401/403` security gate), `T-11` (mobile/accessibility/contrast audits), `T-13` (PM-KISAN/PMFBY scheme verification), `T-14` (lifetime vs expiring billing + ad-free guarantee), `T-15` (pre-rendered public routes, sitemap, robots, `404`), `T-16` (dynamic catalog, Agmarknet filters, kg/Quintal units, insufficient-data forecast honesty), `T-17` (expert verification, zero-review rating honesty, consultation calls, support), `T-18` (notification deduplication & completion auto-resolution).
 - **Partially Verified / Infrastructure Pending**: `T-01` (email/phone OTP, JWT refresh rotation, and session revocation verified; mandatory TOTP/MFA for administrator logins not yet implemented), `T-12` (API key/secret redaction in error logs verified; scheduled MongoDB Atlas backup restore drills and live owner alerting pipeline require production ops provisioning).
+
+
+---
+
+## Complete Marketplace Enhancement (Phases 1–5) — Verified Test Report
+
+Executed after final code edits on `SellerPortal.jsx`, `admin.py`, `seller.py`, `delivery_admin.py`, `i18n.js`, and supporting components:
+
+- **Backend Automated Suite (`cd backend && ./env/bin/python -m pytest -q`)**:
+  - Result: **142 passed, 0 failed** (4 dependency deprecation warnings; mocked MongoDB `_FakeDB` / `_Phase3DB` / `_Phase4DB` used for isolated API integration tests, no live MongoDB/Razorpay network calls).
+  - Phase-specific marketplace test suites passing inside total:
+    - `tests/test_marketplace_phase1_cart_security.py`
+    - `tests/test_marketplace_phase2_discovery_pdp.py`
+    - `tests/test_marketplace_phase3_checkout_orders_reviews.py`
+    - `tests/test_marketplace_phase4_seller_admin.py`
+- **Frontend Automated Suite (`cd frontend && npx vitest run --silent`)**:
+  - Result: **40 test files passed (40), 195 tests passed (195)**.
+  - Phase-specific marketplace suites passing inside total:
+    - `src/__tests__/MarketplacePhase1Cart.test.jsx`
+    - `src/__tests__/MarketplacePhase2DiscoveryPDP.test.jsx`
+    - `src/__tests__/MarketplacePhase3CheckoutOrders.test.jsx`
+    - `src/__tests__/MarketplacePhase4SellerAdmin.test.jsx`
+    - `src/__tests__/MarketplaceProductModal.test.jsx`
+    - `src/__tests__/AdminCompleteSuite.test.jsx`
+    - `src/__tests__/SidebarNavigationAudit.test.jsx`
+- **Lint (`cd frontend && npx oxlint ...`)**:
+  - New Marketplace, Seller Portal, and Admin Governance modules (11 files): **0 warnings, 0 errors**.
+  - Full frontend (`npm run lint`, earlier verified on same files): **0 errors**.
+- **Production Build & SEO Verification (`cd frontend && npm run build`)**:
+  - Result: **Passed** (built in 519ms, synced to root `dist/`, `[SEO AUDIT PASSED]` across 77 pre-rendered public routes, `sitemap.xml`, `robots.txt`, and `404.html`).
+
+### External Production Dependencies (Not Exercised Live Offline)
+- Live **MongoDB Atlas** persistence & **Razorpay** (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`), **Cloudinary** uploads (`CLOUDINARY_*`), and **Render/Vercel** deployment remain external production environment configurations (live network/payment transactions were intentionally not triggered).

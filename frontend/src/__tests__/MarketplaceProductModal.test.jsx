@@ -335,10 +335,10 @@ describe('Marketplace Product Details Modal & SafeProductImage', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Lemon Plant (Kagzi)')).toBeTruthy();
+      expect(screen.getByLabelText('Quick view Lemon Plant (Kagzi)')).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByText('Lemon Plant (Kagzi)'));
+    fireEvent.click(screen.getByLabelText('Quick view Lemon Plant (Kagzi)'));
 
     await waitFor(() => {
       expect(screen.getByTestId('modal-total-price')).toBeTruthy();

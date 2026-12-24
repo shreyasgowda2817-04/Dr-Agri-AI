@@ -41,6 +41,7 @@ async def record_admin_audit(
     details: Optional[Dict[str, Any]] = None,
 ):
     """Persists an immutable admin audit trail record in MongoDB."""
+    now_utc = datetime.now(timezone.utc)
     doc = {
         "id": str(uuid.uuid4()),
         "admin_id": str(getattr(current_admin, "id", "")),
@@ -50,7 +51,8 @@ async def record_admin_audit(
         "target_type": target_type,
         "target_id": str(target_id),
         "details": details or {},
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "created_at": now_utc,
+        "timestamp": now_utc.isoformat(),
     }
     res = db["audit_logs"].insert_one(doc)
     if inspect.isawaitable(res):
@@ -74,6 +76,9 @@ def _normalize_role_value(raw_role: Any) -> str:
         "DELIVERY_PARTNER": UserRole.DELIVERY_PARTNER.value,
         "WAREHOUSE_MANAGER": UserRole.WAREHOUSE_MANAGER.value,
         "NURSERY_MANAGER": UserRole.NURSERY_MANAGER.value,
+        "SELLER": UserRole.SELLER.value,
+        "VENDOR": UserRole.SELLER.value,
+        "SUPPLIER": UserRole.SELLER.value,
         "ADVERTISER": UserRole.ADVERTISER.value,
     }
     return aliases.get(role_str, role_str)
@@ -411,25 +416,53 @@ async def delete_user(
 class ProductCreate(BaseModel):
     name: str
     category: str
+    brand: Optional[str] = None
+    sku: Optional[str] = None
+    pack_size: Optional[str] = None
+    unit: Optional[str] = None
     description: Optional[str] = None
     price: float
+    mrp: Optional[float] = None
+    original_price: Optional[float] = None
+    gst_rate: Optional[float] = None
     dosage_per_acre: Optional[str] = None
+    usage_instructions: Optional[str] = None
+    safety_precautions: Optional[str] = None
+    return_policy_days: Optional[int] = None
     is_organic: bool = False
     image_url: Optional[str] = None
+    images: List[str] = []
+    target_crops: List[str] = []
+    target_diseases: List[str] = []
     stock_quantity: int = 100
     discount_percentage: float = 0.0
+    moderation_status: str = "approved"
 
 
 class ProductUpdate(BaseModel):
     name: Optional[str] = None
     category: Optional[str] = None
+    brand: Optional[str] = None
+    sku: Optional[str] = None
+    pack_size: Optional[str] = None
+    unit: Optional[str] = None
     description: Optional[str] = None
     price: Optional[float] = None
+    mrp: Optional[float] = None
+    original_price: Optional[float] = None
+    gst_rate: Optional[float] = None
     dosage_per_acre: Optional[str] = None
+    usage_instructions: Optional[str] = None
+    safety_precautions: Optional[str] = None
+    return_policy_days: Optional[int] = None
     is_organic: Optional[bool] = None
     image_url: Optional[str] = None
+    images: Optional[List[str]] = None
+    target_crops: Optional[List[str]] = None
+    target_diseases: Optional[List[str]] = None
     stock_quantity: Optional[int] = None
     discount_percentage: Optional[float] = None
+    moderation_status: Optional[str] = None
 
 
 class BulkActionRequest(BaseModel):
@@ -480,7 +513,8 @@ async def create_product(
     db=Depends(get_mongo_db),
 ):
     """Admin creates a new product in the marketplace."""
-    new_product = MongoProduct(**product.model_dump())
+    clean_payload = {k: v for k, v in product.model_dump().items() if v is not None}
+    new_product = MongoProduct(**clean_payload)
     prod_dict = new_product.model_dump()
     await db["products"].insert_one(prod_dict)
     await record_admin_audit(
@@ -972,18 +1006,35 @@ async def update_admin_order_status(
         {"$set": {"status": new_status, "updated_at": now.isoformat()}},
     )
     shipment_status_map = {
-        "processing": "Processing",
-        "shipped": "In Transit",
-        "delivered": "Delivered",
-        "completed": "Completed",
-        "cancelled": "Cancelled",
+        "pending": ("Order Placed", "Pending"),
+        "processing": ("Processing", "Processing"),
+        "shipped": ("Out for Delivery", "In Transit"),
+        "delivered": ("Delivered", "Delivered"),
+        "completed": ("Delivered", "Completed"),
+        "cancelled": ("Cancelled", "Cancelled"),
     }
     if new_status in shipment_status_map:
+        del_status, ship_legacy_status = shipment_status_map[new_status]
+        await db["orders"].update_one(
+            {"order_ref": order_ref},
+            {"$set": {"delivery_status": del_status, "updated_at": now.isoformat()}},
+        )
         try:
             await db["shipments"].update_one(
                 {"order_id": order.get("id")},
-                {"$set": {"status": shipment_status_map[new_status], "updated_at": now}},
+                {"$set": {"delivery_status": del_status, "status": ship_legacy_status, "updated_at": now}},
             )
+            await db["delivery_status_history"].insert_one({
+                "id": str(uuid.uuid4()),
+                "order_id": str(order.get("id") or order_ref),
+                "order_ref": order_ref,
+                "from_status": str(order.get("delivery_status") or prev_status or "Order Placed"),
+                "to_status": del_status,
+                "actor_id": str(current_admin.id),
+                "actor_role": _normalize_role_value(current_admin.role),
+                "reason": "Admin order status update",
+                "timestamp": now,
+            })
         except Exception:
             pass
 
@@ -1973,3 +2024,488 @@ async def get_admin_feedback(
 
     items.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
     return items
+
+
+# ─── Marketplace Governance: Sellers, Moderation, Coupons, Reviews, Payouts ──
+
+class SellerVerifyPayload(BaseModel):
+    verification_status: str  # approved | rejected | suspended
+    commission_rate_pct: Optional[float] = Field(default=None, ge=0.0, le=50.0)
+    rejection_reason: Optional[str] = Field(default=None, max_length=400)
+
+
+class ProductModerationPayload(BaseModel):
+    moderation_status: str  # approved | rejected | pending
+    rejection_reason: Optional[str] = Field(default=None, max_length=400)
+
+
+class CouponPayload(BaseModel):
+    code: str = Field(..., min_length=3, max_length=32)
+    discount_type: str = "percent"  # percent | flat
+    discount_value: float = Field(..., gt=0)
+    min_order_amount: float = Field(default=0.0, ge=0.0)
+    max_discount_amount: Optional[float] = Field(default=None, ge=0.0)
+    usage_limit: int = Field(default=0, ge=0)
+    expires_at: Optional[str] = None
+    is_active: bool = True
+    description: Optional[str] = None
+
+
+class ReviewModerationPayload(BaseModel):
+    status: str  # approved | hidden | removed
+    notes: Optional[str] = None
+
+
+class SellerSettlePayload(BaseModel):
+    amount_inr: float = Field(..., gt=0)
+    payout_ref: Optional[str] = None
+    notes: Optional[str] = None
+
+
+@router.get("/sellers")
+async def list_admin_sellers(
+    status: str = Query(default="all"),
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    query: Dict[str, Any] = {}
+    if status != "all":
+        query["verification_status"] = status.strip().lower()
+    profiles = await _safe_find_list(db["seller_profiles"], query, limit=500)
+    results = []
+    for p in profiles:
+        doc = {k: (str(v) if k == "_id" else v) for k, v in p.items()}
+        doc.pop("bank_account_number", None)
+        results.append(doc)
+    results.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+    return results
+
+
+@router.patch("/sellers/{seller_id}/verify")
+async def verify_admin_seller(
+    seller_id: str,
+    payload: SellerVerifyPayload,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    next_status = payload.verification_status.strip().lower()
+    if next_status not in {"approved", "rejected", "suspended", "pending"}:
+        raise HTTPException(status_code=400, detail="verification_status must be approved, rejected, suspended, or pending")
+
+    prof = await db["seller_profiles"].find_one({"$or": [{"user_id": seller_id}, {"id": seller_id}]})
+    if not prof:
+        raise HTTPException(status_code=404, detail="Seller profile not found")
+
+    now_dt = datetime.now(timezone.utc)
+    updates: Dict[str, Any] = {
+        "verification_status": next_status,
+        "rejection_reason": payload.rejection_reason if next_status in {"rejected", "suspended"} else None,
+        "reviewed_by": str(current_admin.id),
+        "reviewed_at": now_dt,
+        "updated_at": now_dt,
+    }
+    if payload.commission_rate_pct is not None:
+        updates["commission_rate_pct"] = float(payload.commission_rate_pct)
+
+    await db["seller_profiles"].update_one({"_id": prof["_id"]}, {"$set": updates})
+    target_uid = str(prof.get("user_id") or seller_id)
+    if next_status == "approved":
+        user_doc = await _find_doc_by_id(db["users"], target_uid)
+        if user_doc and _normalize_role_value(user_doc.get("role")) not in {"ADMIN", "SUPER_ADMIN", "NURSERY_MANAGER"}:
+            user_filter = {"_id": user_doc["_id"]} if "_id" in user_doc else {"id": target_uid}
+            await db["users"].update_one(user_filter, {"$set": {"role": UserRole.SELLER.value}})
+
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="VERIFY_SELLER",
+        target_type="seller_profile",
+        target_id=target_uid,
+        details={"verification_status": next_status, "commission_rate_pct": updates.get("commission_rate_pct")},
+    )
+    try:
+        from app.services.notification_service import send_notification
+        await send_notification(
+            db,
+            target_uid,
+            category="marketplace",
+            title_key="seller.verification.title",
+            body_key="seller.verification.body",
+            params={"status": next_status, "business": prof.get("business_name") or "Seller Store"},
+            priority="high",
+            entity_id=target_uid,
+            entity_type="seller_profile",
+            action_url="/seller",
+            dedup_key=f"seller_verify:{target_uid}:{next_status}",
+        )
+    except Exception:
+        pass
+    return {"user_id": target_uid, "verification_status": next_status}
+
+
+@router.get("/products/moderation")
+async def list_products_for_moderation(
+    moderation_status: str = Query(default="pending"),
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    query: Dict[str, Any] = {}
+    if moderation_status != "all":
+        query["moderation_status"] = moderation_status.strip().lower()
+    docs = await _safe_find_list(db["products"], query, limit=500)
+    out = []
+    for d in docs:
+        row = {k: (str(v) if k == "_id" else v) for k, v in d.items()}
+        row["id"] = str(row.get("id") or row.get("product_id") or row.get("_id") or "")
+        out.append(row)
+    out.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+    return out
+
+
+@router.patch("/products/{product_id}/moderate")
+async def moderate_admin_product(
+    product_id: str,
+    payload: ProductModerationPayload,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    status_val = payload.moderation_status.strip().lower()
+    if status_val not in {"approved", "rejected", "pending"}:
+        raise HTTPException(status_code=400, detail="moderation_status must be approved, rejected, or pending")
+
+    prod = await _find_doc_by_id(db["products"], product_id)
+    if not prod:
+        prod = await db["products"].find_one({"product_id": product_id})
+    if not prod:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    now_dt = datetime.now(timezone.utc)
+    updates = {
+        "moderation_status": status_val,
+        "rejection_reason": payload.rejection_reason if status_val == "rejected" else None,
+        "is_active": status_val == "approved",
+        "moderated_by": str(current_admin.id),
+        "moderated_at": now_dt,
+        "updated_at": now_dt,
+    }
+    await db["products"].update_one({"_id": prod["_id"]}, {"$set": updates})
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="MODERATE_PRODUCT",
+        target_type="product",
+        target_id=str(prod.get("id") or product_id),
+        details={"name": prod.get("name"), "moderation_status": status_val, "reason": payload.rejection_reason},
+    )
+    seller_uid = prod.get("seller_id")
+    if seller_uid:
+        try:
+            from app.services.notification_service import send_notification
+            await send_notification(
+                db,
+                str(seller_uid),
+                category="marketplace",
+                title_key="seller.product_moderated.title",
+                body_key="seller.product_moderated.body",
+                params={"product": prod.get("name") or "Product", "status": status_val},
+                priority="high" if status_val == "rejected" else "normal",
+                entity_id=str(prod.get("id") or product_id),
+                entity_type="product",
+                action_url="/seller/products",
+                dedup_key=f"prod_mod:{product_id}:{status_val}:{now_dt.isoformat()}",
+            )
+        except Exception:
+            pass
+    return {"id": str(prod.get("id") or product_id), "moderation_status": status_val, "is_active": status_val == "approved"}
+
+
+@router.get("/coupons")
+async def list_admin_coupons(
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    docs = await _safe_find_list(db["coupons"], limit=300)
+    out = [{k: (str(v) if k == "_id" else v) for k, v in d.items()} for d in docs]
+    out.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+    return out
+
+
+@router.post("/coupons", status_code=201)
+async def create_admin_coupon(
+    payload: CouponPayload,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    code_clean = payload.code.strip().upper()
+    existing = await db["coupons"].find_one({"code": code_clean})
+    if existing:
+        raise HTTPException(status_code=400, detail=f"Coupon '{code_clean}' already exists.")
+    if payload.discount_type not in {"percent", "flat"}:
+        raise HTTPException(status_code=400, detail="discount_type must be percent or flat")
+    if payload.discount_type == "percent" and payload.discount_value > 90:
+        raise HTTPException(status_code=400, detail="Percentage discount cannot exceed 90%")
+
+    now_dt = datetime.now(timezone.utc)
+    doc = {
+        "id": str(uuid.uuid4()),
+        "code": code_clean,
+        "discount_type": payload.discount_type,
+        "discount_value": float(payload.discount_value),
+        "min_order_amount": float(payload.min_order_amount),
+        "max_discount_amount": float(payload.max_discount_amount) if payload.max_discount_amount is not None else None,
+        "usage_limit": int(payload.usage_limit),
+        "used_count": 0,
+        "expires_at": payload.expires_at,
+        "is_active": bool(payload.is_active),
+        "description": payload.description,
+        "created_by": str(current_admin.id),
+        "created_at": now_dt,
+    }
+    await db["coupons"].insert_one(doc)
+    await record_admin_audit(db, current_admin, "CREATE_COUPON", "coupon", doc["id"], {"code": code_clean})
+    doc.pop("_id", None)
+    return doc
+
+
+@router.put("/coupons/{coupon_id}")
+async def update_admin_coupon(
+    coupon_id: str,
+    payload: CouponPayload,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    existing = await db["coupons"].find_one({"$or": [{"id": coupon_id}, {"code": coupon_id.upper()}]})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Coupon not found")
+    updates = payload.model_dump()
+    updates["code"] = payload.code.strip().upper()
+    updates["updated_at"] = datetime.now(timezone.utc)
+    await db["coupons"].update_one({"_id": existing["_id"]}, {"$set": updates})
+    await record_admin_audit(db, current_admin, "UPDATE_COUPON", "coupon", coupon_id, {"code": updates["code"], "is_active": updates["is_active"]})
+    return {"id": existing.get("id") or coupon_id, **updates}
+
+
+@router.delete("/coupons/{coupon_id}")
+async def delete_admin_coupon(
+    coupon_id: str,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    res = await db["coupons"].delete_one({"$or": [{"id": coupon_id}, {"code": coupon_id.upper()}]})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Coupon not found")
+    await record_admin_audit(db, current_admin, "DELETE_COUPON", "coupon", coupon_id, {})
+    return {"message": "Coupon deleted", "id": coupon_id}
+
+
+@router.get("/reviews/reports")
+async def list_admin_review_reports(
+    filter_by: str = Query(default="all"),
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    docs = await _safe_find_list(db["reviews"], limit=500)
+    rep_docs = await _safe_find_list(db["review_reports"], limit=1000)
+    reports_by_review: Dict[str, List[Dict[str, Any]]] = {}
+    for rp in rep_docs:
+        rid = str(rp.get("review_id") or "")
+        if rid:
+            reports_by_review.setdefault(rid, []).append({k: (str(v) if k == "_id" else v) for k, v in rp.items()})
+
+    out = []
+    for d in docs:
+        row = {k: (str(v) if k == "_id" else v) for k, v in d.items()}
+        rid = str(row.get("id") or row.get("_id") or "")
+        row["id"] = rid
+        reports = reports_by_review.get(rid, []) or (row.get("reports") or [])
+        row["reports"] = reports
+        row["report_count"] = len(reports)
+        cur_mod = str(row.get("moderation_status") or row.get("status") or "published").lower()
+        row["moderation_status"] = cur_mod
+        row["status"] = "approved" if cur_mod in {"published", "approved"} else cur_mod
+        if filter_by == "reported" and len(reports) == 0:
+            continue
+        if filter_by in {"approved", "published", "hidden", "removed"}:
+            target = "approved" if filter_by in {"approved", "published"} else filter_by
+            if row["status"] != target:
+                continue
+        out.append(row)
+    out.sort(key=lambda r: (r.get("report_count", 0), str(r.get("created_at") or "")), reverse=True)
+    return out
+
+
+@router.patch("/reviews/{review_id}/moderate")
+async def moderate_admin_review(
+    review_id: str,
+    payload: ReviewModerationPayload,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    status_val = payload.status.strip().lower()
+    if status_val not in {"approved", "published", "hidden", "removed"}:
+        raise HTTPException(status_code=400, detail="status must be approved, hidden, or removed")
+    mod_status = "published" if status_val in {"approved", "published"} else status_val
+
+    rev = await _find_doc_by_id(db["reviews"], review_id)
+    if not rev:
+        raise HTTPException(status_code=404, detail="Review not found")
+    now_dt = datetime.now(timezone.utc)
+    await db["reviews"].update_one(
+        {"_id": rev["_id"]},
+        {"$set": {
+            "moderation_status": mod_status,
+            "status": status_val,
+            "moderation_notes": payload.notes,
+            "moderated_by": str(current_admin.id),
+            "moderated_at": now_dt,
+        }},
+    )
+    pid = str(rev.get("product_id") or "")
+    if pid:
+        active_revs = await _safe_find_list(db["reviews"], {"product_id": pid}, limit=1000)
+        visible = [
+            r for r in active_revs
+            if str(r.get("moderation_status") or r.get("status") or "published").lower() not in {"hidden", "removed"}
+        ]
+        avg_r = round(sum(float(r.get("rating") or 0) for r in visible) / len(visible), 2) if visible else 0.0
+        await db["products"].update_one(
+            {"$or": [{"id": pid}, {"product_id": pid}]},
+            {"$set": {"average_rating": avg_r, "rating": avg_r, "review_count": len(visible)}},
+        )
+    await record_admin_audit(db, current_admin, "MODERATE_REVIEW", "product_review", review_id, {"status": status_val, "notes": payload.notes})
+    return {"id": review_id, "status": status_val, "moderation_status": mod_status}
+
+
+@router.get("/payouts")
+async def list_admin_seller_payouts(
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    profiles = await _safe_find_list(db["seller_profiles"], limit=500)
+    products = await _safe_find_list(db["products"], limit=2000)
+    prod_seller: Dict[str, str] = {}
+    for p in products:
+        if p.get("seller_id"):
+            for k in (p.get("id"), p.get("product_id")):
+                if k:
+                    prod_seller[str(k)] = str(p["seller_id"])
+
+    orders = await _safe_find_list(db["orders"], limit=2000)
+    payouts = await _safe_find_list(db["seller_payouts"], limit=1000)
+    gross_by_seller: Dict[str, float] = {}
+    order_count_by_seller: Dict[str, int] = {}
+    for o in orders:
+        st = str(o.get("status") or "").lower()
+        dst = str(o.get("delivery_status") or "").lower()
+        if st in {"cancelled", "failed", "refunded"} or dst in {"cancelled", "returned"}:
+            continue
+        matched_sellers = set()
+        for it in o.get("items") or []:
+            pid = str(it.get("product_id") or it.get("id") or "")
+            sid = str(it.get("seller_id") or prod_seller.get(pid) or "")
+            if not sid:
+                continue
+            line_amt = float(it.get("price") or 0) * int(it.get("quantity") or 1)
+            gross_by_seller[sid] = round(gross_by_seller.get(sid, 0.0) + line_amt, 2)
+            matched_sellers.add(sid)
+        for sid in matched_sellers:
+            order_count_by_seller[sid] = order_count_by_seller.get(sid, 0) + 1
+
+    settled_by_seller: Dict[str, float] = {}
+    for py in payouts:
+        sid = str(py.get("seller_id") or "")
+        if sid and str(py.get("status") or "settled") == "settled":
+            amt = float(py.get("amount_inr") if py.get("amount_inr") is not None else (py.get("amount") or 0.0))
+            settled_by_seller[sid] = round(settled_by_seller.get(sid, 0.0) + amt, 2)
+
+    summaries = []
+    seen_ids = set()
+    for prof in profiles:
+        sid = str(prof.get("user_id") or "")
+        if not sid:
+            continue
+        seen_ids.add(sid)
+        comm_pct = float(prof.get("commission_rate_pct") or 8.0)
+        gross = gross_by_seller.get(sid, 0.0)
+        commission = round(gross * (comm_pct / 100.0), 2)
+        net = round(max(0.0, gross - commission), 2)
+        settled = settled_by_seller.get(sid, 0.0)
+        pending = round(max(0.0, net - settled), 2)
+        summaries.append({
+            "seller_id": sid,
+            "business_name": prof.get("business_name") or prof.get("owner_name") or "Seller",
+            "owner_email": prof.get("owner_email"),
+            "verification_status": prof.get("verification_status"),
+            "commission_rate_pct": comm_pct,
+            "orders_count": order_count_by_seller.get(sid, 0),
+            "gross_sales_inr": gross,
+            "commission_inr": commission,
+            "net_payable_inr": net,
+            "settled_inr": settled,
+            "pending_payout_inr": pending,
+        })
+
+    for sid, gross in gross_by_seller.items():
+        if sid in seen_ids:
+            continue
+        comm = round(gross * 0.08, 2)
+        net = round(max(0.0, gross - comm), 2)
+        settled = settled_by_seller.get(sid, 0.0)
+        summaries.append({
+            "seller_id": sid,
+            "business_name": f"Seller {sid[:8]}",
+            "verification_status": "unknown",
+            "commission_rate_pct": 8.0,
+            "orders_count": order_count_by_seller.get(sid, 0),
+            "gross_sales_inr": gross,
+            "commission_inr": comm,
+            "net_payable_inr": net,
+            "settled_inr": settled,
+            "pending_payout_inr": round(max(0.0, net - settled), 2),
+        })
+
+    clean_payouts = [{k: (str(v) if k == "_id" else v) for k, v in p.items()} for p in payouts]
+    clean_payouts.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+    return {"summaries": summaries, "payouts": clean_payouts}
+
+
+@router.post("/payouts/{seller_id}/settle", status_code=201)
+async def settle_admin_seller_payout(
+    seller_id: str,
+    payload: SellerSettlePayload,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    now_dt = datetime.now(timezone.utc)
+    doc = {
+        "id": str(uuid.uuid4()),
+        "seller_id": seller_id,
+        "amount": round(float(payload.amount_inr), 2),
+        "amount_inr": round(float(payload.amount_inr), 2),
+        "payout_ref": payload.payout_ref or f"SET-{uuid.uuid4().hex[:8].upper()}",
+        "notes": payload.notes,
+        "status": "settled",
+        "settled_by": str(current_admin.id),
+        "created_at": now_dt,
+    }
+    await db["seller_payouts"].insert_one(doc)
+    await record_admin_audit(db, current_admin, "SETTLE_SELLER_PAYOUT", "seller_payout", doc["id"], {"seller_id": seller_id, "amount_inr": doc["amount_inr"], "payout_ref": doc["payout_ref"]})
+    try:
+        from app.services.notification_service import send_notification
+        await send_notification(
+            db,
+            seller_id,
+            category="marketplace",
+            title_key="seller.payout_settled.title",
+            body_key="seller.payout_settled.body",
+            params={"amount": doc["amount_inr"], "ref": doc["payout_ref"]},
+            priority="normal",
+            entity_id=doc["id"],
+            entity_type="seller_payout",
+            action_url="/seller/payouts",
+            dedup_key=f"seller_payout:{doc['id']}",
+        )
+    except Exception:
+        pass
+    doc.pop("_id", None)
+    return doc

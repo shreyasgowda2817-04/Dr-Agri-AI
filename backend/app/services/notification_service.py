@@ -408,6 +408,56 @@ NOTIFICATION_TEMPLATES: Dict[str, Dict[str, str]] = {
     },
     "generic.title": {"en": "{title}", "kn": "{title}", "hi": "{title}"},
     "generic.body": {"en": "{message}", "kn": "{message}", "hi": "{message}"},
+    "admin.seller.apply.title": {
+        "en": "New Seller KYC Application",
+        "kn": "ಹೊಸ ಮಾರಾಟಗಾರರ ಕೆವೈಸಿ ಅರ್ಜಿ",
+        "hi": "नया विक्रेता केवाईसी आवेदन",
+    },
+    "admin.seller.apply.body": {
+        "en": "{business} ({user}) applied for verified seller verification.",
+        "kn": "{business} ({user}) ಪರಿಶೀಲಿತ ಮಾರಾಟಗಾರರ ಅನುಮೋದನೆಗೆ ಅರ್ಜಿ ಸಲ್ಲಿಸಿದ್ದಾರೆ.",
+        "hi": "{business} ({user}) ने सत्यापित विक्रेता अनुमोदन के लिए आवेदन किया है।",
+    },
+    "admin.product.moderate.title": {
+        "en": "Product Pending Moderation",
+        "kn": "ಉತ್ಪನ್ನ ಅನುಮೋದನೆಗೆ ಬಾಕಿಯಿದೆ",
+        "hi": "उत्पाद समीक्षा के लिए लंबित",
+    },
+    "admin.product.moderate.body": {
+        "en": "{product} by {seller} requires admin approval before going live.",
+        "kn": "{seller} ರವರ {product} ಪ್ರಕಟಗೊಳ್ಳುವ ಮೊದಲು ಅನುಮೋದನೆ ಅಗತ್ಯವಿದೆ.",
+        "hi": "{seller} द्वारा सूचीबद्ध {product} को लाइव होने से पहले अनुमोदन चाहिए।",
+    },
+    "seller.verification.title": {
+        "en": "Seller Account Status: {status}",
+        "kn": "ಮಾರಾಟಗಾರರ ಖಾತೆ ಸ್ಥಿತಿ: {status}",
+        "hi": "विक्रेता खाता स्थिति: {status}",
+    },
+    "seller.verification.body": {
+        "en": "Your seller verification for {business} is now {status}.",
+        "kn": "{business} ಗಾಗಿ ನಿಮ್ಮ ಮಾರಾಟಗಾರರ ಪರಿಶೀಲನೆ ಈಗ {status} ಆಗಿದೆ.",
+        "hi": "{business} के लिए आपका विक्रेता सत्यापन अब {status} है।",
+    },
+    "seller.product_moderated.title": {
+        "en": "Listing Review: {status}",
+        "kn": "ಉತ್ಪನ್ನ ಪರಿಶೀಲನೆ: {status}",
+        "hi": "उत्पाद समीक्षा: {status}",
+    },
+    "seller.product_moderated.body": {
+        "en": "Your product listing '{product}' has been marked {status}.",
+        "kn": "ನಿಮ್ಮ ಉತ್ಪನ್ನ '{product}' ಅನ್ನು {status} ಎಂದು ಗುರುತಿಸಲಾಗಿದೆ.",
+        "hi": "आपकी उत्पाद सूची '{product}' को {status} चिह्नित किया गया है।",
+    },
+    "seller.payout_settled.title": {
+        "en": "Settlement Payout Completed",
+        "kn": "ಮಾರಾಟಗಾರರ ಪಾವತಿ ಪೂರ್ಣಗೊಂಡಿದೆ",
+        "hi": "विक्रेता भुगतान पूरा हुआ",
+    },
+    "seller.payout_settled.body": {
+        "en": "Payout of ₹{amount} processed (Ref: {ref}).",
+        "kn": "₹{amount} ಪಾವತಿ ಪ್ರಕ್ರಿಯೆಗೊಂಡಿದೆ (Ref: {ref}).",
+        "hi": "₹{amount} का भुगतान संसाधित हुआ (Ref: {ref})।",
+    },
 }
 
 

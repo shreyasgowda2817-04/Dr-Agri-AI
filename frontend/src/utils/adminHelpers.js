@@ -14,6 +14,7 @@ export const ADMIN_NAV_GROUPS = [
     items: [
       { id: 'farmers', label: 'Farmers', route: '/admin/farmers', description: 'Registered farmer accounts, plot activity, and account controls' },
       { id: 'experts', label: 'Experts', route: '/admin/experts', description: 'Verify agronomy experts, manage qualifications, and review activity' },
+      { id: 'sellers', label: 'Sellers', route: '/admin/sellers', description: 'Verify seller KYC, GSTIN/licences, commission rates, and vendor accounts' },
       { id: 'organizations', label: 'FPOs', route: '/admin/organizations', description: 'Farmer Producer Organizations and wholesale institutional partners' },
     ],
   },
@@ -23,6 +24,8 @@ export const ADMIN_NAV_GROUPS = [
     iconKey: 'marketplace',
     items: [
       { id: 'products', label: 'Products', route: '/admin/products', description: 'Manage agricultural catalog, pricing, discounts, and bulk uploads' },
+      { id: 'moderation', label: 'Product Moderation', route: '/admin/moderation', description: 'Review and approve or reject seller-submitted product listings' },
+      { id: 'coupons', label: 'Coupons & Promos', route: '/admin/coupons', description: 'Create, manage, and toggle discount coupon codes for checkout' },
       { id: 'categories', label: 'Categories', route: '/admin/categories', description: 'Catalog distribution and stock coverage across product categories' },
       { id: 'inventory', label: 'Inventory', route: '/admin/inventory', description: 'Track stock thresholds, warehouse movements, and low-stock alerts' },
     ],
@@ -71,6 +74,7 @@ export const ADMIN_NAV_GROUPS = [
     iconKey: 'revenue',
     items: [
       { id: 'subscriptions', label: 'Subscriptions', route: '/admin/subscriptions', description: 'Manage Pro memberships, renewals, and subscription status updates' },
+      { id: 'settlements', label: 'Seller Payouts', route: '/admin/settlements', description: 'Track marketplace commissions, gross sales, and settle seller payouts' },
       { id: 'ads', label: 'Advertisements', route: '/admin/ads', description: 'Moderate sponsored partner campaigns, budgets, and placement metrics' },
     ],
   },
@@ -80,6 +84,7 @@ export const ADMIN_NAV_GROUPS = [
     iconKey: 'support',
     items: [
       { id: 'tickets', label: 'Support Tickets', route: '/admin/tickets', description: 'Resolve farmer, expert, and delivery partner support requests' },
+      { id: 'reviews', label: 'Reviews & Reports', route: '/admin/reviews', description: 'Moderate reported customer reviews and maintain verified rating integrity' },
       { id: 'feedback', label: 'Feedback', route: '/admin/feedback', description: 'Review real farmer AI scan helpfulness and consultation ratings' },
     ],
   },

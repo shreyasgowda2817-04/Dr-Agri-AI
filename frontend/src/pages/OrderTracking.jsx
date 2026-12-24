@@ -135,7 +135,7 @@ const OrderTracking = () => {
         <AlertTriangle size={32} className="mx-auto text-rose-500 mb-3" />
         <h2 className="text-xl font-bold text-gray-900 mb-2">Tracking Not Found</h2>
         <p className="text-sm text-gray-500 mb-6">{error}</p>
-        <Link to="/marketplace?tab=orders" className="inline-flex items-center gap-2 bg-[#047857] text-white px-5 py-2.5 rounded-xl text-sm font-semibold">
+        <Link to="/marketplace/orders" className="inline-flex items-center gap-2 bg-[#047857] text-white px-5 py-2.5 rounded-xl text-sm font-semibold">
           <ArrowLeft size={16} /> Back to My Orders
         </Link>
       </div>
@@ -155,7 +155,7 @@ const OrderTracking = () => {
     <div className="max-w-5xl mx-auto pb-12 px-4 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <Link to="/marketplace?tab=orders" className="p-2 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full text-gray-600 dark:text-slate-300 transition">
+          <Link to="/marketplace/orders" className="p-2 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full text-gray-600 dark:text-slate-300 transition">
             <ArrowLeft size={20} />
           </Link>
           <div>

@@ -15,6 +15,7 @@ class UserRole(str, enum.Enum):
     WAREHOUSE_MANAGER = "WAREHOUSE_MANAGER"
     ADVERTISER = "ADVERTISER"
     NURSERY_MANAGER = "NURSERY_MANAGER"
+    SELLER = "SELLER"
     SUPER_ADMIN = "SUPER_ADMIN"
 
 class MongoUser(BaseModel):
@@ -36,6 +37,8 @@ class MongoUser(BaseModel):
                 return UserRole.ADMIN
             if v_upper in ["SUPER_ADMIN", "SUPERADMIN"]:
                 return UserRole.SUPER_ADMIN
+            if v_upper in ["SELLER", "VENDOR", "SUPPLIER"]:
+                return UserRole.SELLER
             if v_upper in ["FARMER", "USER"]:
                 return UserRole.FARMER
             try:
@@ -144,7 +147,17 @@ class MongoCrop(BaseModel):
 class MongoCoupon(BaseModel):
     id: str = Field(default_factory=generate_uuid)
     code: str
-    discount_percentage: float
+    discount_percentage: float = 0.0
+    discount_type: str = "percentage"  # percentage | flat
+    discount_value: Optional[float] = None
+    min_order_amount: float = 0.0
+    max_discount_cap: Optional[float] = None
+    valid_from: Optional[datetime] = None
+    valid_until: Optional[datetime] = None
+    per_user_limit: Optional[int] = None
+    applicable_categories: List[str] = []
+    first_order_only: bool = False
+    description: Optional[str] = None
     is_active: bool = True
     max_uses: Optional[int] = None
     uses_count: int = 0
@@ -157,12 +170,17 @@ class MongoOrder(BaseModel):
     items: List[Dict[str, Any]]
     subtotal: float = 0.0
     discount_applied: float = 0.0
+    delivery_fee: float = 0.0
+    gst_total: float = 0.0
     total_amount: float
+    coupon_code: Optional[str] = None
     payment_method: str = "card"
     status: str = "completed"
     razorpay_order_id: Optional[str] = None
     razorpay_payment_id: Optional[str] = None
     shipping_address: Optional[str] = None
+    idempotency_key: Optional[str] = None
+    invoice_number: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class MongoShipment(BaseModel):
@@ -197,18 +215,42 @@ class MongoProduct(BaseModel):
     id: str = Field(default_factory=generate_uuid)
     name: str
     category: str
+    brand: Optional[str] = None
+    sku: Optional[str] = None
+    pack_size: Optional[str] = None
+    unit: Optional[str] = None
     description: Optional[str] = None
     price: float
+    mrp: Optional[float] = None
+    original_price: Optional[float] = None
+    gst_rate: float = 5.0
+    hsn_code: Optional[str] = None
     target_diseases: Optional[List[str]] = None
     target_crops: Optional[List[str]] = None
     dosage_per_acre: Optional[str] = None
+    usage_instructions: Optional[str] = None
+    safety_precautions: Optional[str] = None
+    return_policy_days: int = 7
     is_organic: bool = False
+    is_featured: bool = False
+    offer_tag: Optional[str] = None
     seller_id: Optional[str] = None
+    seller_name: Optional[str] = None
     image_url: Optional[str] = None
+    images: List[str] = []
+    variants: List[Dict[str, Any]] = []
+    specifications: List[Dict[str, str]] = []
+    tier_pricing: List[Dict[str, Any]] = []
     stock_quantity: int = 100
+    reserved_quantity: int = 0
     discount_percentage: float = 0.0
     average_rating: float = 0.0
     review_count: int = 0
+    batch_number: Optional[str] = None
+    expiry_date: Optional[str] = None
+    moderation_status: str = "approved"
+    rejection_reason: Optional[str] = None
+    is_active: bool = True
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class MongoWarehouse(BaseModel):
@@ -243,10 +285,15 @@ class MongoNurseryBatch(BaseModel):
 class MongoWarehouseItem(BaseModel):
     id: str = Field(default_factory=generate_uuid)
     user_id: str
+    product_id: Optional[str] = None
+    seller_id: Optional[str] = None
     product_name: str
     category: str
     sku: Optional[str] = None
+    batch_number: Optional[str] = None
+    expiry_date: Optional[str] = None
     current_stock: int = 0
+    reserved_stock: int = 0
     reorder_threshold: int = 10
     price_per_unit: Optional[float] = None
     warehouse_zone: str = "Zone A"

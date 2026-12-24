@@ -46,3 +46,17 @@
 | **BUG-10** | P1 | `AdvertiserDashboard.jsx`, `ads.py` | Copy claimed `"thousands of verified farmers"` reach without backing metrics | Replaced with factual free-tier eligibility text and filtered suspended/unverified advertisers | `test_fr10_fr12_bug10_experts_b2b_and_ads_honesty`, `Phase3Governance.test.jsx` |
 | **BUG-11** | P2 | `notification_service.py`, `notifications.py`, `calendar.py` | Daily date suffixes generated duplicate overdue notifications after reminder completion | Switched to persistent unresolved `dedup_key` and auto-resolved open task notifications when `complete_task` runs | `test_notification_system.py` |
 | **BUG-12** | P2 | `ChatbotWidget.jsx`, `navigationConfig.js`, `MoreHub.jsx` | Greeting popup reappeared across navigation and sidebar had developer/jargon names | Persisted dismissal in `sessionStorage` and renamed labels cleanly (`Today's Farm Advice`, `Farm Income & Expenses`, etc.) | `Phase1Stabilization.test.jsx`, `SidebarNavigationAudit.test.jsx` |
+
+
+---
+
+## Marketplace Enhancement Bugs Found & Resolved
+
+1. **CartSidebar Plus/Minus Quantity Bug**: Clicking `+` duplicated items (`addItem`) and `-` called `removeItem` instead of decrementing, and Unsplash fallback image URL failed offline. Fixed via variant-aware `updateQuantity` reducer action and `<SafeProductImage />`.
+2. **Broken Authenticated Invoice Download**: `Marketplace.jsx` opened `/api/v1/invoices/download/...` via `window.open()` without JWT Authorization header, causing `401 Unauthorized` and mismatched prefix URLs. Fixed via authenticated Axios `blob` downloads with `toast.error` feedback.
+3. **Razorpay Double-Discount & Order-ID Mismatch**: `payments.py` subtracted `discount_applied` twice in online checkout and accepted `verify` without checking `razorpay_order_id` against the DB order. Fixed quote calculation and added strict `razorpay_order_id` verification + `X-Razorpay-Event-Id` webhook deduplication.
+4. **Admin ProductCreate Validation Error (`gst_rate` / `return_policy_days` None)**: Expanding optional fields on `ProductCreate` caused `MongoProduct(**product.model_dump())` to reject omitted fields in `create_product`. Fixed by filtering `None` fields so `MongoProduct` defaults apply cleanly.
+5. **Admin vs Seller Review & Payout Accounting Mismatches**:
+   - `admin.py` initially targeted `product_reviews` instead of `reviews` / `review_reports` used by `marketplace.py`. Aligned `admin.py` to query and update `db["reviews"]` with `moderation_status` and recalculate product ratings.
+   - `seller.py` excluded only order `status` (`cancelled`/`refunded`) when computing `gross_sales`, omitting `delivery_status == "Returned"`. Aligned both `seller.py` and `admin.py` to exclude returned orders and unify `amount` / `amount_inr` fields.
+6. **Hardcoded `"Use Code Agri10"` Banner Copy**: Replaced with factual `"Verified Agri Suppliers"` copy and `/seller` link in `Marketplace.jsx`.

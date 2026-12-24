@@ -18,7 +18,7 @@ from app.core.config import settings
 from app.core.database import connect_to_databases, close_database_connections, db_instance
 
 logger = logging.getLogger("dr_agri_ai")
-from app.api.routes import auth, predict, reports, finance, chat, agronomy, marketplace, schemes, payments, admin, farms, invoices, shipping, consultations, delivery, delivery_admin, addresses, organizations, b2b, calendar, drones, mlops, commodity, search, inventory, cms, support, notifications, weather, subscriptions, ads
+from app.api.routes import auth, predict, reports, finance, chat, agronomy, marketplace, schemes, payments, admin, farms, invoices, shipping, consultations, delivery, delivery_admin, addresses, organizations, b2b, calendar, drones, mlops, commodity, search, inventory, cms, support, notifications, weather, subscriptions, ads, seller
 from app.services.delivery_engine import expire_stale_delivery_offers
 from app.services.forecasting import IST, forecasting_service
 from app.services.notification_service import notify_admins, run_scheduled_notifications
@@ -230,6 +230,7 @@ app.include_router(finance.router, prefix=f"{settings.API_V1_STR}/finance", tags
 app.include_router(chat.router, prefix=f"{settings.API_V1_STR}/chat", tags=["AI Chatbot"])
 app.include_router(agronomy.router, prefix=f"{settings.API_V1_STR}/agronomy", tags=["Agronomy"])
 app.include_router(marketplace.router, prefix=f"{settings.API_V1_STR}/marketplace", tags=["Marketplace"])
+app.include_router(seller.router, prefix=f"{settings.API_V1_STR}/seller", tags=["Seller Portal"])
 app.include_router(schemes.router, prefix=f"{settings.API_V1_STR}/schemes", tags=["Govt Schemes"])
 app.include_router(payments.router, prefix=f"{settings.API_V1_STR}/payments", tags=["Payments"])
 app.include_router(subscriptions.router, prefix=f"{settings.API_V1_STR}/subscriptions", tags=["Subscriptions"])

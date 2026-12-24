@@ -84,7 +84,7 @@ export const NAV_ITEMS = [
     path: '/marketplace',
     icon: Store,
     activePrefixes: ['/marketplace', '/tracking', '/order-success'],
-    roles: ['FARMER', 'ADMIN', 'SUPER_ADMIN'],
+    roles: ['FARMER', 'SELLER', 'ADMIN', 'SUPER_ADMIN'],
   },
   {
     id: 'expert-portal',
@@ -141,13 +141,22 @@ export const NAV_ITEMS = [
     roles: ['ADVERTISER', 'ADMIN', 'SUPER_ADMIN'],
   },
   {
+    id: 'seller-portal',
+    labelKey: 'nav_seller_portal',
+    defaultLabel: 'Seller Portal',
+    path: '/seller',
+    icon: Store,
+    activePrefixes: ['/seller'],
+    roles: ['SELLER', 'NURSERY_MANAGER', 'ADMIN', 'SUPER_ADMIN'],
+  },
+  {
     id: 'more',
     labelKey: 'nav_tools_hub',
     defaultLabel: 'More Tools',
     path: '/more',
     icon: LayoutGrid,
     activePrefixes: ['/more', '/drones', '/soil-lab', '/community', '/schemes', '/notifications', '/support'],
-    roles: ['FARMER', 'AGRONOMY_EXPERT', 'DELIVERY_PARTNER', 'WAREHOUSE_MANAGER', 'ADVERTISER', 'ADMIN', 'SUPER_ADMIN'],
+    roles: ['FARMER', 'SELLER', 'NURSERY_MANAGER', 'AGRONOMY_EXPERT', 'DELIVERY_PARTNER', 'WAREHOUSE_MANAGER', 'ADVERTISER', 'ADMIN', 'SUPER_ADMIN'],
   },
 ];
 
@@ -213,6 +222,7 @@ export const MOBILE_BOTTOM_TABS = [
       '/inventory',
       '/b2b',
       '/advertiser',
+      '/seller',
     ],
   },
 ];

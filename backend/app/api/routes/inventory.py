@@ -148,28 +148,27 @@ async def add_item(
 async def delete_item(
     item_id: str,
     current_user: UserResponse = Depends(get_current_user),
-    db = Depends(get_mongo_db)
+    db=Depends(get_mongo_db),
 ):
-    """Delete an item from the warehouse inventory."""
-    # Fetch item first to get its name for the log
-    item = await db["warehouse_items"].find_one({"id": item_id, "user_id": str(current_user.id)})
+    """Delete an item from the warehouse inventory (owner or warehouse privileged)."""
+    scope_filter = {"id": item_id} if _is_warehouse_privileged(current_user) else {"id": item_id, "user_id": str(current_user.id)}
+    item = await db["warehouse_items"].find_one(scope_filter)
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    result = await db["warehouse_items"].delete_one({"id": item_id, "user_id": str(current_user.id)})
-    
-    # Insert log
+    await db["warehouse_items"].delete_one(scope_filter)
+
     log = MongoInventoryLog(
         user_id=str(current_user.id),
         item_id=item_id,
         item_name=item.get("product_name"),
         action="DELETE_ITEM",
-        quantity_change=-item.get("current_stock"),
-        previous_stock=item.get("current_stock"),
-        new_stock=0
+        quantity_change=-int(item.get("current_stock") or 0),
+        previous_stock=int(item.get("current_stock") or 0),
+        new_stock=0,
     )
     await db["inventory_logs"].insert_one(log.model_dump())
-        
+
     return {"message": "Item deleted successfully"}
 
 @router.get("/logs")

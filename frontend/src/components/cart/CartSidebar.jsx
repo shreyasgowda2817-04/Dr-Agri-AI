@@ -2,8 +2,9 @@ import { useTranslation } from "react-i18next";
 import { useState, useEffect, useCallback } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Trash2, Plus, Minus, ShoppingCart, CreditCard, Banknote, QrCode, Tag, MapPin, ChevronDown, ChevronUp, BookmarkPlus } from 'lucide-react';
-import { closeCart, removeItem, addItem, clearCart } from '../../store/slices/cartSlice';
+import { X, Trash2, Plus, Minus, ShoppingCart, CreditCard, Banknote, QrCode, Tag, MapPin, ChevronDown, ChevronUp, BookmarkPlus, ArrowRight } from 'lucide-react';
+import { closeCart, removeItem, updateQuantity, clearCart, getCartLineKey } from '../../store/slices/cartSlice';
+import SafeProductImage from '../marketplace/SafeProductImage';
 import api from '../../services/api';
 import { toast } from 'react-toastify';
 import { useNavigate } from 'react-router-dom';
@@ -232,7 +233,8 @@ const CartSidebar = () => {
       {isOpen && (
         <>
           {/* Backdrop */}
-          <motion.div 
+          <motion.div
+            key="cart-backdrop"
             initial={{ opacity: 0 }}
             animate={{ opacity: 0.5 }}
             exit={{ opacity: 0 }}
@@ -241,7 +243,8 @@ const CartSidebar = () => {
           />
 
           {/* Sidebar */}
-          <motion.div 
+          <motion.div
+            key="cart-drawer"
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
@@ -249,14 +252,15 @@ const CartSidebar = () => {
             className="fixed top-0 right-0 h-full w-full sm:w-96 bg-white shadow-2xl z-50 flex flex-col"
           >
             {/* Header */}
-            <div className="p-5 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
-              <h2 className="text-xl font-bold text-gray-900 flex items-center gap-2">
-                <ShoppingCart className="text-green-600" />{t("your_cart")}</h2>
+            <div className="p-5 border-b border-gray-100 dark:border-[#1E3B2F] flex justify-between items-center bg-gray-50/50 dark:bg-[#0B1B15]">
+              <h2 className="text-xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                <ShoppingCart className="text-[#047857] dark:text-[#D3F881]" />{t("your_cart")}</h2>
               <button 
                 onClick={() => dispatch(closeCart())}
-                className="p-2 hover:bg-gray-100 rounded-full transition"
+                aria-label={t('close', 'Close')}
+                className="p-2 hover:bg-gray-100 dark:hover:bg-[#13261F] rounded-full transition"
               >
-                <X size={20} className="text-gray-500" />
+                <X size={20} className="text-gray-500 dark:text-slate-300" />
               </button>
             </div>
 
@@ -268,34 +272,82 @@ const CartSidebar = () => {
                   <p>{t("your_cart_is_empty_")}</p>
                 </div>
               ) : (
-                items.map((item) => (
-                  <div key={item.id} className="flex gap-4 p-3 border border-gray-100 rounded-2xl bg-white shadow-sm">
-                    <img src={item.image_url || "https://images.unsplash.com/photo-1592982537447-6f296d19488a?w=100"} alt={item.name} className="w-20 h-20 object-cover rounded-xl" />
-                    
-                    <div className="flex-1 flex flex-col justify-between py-1">
-                      <div>
-                        <h3 className="font-bold text-gray-900 text-sm leading-tight line-clamp-2">{item.name}</h3>
-                        <p className="text-green-600 font-bold mt-1">₹{item.price.toFixed(2)}</p>
-                      </div>
-                      
-                      <div className="flex justify-between items-center mt-2">
-                        <div className="flex items-center gap-3 bg-gray-50 rounded-lg p-1 border border-gray-100">
-                          <button onClick={() => dispatch(removeItem(item.id))} className="p-1 hover:bg-white rounded shadow-sm text-gray-500 transition">
-                            <Minus size={14} />
-                          </button>
-                          <span className="font-bold text-sm w-4 text-center">{item.quantity}</span>
-                          <button onClick={() => dispatch(addItem(item))} className="p-1 hover:bg-white rounded shadow-sm text-gray-500 transition">
-                            <Plus size={14} />
+                items.map((item) => {
+                  const lineKey = getCartLineKey(item);
+                  const maxStock = Number(item.stock_quantity) > 0 ? Number(item.stock_quantity) : 500;
+                  return (
+                    <div key={lineKey} className="flex gap-4 p-3 border border-gray-100 dark:border-[#1E3B2F] rounded-2xl bg-white dark:bg-[#11261E] shadow-sm">
+                      <SafeProductImage
+                        src={item.image_url}
+                        alt={item.name}
+                        category={item.category}
+                        className="w-20 h-20 object-cover rounded-xl bg-gray-50 shrink-0"
+                      />
+
+                      <div className="flex-1 flex flex-col justify-between py-0.5 min-w-0">
+                        <div>
+                          <h3 className="font-bold text-gray-900 dark:text-white text-sm leading-tight line-clamp-2">{item.name}</h3>
+                          {item.variant_label && (
+                            <span className="inline-block text-[11px] font-medium text-slate-500 dark:text-slate-300 mt-0.5">
+                              {item.variant_label}
+                            </span>
+                          )}
+                          <p className="text-[#047857] dark:text-[#D3F881] font-bold mt-1">₹{Number(item.price || 0).toFixed(2)}</p>
+                        </div>
+
+                        <div className="flex justify-between items-center mt-2">
+                          <div className="flex items-center gap-2 bg-gray-50 dark:bg-[#0B1B15] rounded-lg p-1 border border-gray-100 dark:border-[#1E3B2F]">
+                            <button
+                              type="button"
+                              aria-label="Decrease quantity"
+                              onClick={() =>
+                                dispatch(
+                                  updateQuantity({
+                                    id: item.id,
+                                    variant_id: item.variant_id,
+                                    item_key: lineKey,
+                                    quantity: Number(item.quantity || 1) - 1,
+                                  })
+                                )
+                              }
+                              className="p-1 hover:bg-white dark:hover:bg-[#13261F] rounded shadow-sm text-gray-600 dark:text-slate-300 transition cursor-pointer"
+                            >
+                              <Minus size={14} />
+                            </button>
+                            <span className="font-bold text-sm min-w-[20px] text-center text-gray-900 dark:text-white">{item.quantity}</span>
+                            <button
+                              type="button"
+                              aria-label="Increase quantity"
+                              disabled={Number(item.quantity || 1) >= maxStock}
+                              onClick={() =>
+                                dispatch(
+                                  updateQuantity({
+                                    id: item.id,
+                                    variant_id: item.variant_id,
+                                    item_key: lineKey,
+                                    quantity: Number(item.quantity || 1) + 1,
+                                  })
+                                )
+                              }
+                              className="p-1 hover:bg-white dark:hover:bg-[#13261F] rounded shadow-sm text-gray-600 dark:text-slate-300 transition disabled:opacity-40 cursor-pointer"
+                            >
+                              <Plus size={14} />
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            aria-label={`Remove ${item.name}`}
+                            onClick={() => dispatch(removeItem(lineKey))}
+                            className="text-red-400 hover:text-red-600 transition p-1 cursor-pointer"
+                          >
+                            <Trash2 size={16} />
                           </button>
                         </div>
-                        
-                        <button onClick={() => dispatch(removeItem(item.id))} className="text-red-400 hover:text-red-600 transition p-1">
-                          <Trash2 size={16} />
-                        </button>
                       </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
 
@@ -430,16 +482,40 @@ const CartSidebar = () => {
                   </div>
                 </div>
 
-                {/* Subtotal */}
+                {/* Subtotal & Navigation */}
                 <div className="flex justify-between items-center pt-2">
                   <span className="text-gray-500 font-medium">{t("subtotal")}</span>
                   <span className="text-2xl font-black text-gray-900">₹{Number(totalAmount || 0).toFixed(2)}</span>
                 </div>
-                
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dispatch(closeCart());
+                      navigate('/marketplace/cart');
+                    }}
+                    className="py-2.5 px-3 rounded-xl border border-gray-200 bg-white text-gray-700 text-xs font-bold hover:border-[#047857] hover:text-[#047857] transition cursor-pointer"
+                  >
+                    {t('mkt_view_cart', 'View Full Cart')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dispatch(closeCart());
+                      navigate('/marketplace/checkout');
+                    }}
+                    className="py-2.5 px-3 rounded-xl bg-emerald-50 border border-[#047857]/30 text-[#047857] text-xs font-bold hover:bg-emerald-100 transition inline-flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <span>{t('mkt_step_checkout', 'Full Checkout')}</span>
+                    <ArrowRight size={13} />
+                  </button>
+                </div>
+
                 <button 
                   onClick={handleCheckout}
                   disabled={loading}
-                  className="w-full bg-green-600 text-white py-3.5 rounded-xl font-bold hover:bg-green-700 transition shadow-lg flex items-center justify-center gap-2 disabled:opacity-70"
+                  className="w-full bg-[#047857] text-white py-3.5 rounded-xl font-bold hover:bg-[#065f46] transition shadow-lg flex items-center justify-center gap-2 disabled:opacity-70 cursor-pointer"
                 >
                   {loading ? 'Processing...' : 'Place Order'}
                 </button>

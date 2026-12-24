@@ -234,6 +234,8 @@ class ReturnActionRequest(BaseModel):
     action: str  # approve | reject | assign_pickup | mark_received | refund
     driver_id: Optional[str] = None
     notes: Optional[str] = None
+    restock: bool = True
+    issue_replacement: bool = False
 
 
 class DeliverySettingsUpdate(BaseModel):
@@ -1117,9 +1119,98 @@ async def act_on_return(
     ord_updates: Dict[str, Any] = {"delivery_status": new_del_st, "updated_at": now_dt}
     if act == "assign_pickup":
         sh_updates["driver_id"] = payload.driver_id
+    if act == "mark_received":
+        ret_updates["qc_status"] = "passed"
+        if payload.restock and not ret.get("restocked_at"):
+            restock_items = ret.get("items") or (order or {}).get("items") or []
+            for item in restock_items:
+                qty = int(item.get("quantity") or 1)
+                pid = str(item.get("product_id") or item.get("id") or "")
+                if not pid or qty <= 0:
+                    continue
+                prod_doc = await db["products"].find_one({"$or": [{"id": pid}, {"product_id": pid}]})
+                if prod_doc:
+                    prev_stock = int(prod_doc.get("stock_quantity") or 0)
+                    new_stock = prev_stock + qty
+                    await db["products"].update_one(
+                        {"_id": prod_doc["_id"]},
+                        {"$set": {"stock_quantity": new_stock, "updated_at": now_dt}},
+                    )
+                    try:
+                        await db["inventory_logs"].insert_one({
+                            "id": str(uuid.uuid4()),
+                            "item_id": str(prod_doc.get("id") or pid),
+                            "item_name": prod_doc.get("name") or item.get("name") or "Returned Product",
+                            "action": "RESTOCK",
+                            "previous_stock": prev_stock,
+                            "new_stock": new_stock,
+                            "quantity_change": qty,
+                            "reason": f"Return received ({return_id})",
+                            "actor_id": str(current_user.id),
+                            "timestamp": now_dt,
+                        })
+                    except Exception:
+                        pass
+            ret_updates["restocked_at"] = now_dt
+        if (payload.issue_replacement or ret.get("request_type") == "replacement") and order and not ret.get("replacement_order_ref"):
+            rep_id = str(uuid.uuid4())
+            rep_ref = f"REP-{str(order.get('order_ref') or oid)[-6:]}-{uuid.uuid4().hex[:4].upper()}"
+            rep_doc = {
+                "id": rep_id,
+                "order_ref": rep_ref,
+                "parent_order_ref": order.get("order_ref"),
+                "is_replacement": True,
+                "user_id": order.get("user_id"),
+                "user_name": order.get("user_name"),
+                "user_email": order.get("user_email"),
+                "phone": order.get("phone"),
+                "shipping_address": order.get("shipping_address"),
+                "pincode": order.get("pincode"),
+                "lat": order.get("lat"),
+                "lng": order.get("lng"),
+                "items": ret.get("items") or order.get("items") or [],
+                "total_amount": 0.0,
+                "delivery_fee": 0.0,
+                "payment_method": "replacement",
+                "payment_status": "paid",
+                "status": "Confirmed",
+                "delivery_status": "Confirmed",
+                "created_at": now_dt,
+                "updated_at": now_dt,
+            }
+            await db["orders"].insert_one(rep_doc)
+            await db["shipments"].insert_one({
+                "id": str(uuid.uuid4()),
+                "order_id": rep_id,
+                "order_ref": rep_ref,
+                "user_id": order.get("user_id"),
+                "delivery_status": "Confirmed",
+                "status": "Confirmed",
+                "assignment_status": "unassigned",
+                "created_at": now_dt,
+                "updated_at": now_dt,
+            })
+            ret_updates["replacement_order_ref"] = rep_ref
+            await db["delivery_returns"].update_one({"id": return_id}, {"$set": ret_updates})
     if act == "refund":
         ord_updates["payment_status"] = "refund_pending"
         ord_updates["status"] = "refund_pending"
+        rzp_pay_id = (order or {}).get("razorpay_payment_id")
+        refund_amt = round(float((order or {}).get("total_amount") or 0.0), 2)
+        if rzp_pay_id and str((order or {}).get("payment_method") or "").lower() != "cod" and refund_amt > 0:
+            from app.core.config import settings as app_settings
+            if app_settings.RAZORPAY_KEY_ID and app_settings.RAZORPAY_KEY_SECRET:
+                try:
+                    import razorpay
+                    client = razorpay.Client(auth=(app_settings.RAZORPAY_KEY_ID, app_settings.RAZORPAY_KEY_SECRET))
+                    rzp_refund = client.payment.refund(rzp_pay_id, {"amount": int(round(refund_amt * 100)), "notes": {"return_id": return_id}})
+                    ord_updates["razorpay_refund_id"] = rzp_refund.get("id")
+                    ord_updates["payment_status"] = "refunded"
+                    ord_updates["status"] = "refunded"
+                except Exception as exc:
+                    ord_updates["refund_error"] = str(exc)
+    if act == "mark_received" and (ret_updates.get("restocked_at") or ret_updates.get("replacement_order_ref")):
+        await db["delivery_returns"].update_one({"id": return_id}, {"$set": ret_updates})
     await db["shipments"].update_one({"order_id": oid}, {"$set": sh_updates})
     await db["orders"].update_one({"id": oid}, {"$set": ord_updates})
     await record_status_event(

@@ -8,32 +8,34 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import {
   ShoppingCart, Search, Star, Heart, X, Package,
   Handshake, TrendingUp, Plus, Tag, ChevronDown, CheckCircle,
-  Truck, ShieldCheck, ClipboardList, Navigation, FileText, Scale, MapPin
+  Truck, ShieldCheck, ClipboardList, Navigation, FileText, Scale, MapPin,
+  SlidersHorizontal, Sparkles, Clock, Store
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import SponsoredAds from '../components/ads/SponsoredAds';
 import SafeProductImage from '../components/marketplace/SafeProductImage';
+import ProductCard from '../components/marketplace/ProductCard';
 import ProductDetailsModal from '../components/marketplace/ProductDetailsModal';
-import { computeProductPricing } from '../utils/productUtils';
 
 // ─── Category config ────────────────────────────────────────────────────────
 const CATEGORIES = [
-  { label: 'All', value: 'all', icon: '🌾' },
-  { label: 'Seeds', value: 'Seeds', icon: '🌱' },
-  { label: 'Nursery', value: 'Nursery', icon: '🪴' },
-  { label: 'Organic Fert.', value: 'Organic Fertilizer', icon: '♻️' },
-  { label: 'Fertilizer', value: 'Fertilizer', icon: '🧪' },
-  { label: 'Bio Fertilizer', value: 'Bio Fertilizer', icon: '🦠' },
-  { label: 'Pesticide', value: 'Pesticide', icon: '🐛' },
-  { label: 'Fungicide', value: 'Fungicide', icon: '🍄' },
-  { label: 'Equipment', value: 'Equipment', icon: '🚜' },
+  { label: 'All', value: 'all', icon: '🌾', thumb: '/products/lemon_plant_kagzi.jpg' },
+  { label: 'Seeds', value: 'Seeds', icon: '🌱', thumb: null },
+  { label: 'Nursery', value: 'Nursery', icon: '🪴', thumb: '/products/mango_sapling_alphonso.jpg' },
+  { label: 'Organic Fert.', value: 'Organic Fertilizer', icon: '♻️', thumb: null },
+  { label: 'Fertilizer', value: 'Fertilizer', icon: '🧪', thumb: null },
+  { label: 'Bio Fertilizer', value: 'Bio Fertilizer', icon: '🦠', thumb: null },
+  { label: 'Pesticide', value: 'Pesticide', icon: '🐛', thumb: null },
+  { label: 'Fungicide', value: 'Fungicide', icon: '🍄', thumb: null },
+  { label: 'Equipment', value: 'Equipment', icon: '🚜', thumb: null },
 ];
 
 const SORT_OPTIONS = [
-  { label: 'Default', value: 'default' },
+  { label: 'Relevance', value: 'relevance' },
   { label: 'Price: Low to High', value: 'price_asc' },
   { label: 'Price: High to Low', value: 'price_desc' },
-  { label: 'Best Rated', value: 'rating' },
+  { label: 'Customer Rating', value: 'rating' },
+  { label: 'Newest Arrivals', value: 'newest' },
   { label: 'Name A–Z', value: 'name' },
 ];
 
@@ -78,10 +80,34 @@ const Marketplace = () => {
   const [listings, setListings] = useState([]);
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('all');
+  const [search, setSearch] = useState(() => searchParams.get('q') || '');
+  const [category, setCategory] = useState(() => searchParams.get('category') || 'all');
   const [cropFilter, setCropFilter] = useState('all');
-  const [sort, setSort] = useState('default');
+  const [brandFilter, setBrandFilter] = useState('all');
+  const [minPrice, setMinPrice] = useState('');
+  const [maxPrice, setMaxPrice] = useState('');
+  const [minRating, setMinRating] = useState(0);
+  const [inStockOnly, setInStockOnly] = useState(false);
+  const [organicOnly, setOrganicOnly] = useState(false);
+  const [showFiltersPanel, setShowFiltersPanel] = useState(false);
+  const [sort, setSort] = useState(() => searchParams.get('sort') || 'relevance');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 12;
+
+  const [autocompleteSuggestions, setAutocompleteSuggestions] = useState([]);
+  const [showSearchDropdown, setShowSearchDropdown] = useState(false);
+  const [recentSearches, setRecentSearches] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('dr_agri_recent_searches') || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const [recommendations, setRecommendations] = useState({ based_on_crops: [] });
+  const [recentlyViewed, setRecentlyViewed] = useState([]);
+  const [activeOffers, setActiveOffers] = useState([]);
+  const [downloadingInvoiceRef, setDownloadingInvoiceRef] = useState(null);
+
   const [wishlist, setWishlist] = useState(() => JSON.parse(localStorage.getItem('agrivision_wishlist') || '[]'));
   const [compareIds, setCompareIds] = useState([]);
   const [showCompareModal, setShowCompareModal] = useState(false);
@@ -127,8 +153,18 @@ const Marketplace = () => {
     try {
       if (activeTab === 'supplies' || activeTab === 'wishlist') {
         if (activeTab === 'supplies' || supplies.length === 0) {
-          const res = await api.get('/marketplace/supplies');
-          setSupplies(res.data);
+          const [supRes, recRes, offRes, rvRes] = await Promise.all([
+            api.get('/marketplace/supplies'),
+            api.get('/marketplace/recommendations', { params: { limit: 4 } }).catch(() => ({ data: {} })),
+            api.get('/marketplace/offers').catch(() => ({ data: {} })),
+            user ? api.get('/marketplace/recently-viewed').catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+          ]);
+          setSupplies(Array.isArray(supRes?.data) ? supRes.data : supRes?.data?.items || []);
+          setRecommendations({
+            based_on_crops: Array.isArray(recRes?.data?.based_on_crops) ? recRes.data.based_on_crops : [],
+          });
+          setActiveOffers(Array.isArray(offRes?.data?.coupons) ? offRes.data.coupons : []);
+          setRecentlyViewed(Array.isArray(rvRes?.data) ? rvRes.data : []);
         }
       } else if (activeTab === 'wholesale') {
         const res = await api.get('/marketplace/listings');
@@ -241,42 +277,159 @@ const Marketplace = () => {
     }
   };
 
-  const applyCoupon = () => {
-    
+  useEffect(() => {
+    const q = search.trim();
+    if (!q) {
+      setAutocompleteSuggestions([]);
+      return undefined;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.get('/marketplace/autocomplete', { params: { q } });
+        setAutocompleteSuggestions(Array.isArray(res?.data?.suggestions) ? res.data.suggestions : []);
+      } catch {
+        setAutocompleteSuggestions([]);
+      }
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [search]);
 
-    const valid = ['AGRI10', 'KISAN20', 'FIRST15'];
-    if (valid.includes(couponCode.toUpperCase())) {
+  const recordSearchTerm = (term) => {
+    const clean = String(term || '').trim();
+    if (!clean) return;
+    const next = [clean, ...recentSearches.filter((x) => x.toLowerCase() !== clean.toLowerCase())].slice(0, 6);
+    setRecentSearches(next);
+    try {
+      localStorage.setItem('dr_agri_recent_searches', JSON.stringify(next));
+    } catch {}
+  };
+
+  const applyCoupon = async () => {
+    const clean = couponCode.trim().toUpperCase();
+    if (!clean) return;
+    try {
+      const res = await api.post('/payments/coupons/validate', { code: clean, subtotal: 1000 });
       setCouponApplied(true);
-      toast.success(`Coupon applied! ${couponCode.toUpperCase()}`);
-    } else {
-      toast.error('Invalid coupon code');
+      sessionStorage.setItem('dr_agri_active_coupon', clean);
+      toast.success(`Coupon ${clean} verified! Savings applied at cart/checkout.`);
+      return res.data;
+    } catch (err) {
+      setCouponApplied(false);
+      toast.error(err?.response?.data?.detail || 'Invalid or expired coupon code');
     }
   };
+
+  const handleDownloadInvoice = async (orderRef) => {
+    setDownloadingInvoiceRef(orderRef);
+    try {
+      const res = await api.get(`/invoices/${orderRef}/pdf`, { responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `Invoice_${orderRef}.pdf`);
+      document.body.appendChild(link);
+      link.click();
+      link.parentNode.removeChild(link);
+    } catch {
+      toast.error('Failed to download invoice PDF.');
+    } finally {
+      setDownloadingInvoiceRef(null);
+    }
+  };
+
+  const availableBrands = useMemo(
+    () =>
+      Array.from(
+        new Set(supplies.map((p) => String(p.brand || p.seller_name || '').trim()).filter(Boolean))
+      ).sort(),
+    [supplies]
+  );
 
   // Filtered + sorted supplies
   const filtered = useMemo(() => {
     let list = [...supplies];
-    if (category !== 'all') list = list.filter(p => p.category === category);
+    if (category !== 'all') list = list.filter((p) => p.category === category);
+    if (brandFilter !== 'all') {
+      list = list.filter((p) => String(p.brand || p.seller_name || '').trim() === brandFilter);
+    }
     if (cropFilter !== 'all') {
       const cf = cropFilter.toLowerCase();
-      list = list.filter(p =>
-        (p.target_crops || []).some(tc => tc.toLowerCase().includes(cf)) ||
-        p.description?.toLowerCase().includes(cf) ||
-        p.name?.toLowerCase().includes(cf)
+      list = list.filter(
+        (p) =>
+          (p.target_crops || []).some((tc) => tc.toLowerCase().includes(cf)) ||
+          p.description?.toLowerCase().includes(cf) ||
+          p.name?.toLowerCase().includes(cf)
       );
     }
-    if (search) list = list.filter(p =>
-      p.name?.toLowerCase().includes(search.toLowerCase()) ||
-      p.description?.toLowerCase().includes(search.toLowerCase())
-    );
+    if (minPrice !== '' && !Number.isNaN(Number(minPrice))) {
+      list = list.filter((p) => Number(p.price || 0) >= Number(minPrice));
+    }
+    if (maxPrice !== '' && !Number.isNaN(Number(maxPrice))) {
+      list = list.filter((p) => Number(p.price || 0) <= Number(maxPrice));
+    }
+    if (minRating > 0) {
+      list = list.filter((p) => Number(p.average_rating || 0) >= minRating);
+    }
+    if (inStockOnly) {
+      list = list.filter((p) => Number(p.stock_quantity || 0) > 0);
+    }
+    if (organicOnly) {
+      list = list.filter((p) => Boolean(p.is_organic));
+    }
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      list = list.filter(
+        (p) =>
+          p.name?.toLowerCase().includes(q) ||
+          p.description?.toLowerCase().includes(q) ||
+          p.brand?.toLowerCase().includes(q) ||
+          p.category?.toLowerCase().includes(q)
+      );
+    }
     switch (sort) {
-      case 'price_asc': list.sort((a, b) => a.price - b.price); break;
-      case 'price_desc': list.sort((a, b) => b.price - a.price); break;
-      case 'name': list.sort((a, b) => a.name.localeCompare(b.name)); break;
-      case 'rating': list.sort((a, b) => (b.average_rating || 0) - (a.average_rating || 0)); break;
+      case 'price_asc':
+        list.sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
+        break;
+      case 'price_desc':
+        list.sort((a, b) => Number(b.price || 0) - Number(a.price || 0));
+        break;
+      case 'name':
+        list.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+        break;
+      case 'rating':
+        list.sort((a, b) => Number(b.average_rating || 0) - Number(a.average_rating || 0));
+        break;
+      case 'newest':
+        list.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+        break;
+      default:
+        break;
     }
     return list;
-  }, [supplies, category, cropFilter, search, sort]);
+  }, [supplies, category, brandFilter, cropFilter, minPrice, maxPrice, minRating, inStockOnly, organicOnly, search, sort]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [category, brandFilter, cropFilter, minPrice, maxPrice, minRating, inStockOnly, organicOnly, search, sort]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const pagedSupplies = useMemo(
+    () => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    [filtered, page]
+  );
+
+  const resetAllFilters = () => {
+    setCategory('all');
+    setBrandFilter('all');
+    setCropFilter('all');
+    setMinPrice('');
+    setMaxPrice('');
+    setMinRating(0);
+    setInStockOnly(false);
+    setOrganicOnly(false);
+    setSearch('');
+    setSort('relevance');
+  };
 
   const toggleCompare = (id) => {
     setCompareIds((prev) => {
@@ -365,7 +518,7 @@ const Marketplace = () => {
             <div className="flex gap-4 mt-4 text-sm">
               <span className="flex items-center gap-1.5 bg-white/10 px-3 py-1.5 rounded-full"><Truck size={14} />{t("free_delivery_over__")}</span>
               <span className="flex items-center gap-1.5 bg-white/10 px-3 py-1.5 rounded-full"><ShieldCheck size={14} />{t("certified_products")}</span>
-              <span className="flex items-center gap-1.5 bg-white/10 px-3 py-1.5 rounded-full"><Tag size={14} />{t("use_code_agri10")}</span>
+              <span className="flex items-center gap-1.5 bg-white/10 px-3 py-1.5 rounded-full"><Tag size={14} />{t("verified_sellers_badge", "Verified Agri Suppliers")}</span>
             </div>
           </div>
           {/* Tabs */}
@@ -379,12 +532,15 @@ const Marketplace = () => {
             <button onClick={() => setActiveTab('wishlist')}
               className={`px-4 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition flex items-center gap-2 ${activeTab === 'wishlist' ? 'bg-white text-rose-600 shadow' : 'text-white/80 hover:text-white'}`}>
               <Heart size={16} />Wishlist ({wishlist.length})</button>
-            <button onClick={() => setActiveTab('orders')}
-              className={`px-4 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition flex items-center gap-2 ${activeTab === 'orders' ? 'bg-white text-gray-900 shadow' : 'text-white/80 hover:text-white'}`}>
-              <ClipboardList size={16} />{t("my_orders")}</button>
-            <button type="button" onClick={() => dispatch(openCart())}
+            <Link to="/marketplace/orders"
+              className="px-4 sm:px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition flex items-center gap-2 text-white/90 hover:bg-white/10">
+              <ClipboardList size={16} />{t("my_orders")}</Link>
+            <Link to="/marketplace/cart"
               className="px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition flex items-center gap-2 bg-[#D3F881] text-[#103D32] hover:brightness-95">
-              <ShoppingCart size={16} />Cart ({cartCount})</button>
+              <ShoppingCart size={16} />Cart ({cartCount})</Link>
+            <Link to="/seller"
+              className="px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition flex items-center gap-1.5 bg-white/15 text-white hover:bg-white/25">
+              <Store size={15} /> Sell</Link>
           </div>
         </div>
       </div>
@@ -395,23 +551,89 @@ const Marketplace = () => {
           {/* Sponsored Agricultural Innovations Banner */}
           <SponsoredAds placement="marketplace" layout="banner" className="mb-6" />
 
-          {/* Search + Sort bar */}
-          <div className="flex flex-col md:flex-row gap-3 mb-6">
+          {/* Search + Sort bar with Autocomplete & Filter Toggle */}
+          <div className="flex flex-col md:flex-row gap-3 mb-4">
             <div className="relative flex-1">
               <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
               <input
                 type="text"
                 value={search}
+                onFocus={() => setShowSearchDropdown(true)}
+                onBlur={() => setTimeout(() => setShowSearchDropdown(false), 180)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    recordSearchTerm(search);
+                    setShowSearchDropdown(false);
+                  }
+                }}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="Search products, chemicals, seeds..."
-                className="w-full pl-11 pr-4 py-3 bg-white text-gray-900 placeholder-gray-400 border border-gray-200 rounded-xl shadow-sm text-sm focus:ring-2 focus:ring-green-500 outline-none"
+                placeholder="Search seeds, fertilizers, pesticides, equipment..."
+                className="w-full pl-11 pr-9 py-3 bg-white dark:bg-[#11261E] text-gray-900 dark:text-white placeholder-gray-400 border border-gray-200 dark:border-[#1E3B2F] rounded-xl shadow-sm text-sm focus:ring-2 focus:ring-green-500 outline-none"
               />
               {search && (
                 <button onClick={() => setSearch('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
                   <X size={16} />
                 </button>
               )}
+
+              {showSearchDropdown && (autocompleteSuggestions.length > 0 || recentSearches.length > 0) && (
+                <div className="absolute left-0 right-0 top-full mt-1.5 z-40 bg-white dark:bg-[#11261E] border border-slate-200 dark:border-[#1E3B2F] rounded-2xl shadow-xl overflow-hidden">
+                  {autocompleteSuggestions.length > 0 ? (
+                    <div className="divide-y divide-slate-100 dark:divide-[#1E3B2F]">
+                      {autocompleteSuggestions.map((sug, i) => (
+                        <button
+                          key={`${sug.type}-${sug.label}-${i}`}
+                          type="button"
+                          onMouseDown={() => {
+                            if (sug.type === 'category') {
+                              setCategory(sug.category || sug.label);
+                            } else if (sug.type === 'crop') {
+                              setCropFilter(sug.label);
+                            } else {
+                              setSearch(sug.label);
+                              recordSearchTerm(sug.label);
+                            }
+                            setShowSearchDropdown(false);
+                          }}
+                          className="w-full px-4 py-2.5 text-left text-xs sm:text-sm hover:bg-emerald-50 dark:hover:bg-[#13261F] flex items-center justify-between gap-2 cursor-pointer"
+                        >
+                          <span className="font-semibold text-slate-800 dark:text-slate-100">{sug.label}</span>
+                          <span className="text-[11px] font-bold uppercase text-[#047857] dark:text-[#D3F881]">{sug.type}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="p-3 space-y-1.5">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">Recent Searches</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {recentSearches.map((term) => (
+                          <button
+                            key={term}
+                            type="button"
+                            onMouseDown={() => {
+                              setSearch(term);
+                              setShowSearchDropdown(false);
+                            }}
+                            className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-[#0B1B15] text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            {term}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setShowFiltersPanel((v) => !v)}
+              className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-200 dark:border-[#1E3B2F] bg-white dark:bg-[#11261E] text-sm font-bold text-slate-700 dark:text-slate-200 hover:border-[#047857] cursor-pointer"
+            >
+              <SlidersHorizontal size={16} />
+              <span>Filters</span>
+            </button>
 
             {/* Coupon */}
             <div className="flex gap-2">
@@ -420,7 +642,7 @@ const Marketplace = () => {
                 value={couponCode}
                 onChange={e => setCouponCode(e.target.value)}
                 placeholder="Coupon code"
-                className={`px-4 py-3 border rounded-xl text-sm text-gray-900 placeholder-gray-400 w-36 outline-none focus:ring-2 focus:ring-green-500 ${couponApplied ? 'border-green-400 bg-green-50' : 'border-gray-200 bg-white'}`}
+                className={`px-4 py-3 border rounded-xl text-sm text-gray-900 placeholder-gray-400 w-36 outline-none focus:ring-2 focus:ring-green-500 ${couponApplied ? 'border-green-400 bg-green-50' : 'border-gray-200 bg-white dark:bg-[#11261E] dark:text-white dark:border-[#1E3B2F]'}`}
               />
               <button
                 onClick={applyCoupon}
@@ -435,13 +657,85 @@ const Marketplace = () => {
               <select
                 value={sort}
                 onChange={e => setSort(e.target.value)}
-                className="appearance-none pl-4 pr-10 py-3 bg-white text-gray-900 border border-gray-200 rounded-xl shadow-sm text-sm focus:ring-2 focus:ring-green-500 outline-none cursor-pointer"
+                aria-label="Sort products"
+                className="appearance-none pl-4 pr-10 py-3 bg-white dark:bg-[#11261E] text-gray-900 dark:text-white border border-gray-200 dark:border-[#1E3B2F] rounded-xl shadow-sm text-sm focus:ring-2 focus:ring-green-500 outline-none cursor-pointer"
               >
                 {SORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
               <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" size={16} />
             </div>
           </div>
+
+          {showFiltersPanel && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 p-4 mb-5 rounded-2xl bg-white dark:bg-[#11261E] border border-slate-200 dark:border-[#1E3B2F]">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">Brand / Seller</label>
+                <select
+                  value={brandFilter}
+                  onChange={(e) => setBrandFilter(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-[#1E3B2F] bg-[#F8FAFC] dark:bg-[#0B1B15] text-xs font-semibold"
+                >
+                  <option value="all">All Brands</option>
+                  {availableBrands.map((b) => (
+                    <option key={b} value={b}>{b}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">Min Price (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={minPrice}
+                  onChange={(e) => setMinPrice(e.target.value)}
+                  placeholder="0"
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-[#1E3B2F] bg-[#F8FAFC] dark:bg-[#0B1B15] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">Max Price (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={maxPrice}
+                  onChange={(e) => setMaxPrice(e.target.value)}
+                  placeholder="10000"
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-[#1E3B2F] bg-[#F8FAFC] dark:bg-[#0B1B15] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">Min Rating</label>
+                <select
+                  value={minRating}
+                  onChange={(e) => setMinRating(Number(e.target.value))}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-[#1E3B2F] bg-[#F8FAFC] dark:bg-[#0B1B15] text-xs font-semibold"
+                >
+                  <option value={0}>Any Rating</option>
+                  <option value={4}>4★ & Up</option>
+                  <option value={3}>3★ & Up</option>
+                </select>
+              </div>
+              <div className="flex flex-col justify-end gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={inStockOnly} onChange={(e) => setInStockOnly(e.target.checked)} />
+                  In Stock Only
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={organicOnly} onChange={(e) => setOrganicOnly(e.target.checked)} />
+                  Organic Inputs Only
+                </label>
+              </div>
+              <div className="flex items-end">
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="w-full py-2 px-3 rounded-xl border border-rose-200 text-rose-600 text-xs font-bold hover:bg-rose-50 cursor-pointer"
+                >
+                  Reset Filters
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Crop Filter + Delivery Address + Compare Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5 bg-[#F7F9F4] p-3 rounded-2xl border border-gray-200/70">
@@ -484,22 +778,79 @@ const Marketplace = () => {
             </div>
           </div>
 
-          {/* Category pills */}
-          <div className="flex gap-2 overflow-x-auto pb-2 mb-6">
+          {/* Image-Based Category Showcase */}
+          <div className="flex gap-2.5 overflow-x-auto pb-2 mb-6">
             {CATEGORIES.map(cat => (
               <button
                 key={cat.value}
                 onClick={() => setCategory(cat.value)}
-                className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition border ${
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl text-sm font-semibold whitespace-nowrap transition border cursor-pointer ${
                   category === cat.value
-                    ? 'bg-green-600 text-white border-green-600 shadow'
-                    : 'bg-white border-gray-200 text-gray-600 hover:border-green-400'
+                    ? 'bg-[#047857] text-white border-[#047857] shadow-sm'
+                    : 'bg-white dark:bg-[#11261E] border-gray-200 dark:border-[#1E3B2F] text-gray-700 dark:text-slate-200 hover:border-[#047857]'
                 }`}
               >
-                <span>{cat.icon}</span> {cat.label}
+                {cat.thumb ? (
+                  <img src={cat.thumb} alt="" className="w-6 h-6 rounded-full object-cover border border-white/40" />
+                ) : (
+                  <span>{cat.icon}</span>
+                )}
+                <span>{cat.label}</span>
               </button>
             ))}
           </div>
+
+          {/* Active Offers Strip */}
+          {activeOffers.length > 0 && (
+            <div className="mb-6 flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-emerald-50/70 dark:bg-[#11261E] border border-emerald-200/80 dark:border-[#1E3B2F]">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#047857] dark:text-[#D3F881] inline-flex items-center gap-1">
+                <Tag size={13} /> Active Promo Codes:
+              </span>
+              {activeOffers.slice(0, 4).map((c) => (
+                <button
+                  key={c.code}
+                  type="button"
+                  onClick={() => {
+                    setCouponCode(c.code);
+                    sessionStorage.setItem('dr_agri_active_coupon', c.code);
+                    setCouponApplied(true);
+                    toast.success(`Selected promo ${c.code}`);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#0B1B15] border border-[#047857]/25 text-xs font-bold text-[#047857] dark:text-[#D3F881] cursor-pointer"
+                >
+                  {c.code} ({c.discount_type === 'flat' ? `₹${c.discount_value} OFF` : `${c.discount_percentage}% OFF`})
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Contextual Crop Recommendations (Distinct from Sponsored Ads) */}
+          {recommendations.based_on_crops?.length > 0 && category === 'all' && !search && (
+            <section className="mb-8 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Sparkles size={18} className="text-[#047857]" /> Recommended for Your Crops
+                </h2>
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#047857]">
+                  Crop-Profile Match (Organic Advice)
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                {recommendations.based_on_crops.slice(0, 4).map((item) => (
+                  <ProductCard
+                    key={`rec-${item.id}`}
+                    item={item}
+                    inWishlist={wishlist.includes(item.id)}
+                    isCompared={compareIds.includes(item.id)}
+                    onToggleWishlist={toggleWishlist}
+                    onToggleCompare={toggleCompare}
+                    onAddToCart={(it) => handleAddToCart(it, 1)}
+                    onQuickView={handleOpenProduct}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Results count */}
           <div className="flex items-center justify-between mb-4">
@@ -512,116 +863,91 @@ const Marketplace = () => {
           {loading ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5">
               {[...Array(8)].map((_, i) => (
-                <div key={i} className="bg-white rounded-2xl p-4 animate-pulse border border-gray-100">
-                  <div className="bg-gray-200 h-40 rounded-xl mb-3" />
-                  <div className="h-3 bg-gray-200 rounded mb-2 w-2/3" />
-                  <div className="h-4 bg-gray-200 rounded mb-3" />
-                  <div className="h-3 bg-gray-200 rounded w-1/2" />
+                <div key={i} className="bg-white dark:bg-[#11261E] rounded-2xl p-4 animate-pulse border border-gray-100 dark:border-[#1E3B2F]">
+                  <div className="bg-gray-200 dark:bg-slate-800 h-40 rounded-xl mb-3" />
+                  <div className="h-3 bg-gray-200 dark:bg-slate-800 rounded mb-2 w-2/3" />
+                  <div className="h-4 bg-gray-200 dark:bg-slate-800 rounded mb-3" />
+                  <div className="h-3 bg-gray-200 dark:bg-slate-800 rounded w-1/2" />
                 </div>
               ))}
             </div>
           ) : filtered.length === 0 ? (
-            <div className="text-center py-20 bg-white rounded-3xl border border-dashed border-gray-200">
-              <Package className="w-16 h-16 text-gray-300 mx-auto mb-4" />
-              <h3 className="text-xl font-bold text-gray-600 mb-2">{t("no_products_found")}</h3>
+            <div className="text-center py-20 bg-white dark:bg-[#11261E] rounded-3xl border border-dashed border-gray-200 dark:border-[#1E3B2F] space-y-3">
+              <Package className="w-16 h-16 text-gray-300 mx-auto" />
+              <h3 className="text-xl font-bold text-gray-600 dark:text-slate-200">{t("no_products_found")}</h3>
               <p className="text-gray-400">{t("try_a_different_sear")}</p>
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="px-4 py-2 rounded-xl bg-[#047857] text-white text-xs font-bold cursor-pointer"
+              >
+                Reset All Filters
+              </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5">
-              {filtered.map(item => {
-                const stars = item.average_rating || 0;
-                const reviewsCount = item.review_count || 0;
-                const cardPricing = computeProductPricing(item, 1, 'onetime');
-                const discount = cardPricing.discountPct;
-                const originalPrice = cardPricing.originalPrice > cardPricing.sellingPrice ? cardPricing.originalPrice.toFixed(2) : null;
-                const inWishlist = wishlist.includes(item.id);
-
-                return (
-                  <motion.div
+            <div className="space-y-6">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5">
+                {pagedSupplies.map((item) => (
+                  <ProductCard
                     key={item.id}
-                    layout
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    whileHover={{ y: -4 }}
-                    className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden flex flex-col group cursor-pointer"
-                    onClick={() => handleOpenProduct(item)}
+                    item={item}
+                    inWishlist={wishlist.includes(item.id)}
+                    isCompared={compareIds.includes(item.id)}
+                    onToggleWishlist={toggleWishlist}
+                    onToggleCompare={toggleCompare}
+                    onAddToCart={(it) => handleAddToCart(it, 1)}
+                    onQuickView={handleOpenProduct}
+                  />
+                ))}
+              </div>
+
+              {totalPages > 1 && (
+                <div className="flex items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    disabled={page <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="px-4 py-2 rounded-xl border border-slate-200 dark:border-[#1E3B2F] text-xs font-bold disabled:opacity-40 cursor-pointer"
                   >
-                    {/* Image */}
-                    <div className="relative bg-gradient-to-br from-gray-50 to-gray-100 h-40 flex items-center justify-center overflow-hidden">
-                      <SafeProductImage
-                        src={item.image_url}
-                        alt={item.name}
-                        category={item.category}
-                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                      />
-                      {/* Discount Badge */}
-                      {discount > 0 && (
-                        <span className="absolute top-2 left-2 bg-red-500 text-white text-xs font-bold px-2 py-1 rounded-lg">
-                          -{discount}%
-                        </span>
-                      )}
-                      {/* Wishlist */}
-                      <button
-                        onClick={e => { e.stopPropagation(); toggleWishlist(item.id); }}
-                        className={`absolute top-2 right-2 p-1.5 rounded-full shadow transition ${inWishlist ? 'bg-red-100 text-red-500' : 'bg-white/80 text-gray-400 hover:text-red-400'}`}
-                      >
-                        <Heart size={14} fill={inWishlist ? 'currentColor' : 'none'} />
-                      </button>
-                    </div>
-
-                    {/* Body */}
-                    <div className="p-4 flex flex-col flex-1">
-                      <span className="text-xs font-bold text-green-600 uppercase tracking-wide mb-1">{item.category}</span>
-                      <h3 className="font-bold text-gray-900 text-sm leading-snug mb-1 line-clamp-2">{item.name}</h3>
-
-                      {/* Stars */}
-                      <div className="flex items-center gap-1 mb-2">
-                        <div className="flex">
-                          {[1,2,3,4,5].map(s => (
-                            <Star key={s} size={11} className={s <= Math.round(stars) ? 'text-amber-400 fill-amber-400' : 'text-gray-200 fill-gray-200'} />
-                          ))}
-                        </div>
-                        <span className="text-xs text-gray-400">({reviewsCount})</span>
-                      </div>
-
-                      <div className="mt-auto">
-                        <div className="flex items-end gap-2 mb-3">
-                          <span className="font-bold text-lg text-gray-900">₹{item.price.toFixed(2)}</span>
-                          {originalPrice && <span className="text-xs text-gray-400 line-through">₹{originalPrice}</span>}
-                        </div>
-                        <div className="flex items-center justify-between gap-2 mb-3">
-                          <span className={`text-xs font-bold px-2 py-1 rounded-full ${item.stock_quantity > 0 ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                            {item.stock_quantity > 0 ? `${item.stock_quantity} in stock` : 'Out of stock'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => { e.stopPropagation(); toggleCompare(item.id); }}
-                            className={`text-xs font-semibold px-2 py-1 rounded-lg border transition ${
-                              compareIds.includes(item.id)
-                                ? 'bg-[#096B50] text-white border-[#096B50]'
-                                : 'bg-gray-50 text-gray-600 border-gray-200 hover:border-[#096B50]'
-                            }`}
-                          >
-                            {compareIds.includes(item.id) ? '✓ Compare' : '+ Compare'}
-                          </button>
-                        </div>
-                        <div className="text-xs font-medium text-gray-500 flex items-center gap-1 mb-2.5">
-                          <ShieldCheck size={12} className="text-[#096B50]" />
-                          <span>{item.seller_name || 'Dr Agri Catalog Partner'}</span>
-                        </div>
-                        <button
-                          disabled={item.stock_quantity === 0}
-                          onClick={e => { e.stopPropagation(); handleAddToCart(item); }}
-                          className={`w-full py-2 text-white rounded-xl text-sm font-bold transition flex items-center justify-center gap-2 shadow-sm ${item.stock_quantity > 0 ? 'bg-green-600 hover:bg-green-700 shadow-green-100' : 'bg-gray-400 cursor-not-allowed'}`}
-                        >
-                          <ShoppingCart size={14} /> {item.stock_quantity > 0 ? 'Add to Cart' : 'Out of Stock'}
-                        </button>
-                      </div>
-                    </div>
-                  </motion.div>
-                );
-              })}
+                    Previous
+                  </button>
+                  <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    Page {page} of {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={page >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="px-4 py-2 rounded-xl border border-slate-200 dark:border-[#1E3B2F] text-xs font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
             </div>
+          )}
+
+          {/* Recently Viewed Strip */}
+          {recentlyViewed.length > 0 && category === 'all' && !search && (
+            <section className="mt-10 space-y-3">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Clock size={18} className="text-[#047857]" /> Recently Viewed
+              </h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                {recentlyViewed.slice(0, 4).map((rv) => (
+                  <ProductCard
+                    key={`rv-${rv.id}`}
+                    item={rv}
+                    inWishlist={wishlist.includes(rv.id)}
+                    isCompared={compareIds.includes(rv.id)}
+                    onToggleWishlist={toggleWishlist}
+                    onToggleCompare={toggleCompare}
+                    onAddToCart={(it) => handleAddToCart(it, 1)}
+                    onQuickView={handleOpenProduct}
+                  />
+                ))}
+              </div>
+            </section>
           )}
         </div>
       )}
@@ -869,10 +1195,14 @@ const Marketplace = () => {
                       <Link to={`/tracking/${order.order_ref}`} className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition shadow-lg shadow-blue-600/20">
                         <Navigation size={18} />{t("track_package")}</Link>
                       <button 
-                        onClick={() => window.open(`${import.meta.env.VITE_API_URL || 'https://dr-agri-ai.onrender.com/api/v1'}/invoices/download/${order.order_ref}`, '_blank')}
-                        className="w-full bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition shadow-sm"
+                        type="button"
+                        disabled={downloadingInvoiceRef === order.order_ref}
+                        onClick={() => handleDownloadInvoice(order.order_ref)}
+                        className="w-full bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition shadow-sm disabled:opacity-50"
                       >
-                        <FileText size={18} />{t("download_invoice")}</button>
+                        <FileText size={18} />
+                        {downloadingInvoiceRef === order.order_ref ? 'Downloading...' : t("download_invoice")}
+                      </button>
                       {(order.can_cancel !== undefined ? order.can_cancel : !['cancelled', 'delivered', 'refunded', 'picked up', 'out for delivery'].includes(String(order.delivery_status || order.status || '').toLowerCase())) && (
                         <button
                           type="button"

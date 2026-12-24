@@ -8,6 +8,7 @@ import 'react-toastify/dist/ReactToastify.css';
 import DashboardLayout from './components/layout/DashboardLayout';
 import AdminLayout from './components/layout/AdminLayout';
 import DeliveryLayout from './components/layout/DeliveryLayout';
+import SellerLayout from './components/layout/SellerLayout';
 import AuthLayout from './components/layout/AuthLayout';
 import ProtectedRoute from './components/layout/ProtectedRoute';
 import RoleRoute from './components/layout/RoleRoute';
@@ -36,6 +37,11 @@ const TermsOfService = lazy(() => import('./pages/TermsOfService'));
 const Finance = lazy(() => import('./pages/Finance'));
 const Agronomy = lazy(() => import('./pages/Agronomy'));
 const Marketplace = lazy(() => import('./pages/Marketplace'));
+const ProductDetailsPage = lazy(() => import('./pages/marketplace/ProductDetailsPage'));
+const SellerStorefrontPage = lazy(() => import('./pages/marketplace/SellerStorefrontPage'));
+const ShoppingCartPage = lazy(() => import('./pages/marketplace/ShoppingCartPage'));
+const CheckoutPage = lazy(() => import('./pages/marketplace/CheckoutPage'));
+const MyOrdersPage = lazy(() => import('./pages/marketplace/MyOrdersPage'));
 const Consultation = lazy(() => import('./pages/Consultation'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Admin = lazy(() => import('./pages/Admin'));
@@ -45,6 +51,7 @@ const OrderSuccess = lazy(() => import('./pages/OrderSuccess'));
 const Support = lazy(() => import('./pages/Support'));
 const ExpertDashboard = lazy(() => import('./pages/ExpertDashboard'));
 const Deliveries = lazy(() => import('./pages/Deliveries'));
+const SellerPortal = lazy(() => import('./pages/marketplace/SellerPortal'));
 const AdvertiserDashboard = lazy(() => import('./pages/AdvertiserDashboard'));
 const SoilLab = lazy(() => import('./pages/SoilLab'));
 const CommunityHub = lazy(() => import('./pages/CommunityHub'));
@@ -247,6 +254,11 @@ function App() {
             <Route path="community" element={<CommunityHub />} />
             <Route path="agronomy" element={<Agronomy />} />
             <Route path="marketplace" element={<Marketplace />} />
+            <Route path="marketplace/product/:id" element={<ProductDetailsPage />} />
+            <Route path="marketplace/seller/:sellerId" element={<SellerStorefrontPage />} />
+            <Route path="marketplace/cart" element={<ShoppingCartPage />} />
+            <Route path="marketplace/checkout" element={<CheckoutPage />} />
+            <Route path="marketplace/orders" element={<MyOrdersPage />} />
             <Route path="tracking/:orderId" element={<OrderTracking />} />
             <Route path="order-success/:orderId" element={<OrderSuccess />} />
             <Route path="consult" element={<Consultation />} />
@@ -289,6 +301,16 @@ function App() {
           }>
             <Route path="deliveries" element={<Deliveries />} />
             <Route path="deliveries/:section" element={<Deliveries />} />
+          </Route>
+
+          {/* Dedicated Seller Portal Layout (KYC onboarding open to farmers, store ops gated by verification) */}
+          <Route element={
+            <RoleRoute allowedRoles={['FARMER', 'SELLER', 'NURSERY_MANAGER', 'ADMIN', 'SUPER_ADMIN']}>
+              <SellerLayout />
+            </RoleRoute>
+          }>
+            <Route path="seller" element={<SellerPortal />} />
+            <Route path="seller/:section" element={<SellerPortal />} />
           </Route>
 
           {/* Dedicated SaaS Admin Panel Layout (No farmer footer or bottom nav) */}

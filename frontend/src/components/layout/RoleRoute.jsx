@@ -7,6 +7,8 @@ const ROLE_HOME_ROUTES = {
   WAREHOUSE_MANAGER: '/admin/delivery-dashboard',
   AGRONOMY_EXPERT: '/expert-dashboard',
   ADVERTISER: '/advertiser',
+  SELLER: '/seller',
+  NURSERY_MANAGER: '/seller',
   ADMIN: '/admin/overview',
   SUPER_ADMIN: '/admin/overview',
 };

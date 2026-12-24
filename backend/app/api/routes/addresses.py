@@ -8,6 +8,7 @@ Strictly scoped to the authenticated user:
 """
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -25,12 +26,14 @@ router = APIRouter()
 
 class AddressPayload(BaseModel):
     label: str = Field(default="Home", min_length=1, max_length=40)
+    address_type: Optional[str] = Field(default="Farm", max_length=30)
     recipient_name: Optional[str] = Field(default=None, max_length=80)
     phone: Optional[str] = Field(default=None, max_length=24)
     street_address: str = Field(min_length=2, max_length=240)
     village: Optional[str] = Field(default=None, max_length=80)
     taluk: Optional[str] = Field(default=None, max_length=80)
     district: Optional[str] = Field(default=None, max_length=80)
+    state: Optional[str] = Field(default="Karnataka", max_length=80)
     pincode: Optional[str] = Field(default=None, max_length=12)
     landmark: Optional[str] = Field(default=None, max_length=160)
     delivery_instructions: Optional[str] = Field(default=None, max_length=240)
@@ -44,12 +47,14 @@ def _serialize_address(doc: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": str(doc.get("id") or doc.get("_id")),
         "label": doc.get("label") or "Home",
+        "address_type": doc.get("address_type") or "Farm",
         "recipient_name": doc.get("recipient_name"),
         "phone": doc.get("phone"),
         "street_address": doc.get("street_address") or "",
         "village": doc.get("village") or "",
         "taluk": doc.get("taluk") or "",
         "district": doc.get("district") or "",
+        "state": doc.get("state") or "Karnataka",
         "pincode": doc.get("pincode") or "",
         "landmark": doc.get("landmark") or "",
         "delivery_instructions": doc.get("delivery_instructions") or "",
@@ -96,6 +101,9 @@ async def create_saved_address(
         raise HTTPException(status_code=400, detail="Maximum of 15 saved addresses allowed per account.")
 
     c_lat, c_lng = _clean_coords(payload.lat, payload.lng)
+    pin_clean = (payload.pincode or "").strip()
+    if pin_clean and not re.match(r"^[1-9]\d{5}$", pin_clean):
+        raise HTTPException(status_code=400, detail="PIN code must be a valid 6-digit Indian postal code.")
     make_default = bool(payload.is_default or existing_count == 0)
     now_dt = datetime.now(timezone.utc)
 
@@ -106,13 +114,15 @@ async def create_saved_address(
         "id": str(uuid.uuid4()),
         "user_id": uid,
         "label": payload.label.strip(),
+        "address_type": (payload.address_type or "Farm").strip(),
         "recipient_name": (payload.recipient_name or current_user.name or "").strip() or None,
         "phone": (payload.phone or getattr(current_user, "phone", None) or "").strip() or None,
         "street_address": payload.street_address.strip(),
         "village": (payload.village or "").strip(),
         "taluk": (payload.taluk or "").strip(),
         "district": (payload.district or "").strip(),
-        "pincode": (payload.pincode or "").strip(),
+        "state": (payload.state or "Karnataka").strip(),
+        "pincode": pin_clean,
         "landmark": (payload.landmark or "").strip(),
         "delivery_instructions": (payload.delivery_instructions or "").strip(),
         "lat": c_lat,
@@ -138,19 +148,24 @@ async def update_saved_address(
         raise HTTPException(status_code=404, detail="Saved address not found")
 
     c_lat, c_lng = _clean_coords(payload.lat, payload.lng)
+    pin_clean = (payload.pincode or "").strip()
+    if pin_clean and not re.match(r"^[1-9]\d{5}$", pin_clean):
+        raise HTTPException(status_code=400, detail="PIN code must be a valid 6-digit Indian postal code.")
     now_dt = datetime.now(timezone.utc)
     if payload.is_default:
         await db["saved_addresses"].update_many({"user_id": uid, "is_default": True}, {"$set": {"is_default": False}})
 
     updates = {
         "label": payload.label.strip(),
+        "address_type": (payload.address_type or existing.get("address_type") or "Farm").strip(),
         "recipient_name": (payload.recipient_name or existing.get("recipient_name") or "").strip() or None,
         "phone": (payload.phone or existing.get("phone") or "").strip() or None,
         "street_address": payload.street_address.strip(),
         "village": (payload.village or "").strip(),
         "taluk": (payload.taluk or "").strip(),
         "district": (payload.district or "").strip(),
-        "pincode": (payload.pincode or "").strip(),
+        "state": (payload.state or existing.get("state") or "Karnataka").strip(),
+        "pincode": pin_clean,
         "landmark": (payload.landmark or "").strip(),
         "delivery_instructions": (payload.delivery_instructions or "").strip(),
         "lat": c_lat,
@@ -161,6 +176,22 @@ async def update_saved_address(
     await db["saved_addresses"].update_one({"id": address_id, "user_id": uid}, {"$set": updates})
     merged = {**existing, **updates}
     return _serialize_address(merged)
+
+
+@router.patch("/{address_id}/default")
+async def set_default_address(
+    address_id: str,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    existing = await db["saved_addresses"].find_one({"id": address_id, "user_id": uid})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Saved address not found")
+    await db["saved_addresses"].update_many({"user_id": uid, "is_default": True}, {"$set": {"is_default": False}})
+    now_dt = datetime.now(timezone.utc)
+    await db["saved_addresses"].update_one({"id": address_id, "user_id": uid}, {"$set": {"is_default": True, "updated_at": now_dt}})
+    return _serialize_address({**existing, "is_default": True, "updated_at": now_dt})
 
 
 @router.delete("/{address_id}")

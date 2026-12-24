@@ -16,6 +16,7 @@ import AdminGovernanceModule from '../components/admin/AdminGovernanceModule';
 import AdminOperationsModules from '../components/admin/AdminOperationsModules';
 import AdminDeliverySuite from '../components/admin/AdminDeliverySuite';
 import AdminDetailDrawer from '../components/admin/AdminDetailDrawer';
+import AdminMarketplaceGovModule from '../components/admin/AdminMarketplaceGovModule';
 
 const DELIVERY_SUITE_TABS = new Set([
   'delivery-dashboard',
@@ -387,6 +388,7 @@ const Admin = ({ defaultTab = 'overview' }) => {
         price: parseFloat(productForm.price),
         stock_quantity: parseInt(productForm.stock_quantity, 10) || 0,
         discount_percentage: parseFloat(productForm.discount_percentage) || 0,
+        gst_rate: productForm.gst_rate !== '' && productForm.gst_rate !== undefined ? parseFloat(productForm.gst_rate) : undefined,
       };
       if (editingProduct) {
         const res = await api.put(`/admin/products/${editingProduct.id}`, payload);
@@ -686,6 +688,14 @@ const Admin = ({ defaultTab = 'overview' }) => {
         />
       )}
 
+      {(activeTab === 'sellers' ||
+        activeTab === 'moderation' ||
+        activeTab === 'coupons' ||
+        activeTab === 'reviews' ||
+        activeTab === 'settlements') && (
+        <AdminMarketplaceGovModule mode={activeTab} />
+      )}
+
       {(activeTab === 'users' ||
         activeTab === 'farmers' ||
         activeTab === 'permissions' ||
@@ -795,6 +805,10 @@ const Admin = ({ defaultTab = 'overview' }) => {
             setProductForm({
               name: '',
               category: 'Seeds',
+              brand: '',
+              pack_size: '',
+              gst_rate: '',
+              safety_precautions: '',
               price: '',
               description: '',
               dosage_per_acre: '',
@@ -810,6 +824,10 @@ const Admin = ({ defaultTab = 'overview' }) => {
             setProductForm({
               name: p.name || '',
               category: p.category || 'Seeds',
+              brand: p.brand || '',
+              pack_size: p.pack_size || '',
+              gst_rate: p.gst_rate ?? '',
+              safety_precautions: p.safety_precautions || '',
               price: p.price ?? '',
               description: p.description || '',
               dosage_per_acre: p.dosage_per_acre || '',
@@ -1073,6 +1091,7 @@ const Admin = ({ defaultTab = 'overview' }) => {
                   <option value="DELIVERY_PARTNER">Delivery Partner</option>
                   <option value="WAREHOUSE_MANAGER">Warehouse Manager</option>
                   <option value="NURSERY_MANAGER">Nursery Manager</option>
+                  <option value="SELLER">Seller / Vendor</option>
                   <option value="ADVERTISER">Advertiser</option>
                   <option value="ADMIN">Admin</option>
                   <option value="SUPER_ADMIN">Super Admin</option>
@@ -1102,6 +1121,7 @@ const Admin = ({ defaultTab = 'overview' }) => {
               <option value="DELIVERY_PARTNER">Delivery Partner</option>
               <option value="WAREHOUSE_MANAGER">Warehouse Manager</option>
               <option value="NURSERY_MANAGER">Nursery Manager</option>
+              <option value="SELLER">Seller / Vendor</option>
               <option value="ADVERTISER">Advertiser</option>
               <option value="ADMIN">Admin</option>
               <option value="SUPER_ADMIN">Super Admin</option>
@@ -1177,6 +1197,24 @@ const Admin = ({ defaultTab = 'overview' }) => {
               <input type="checkbox" checked={productForm.is_organic} onChange={(e) => setProductForm({ ...productForm, is_organic: e.target.checked })} className="w-4 h-4 rounded text-[#047857]" />
               <span className="text-xs font-semibold">Organic Certified</span>
             </label>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-semibold mb-1">Brand</label>
+              <input type="text" value={productForm.brand || ''} onChange={(e) => setProductForm({ ...productForm, brand: e.target.value })} placeholder="Brand" className="w-full px-3 py-2 border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 rounded-lg text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Pack Size</label>
+              <input type="text" value={productForm.pack_size || ''} onChange={(e) => setProductForm({ ...productForm, pack_size: e.target.value })} placeholder="1 kg" className="w-full px-3 py-2 border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 rounded-lg text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">GST (%)</label>
+              <input type="number" step="0.5" min="0" max="28" value={productForm.gst_rate ?? ''} onChange={(e) => setProductForm({ ...productForm, gst_rate: e.target.value })} placeholder="5" className="w-full px-3 py-2 border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 rounded-lg text-sm" />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1">Safety Precautions</label>
+            <input type="text" value={productForm.safety_precautions || ''} onChange={(e) => setProductForm({ ...productForm, safety_precautions: e.target.value })} placeholder="Storage & safety instructions..." className="w-full px-3.5 py-2 border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 rounded-lg text-sm" />
           </div>
           <div>
             <label className="block text-xs font-semibold mb-1">Image URL</label>

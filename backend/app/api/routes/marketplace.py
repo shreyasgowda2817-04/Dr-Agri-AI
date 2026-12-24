@@ -1,9 +1,22 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from typing import List, Optional, Dict, Any
+import cloudinary
+import cloudinary.uploader
+import os
+from app.core.config import settings
 from app.services.delivery_engine import record_status_event, validate_coords, emit_delivery_event
 from app.api.dependencies import get_current_user, get_optional_current_user
 from app.models.user import UserResponse
-from app.models.marketplace import Product, CropListing, Bid, ProductReview
+from app.models.marketplace import (
+    Product,
+    CropListing,
+    Bid,
+    ProductReview,
+    CartItemPayload,
+    CartMergePayload,
+    CartItemUpdatePayload,
+    ReviewReportPayload,
+)
 from app.models.mongo_models import MongoOrder, MongoShipment, MongoWarehouseItem, MongoInventoryLog
 from app.services.notification_service import NotificationService
 from app.core.database import get_mongo_db
@@ -13,7 +26,8 @@ import inspect
 import random
 import re
 import string
-from pydantic import BaseModel
+import uuid
+from pydantic import BaseModel, Field
 
 router = APIRouter()
 
@@ -175,6 +189,36 @@ def _compute_ai_guidance(
     }
 
 
+def _default_gst_rate(category: str) -> float:
+    low = str(category or "").strip().lower()
+    if any(k in low for k in ("seed", "nursery", "organic")):
+        return 0.0
+    if "fertilizer" in low:
+        return 5.0
+    return 18.0
+
+
+def _enrich_variant(v: dict, fallback_gst: float) -> dict:
+    v_copy = dict(v or {})
+    price = round(float(v_copy.get("price") or 0.0), 2)
+    disc = max(0.0, min(90.0, float(v_copy.get("discount_percentage") or 0.0)))
+    orig = v_copy.get("original_price") or v_copy.get("mrp")
+    if orig and float(orig) > price:
+        orig_p = round(float(orig), 2)
+    elif disc > 0 and price > 0:
+        orig_p = round(price / (1.0 - disc / 100.0), 2)
+    else:
+        orig_p = price
+    v_copy["variant_id"] = str(v_copy.get("variant_id") or v_copy.get("id") or v_copy.get("sku") or v_copy.get("label") or "default")
+    v_copy["label"] = str(v_copy.get("label") or v_copy.get("pack_size") or "Standard")
+    v_copy["price"] = price
+    v_copy["original_price"] = orig_p
+    v_copy["discount_percentage"] = disc
+    v_copy["stock_quantity"] = int(v_copy.get("stock_quantity") or 0)
+    v_copy["gst_rate"] = float(v_copy.get("gst_rate") if v_copy.get("gst_rate") is not None else fallback_gst)
+    return v_copy
+
+
 def _enrich_product(
     raw: dict,
     sellers_map: Dict[str, dict],
@@ -211,6 +255,16 @@ def _enrich_product(
 
     p["seller_name"] = seller_name
     p["seller_verified"] = seller_verified
+    p["brand"] = str(p.get("brand") or seller_name)
+    p["sku"] = str(p.get("sku") or (f"AGRI-{pid[:6].upper()}" if pid else "AGRI-ITEM"))
+    p["gst_rate"] = float(p.get("gst_rate") if p.get("gst_rate") is not None else _default_gst_rate(cat))
+    p["return_policy_days"] = int(
+        p.get("return_policy_days")
+        if p.get("return_policy_days") is not None
+        else (0 if cat.strip().lower() == "nursery" else 7)
+    )
+    p["moderation_status"] = str(p.get("moderation_status") or "approved")
+    p["is_active"] = bool(p.get("is_active", True))
 
     disc = max(0.0, min(90.0, float(p.get("discount_percentage") or 0.0)))
     price = round(float(p.get("price") or 0.0), 2)
@@ -225,6 +279,9 @@ def _enrich_product(
     p["price"] = price
     p["discount_percentage"] = disc
     p["original_price"] = orig_price
+
+    raw_variants = p.get("variants") if isinstance(p.get("variants"), list) else []
+    p["variants"] = [_enrich_variant(v, p["gst_rate"]) for v in raw_variants]
 
     if pid in rev_stats_map:
         p["average_rating"] = round(float(rev_stats_map[pid]["avg"]), 1)
@@ -296,18 +353,407 @@ async def _load_marketplace_context(db, current_user: Optional[UserResponse]):
     return sellers_map, rev_stats_map, farmer_crops, farmer_reports
 
 
+def _is_public_catalog_product(prod: dict) -> bool:
+    if prod.get("is_active") is False:
+        return False
+    mod_status = str(prod.get("moderation_status") or "approved").strip().lower()
+    return mod_status == "approved"
+
+
+def _item_key(product_id: str, variant_id: Optional[str] = None) -> str:
+    return f"{product_id}::{variant_id}" if variant_id else str(product_id)
+
+
+def _resolve_cart_entry_pricing(prod: dict, variant_id: Optional[str], purchase_mode: str = "onetime") -> dict:
+    cat = str(prod.get("category") or "")
+    variants = prod.get("variants") if isinstance(prod.get("variants"), list) else []
+    selected_var = None
+    if variant_id and variants:
+        selected_var = next((v for v in variants if str(v.get("variant_id") or v.get("id") or "") == str(variant_id)), None)
+    base_price = round(float((selected_var or prod).get("price") or 0.0), 2)
+    stock_avail = int((selected_var or prod).get("stock_quantity") or 0)
+    eligible_sub = bool(prod.get("is_subscription_eligible")) or (cat.strip().lower() in _RECURRING_CATEGORIES)
+    sub_active = eligible_sub and purchase_mode == "subscribe"
+    unit_price = round(base_price * (0.9 if sub_active else 1.0), 2)
+    gst_rate = float((selected_var or prod).get("gst_rate") if (selected_var or prod).get("gst_rate") is not None else _default_gst_rate(cat))
+    return {
+        "unit_price": unit_price,
+        "base_price": base_price,
+        "stock_quantity": stock_avail,
+        "variant_id": str(selected_var.get("variant_id")) if selected_var else None,
+        "variant_label": (selected_var.get("label") or selected_var.get("pack_size")) if selected_var else (prod.get("pack_size") or prod.get("unit")),
+        "purchase_mode": "subscribe" if sub_active else "onetime",
+        "gst_rate": gst_rate,
+    }
+
+
+async def _hydrate_server_cart(db, cart_doc: Optional[dict]) -> dict:
+    entries = list((cart_doc or {}).get("items") or [])
+    if not entries:
+        return {"items": [], "saved_for_later": [], "subtotal": 0.0, "total_quantity": 0}
+    prods = await db["products"].find().to_list(500)
+    pmap = {str(p.get("id") or ""): p for p in (prods or [])}
+    active_items: List[dict] = []
+    saved_items: List[dict] = []
+    subtotal = 0.0
+    total_qty = 0
+
+    for entry in entries:
+        pid = str(entry.get("product_id") or "")
+        prod = pmap.get(pid)
+        if not prod or not _is_public_catalog_product(prod):
+            continue
+        pricing = _resolve_cart_entry_pricing(prod, entry.get("variant_id"), entry.get("purchase_mode", "onetime"))
+        qty = max(1, min(int(entry.get("quantity") or 1), max(1, pricing["stock_quantity"]))) if pricing["stock_quantity"] > 0 else 1
+        img = prod.get("image_url") if _is_valid_image_url(prod.get("image_url")) else None
+        hydrated = {
+            "item_key": _item_key(pid, pricing["variant_id"]),
+            "id": pid,
+            "product_id": pid,
+            "name": prod.get("name"),
+            "category": prod.get("category"),
+            "brand": prod.get("brand") or prod.get("seller_name") or "Dr Agri Catalog Partner",
+            "seller_id": prod.get("seller_id"),
+            "price": pricing["unit_price"],
+            "base_price": pricing["base_price"],
+            "quantity": qty,
+            "stock_quantity": pricing["stock_quantity"],
+            "variant_id": pricing["variant_id"],
+            "variant_label": pricing["variant_label"],
+            "purchase_mode": pricing["purchase_mode"],
+            "gst_rate": pricing["gst_rate"],
+            "image_url": img,
+            "save_for_later": bool(entry.get("save_for_later")),
+        }
+        if hydrated["save_for_later"]:
+            saved_items.append(hydrated)
+        else:
+            active_items.append(hydrated)
+            subtotal += pricing["unit_price"] * qty
+            total_qty += qty
+
+    return {
+        "items": active_items,
+        "saved_for_later": saved_items,
+        "subtotal": round(subtotal, 2),
+        "total_quantity": total_qty,
+    }
+
+
+def _score_product_relevance(p: dict, q_low: str) -> int:
+    name_l = str(p.get("name") or "").lower()
+    cat_l = str(p.get("category") or "").lower()
+    brand_l = str(p.get("brand") or "").lower()
+    desc_l = str(p.get("description") or "").lower()
+    crops_l = " ".join(str(c).lower() for c in (p.get("target_crops") or []))
+    if name_l.startswith(q_low):
+        return 100
+    if q_low in name_l:
+        return 80
+    if q_low in crops_l or q_low in brand_l:
+        return 60
+    if q_low in cat_l:
+        return 50
+    if q_low in desc_l:
+        return 30
+    return 0
+
+
 @router.get("/supplies")
 async def get_supplies(
+    q: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+    brand: Optional[str] = Query(default=None),
+    crop: Optional[str] = Query(default=None),
+    min_price: Optional[float] = Query(default=None, ge=0.0),
+    max_price: Optional[float] = Query(default=None, ge=0.0),
+    min_rating: Optional[float] = Query(default=None, ge=0.0, le=5.0),
+    in_stock: bool = Query(default=False),
+    organic_only: bool = Query(default=False),
+    featured: bool = Query(default=False),
+    sort: str = Query(default="relevance"),
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=48, ge=1, le=200),
+    paginated: bool = Query(default=False),
     current_user: Optional[UserResponse] = Depends(get_optional_current_user),
     db = Depends(get_mongo_db),
 ):
-    """Returns verified catalog of farming supplies enriched with pricing, images, and context-aware AI guidance."""
-    products = await db["products"].find().to_list(200)
+    """Returns verified, approved catalog of farming supplies with optional filtering, sorting & pagination."""
+    products = await db["products"].find().to_list(500)
+    visible = [p for p in (products or []) if _is_public_catalog_product(p)]
     sellers_map, rev_stats_map, farmer_crops, farmer_reports = await _load_marketplace_context(db, current_user)
-    return [
+    enriched = [
         _enrich_product(p, sellers_map, rev_stats_map, farmer_crops, farmer_reports)
-        for p in (products or [])
+        for p in visible
     ]
+
+    all_brands = sorted({str(p.get("brand") or "").strip() for p in enriched if str(p.get("brand") or "").strip()})
+    all_categories = sorted({str(p.get("category") or "").strip() for p in enriched if str(p.get("category") or "").strip()})
+    all_crops = sorted({str(c).strip() for p in enriched for c in (p.get("target_crops") or []) if str(c).strip()})
+    prices = [float(p.get("price") or 0.0) for p in enriched]
+
+    filtered = enriched
+    if category and category.strip().lower() not in ("", "all"):
+        cat_low = category.strip().lower()
+        filtered = [p for p in filtered if str(p.get("category") or "").strip().lower() == cat_low]
+    if brand and brand.strip().lower() not in ("", "all"):
+        br_low = brand.strip().lower()
+        filtered = [p for p in filtered if str(p.get("brand") or "").strip().lower() == br_low]
+    if crop and crop.strip().lower() not in ("", "all"):
+        cr_low = crop.strip().lower()
+        filtered = [
+            p for p in filtered
+            if any(cr_low in str(tc).lower() for tc in (p.get("target_crops") or []))
+            or cr_low in str(p.get("name") or "").lower()
+            or cr_low in str(p.get("description") or "").lower()
+        ]
+    if min_price is not None:
+        filtered = [p for p in filtered if float(p.get("price") or 0.0) >= min_price]
+    if max_price is not None:
+        filtered = [p for p in filtered if float(p.get("price") or 0.0) <= max_price]
+    if min_rating is not None and min_rating > 0:
+        filtered = [p for p in filtered if float(p.get("average_rating") or 0.0) >= min_rating]
+    if in_stock:
+        filtered = [p for p in filtered if int(p.get("stock_quantity") or 0) > 0]
+    if organic_only:
+        filtered = [p for p in filtered if bool(p.get("is_organic"))]
+    if featured:
+        filtered = [p for p in filtered if bool(p.get("is_featured")) or float(p.get("discount_percentage") or 0) > 0]
+
+    q_clean = str(q or "").strip().lower()
+    if q_clean:
+        scored = [(p, _score_product_relevance(p, q_clean)) for p in filtered]
+        filtered = [p for p, sc in scored if sc > 0]
+        if sort == "relevance":
+            scored_map = {p["id"]: sc for p, sc in scored}
+            filtered.sort(key=lambda item: (scored_map.get(item["id"], 0), float(item.get("average_rating") or 0.0)), reverse=True)
+
+    if sort == "price_asc":
+        filtered.sort(key=lambda item: float(item.get("price") or 0.0))
+    elif sort == "price_desc":
+        filtered.sort(key=lambda item: float(item.get("price") or 0.0), reverse=True)
+    elif sort == "rating":
+        filtered.sort(key=lambda item: (float(item.get("average_rating") or 0.0), int(item.get("review_count") or 0)), reverse=True)
+    elif sort == "newest":
+        filtered.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+    elif sort == "name":
+        filtered.sort(key=lambda item: str(item.get("name") or "").lower())
+
+    if not paginated:
+        return filtered
+
+    total = len(filtered)
+    pages = max(1, (total + limit - 1) // limit)
+    safe_page = min(page, pages)
+    start = (safe_page - 1) * limit
+    slice_items = filtered[start : start + limit]
+    return {
+        "items": slice_items,
+        "total": total,
+        "page": safe_page,
+        "limit": limit,
+        "pages": pages,
+        "facets": {
+            "brands": all_brands,
+            "categories": all_categories,
+            "crops": all_crops,
+            "price_min": min(prices) if prices else 0.0,
+            "price_max": max(prices) if prices else 0.0,
+        },
+    }
+
+
+@router.get("/autocomplete")
+async def marketplace_autocomplete(
+    q: str = Query(..., min_length=1, max_length=80),
+    db=Depends(get_mongo_db),
+):
+    q_low = q.strip().lower()
+    products = await db["products"].find().to_list(500)
+    visible = [p for p in (products or []) if _is_public_catalog_product(p)]
+    suggestions: List[dict] = []
+    seen = set()
+
+    for p in visible:
+        name = str(p.get("name") or "").strip()
+        if q_low in name.lower() and name.lower() not in seen:
+            seen.add(name.lower())
+            suggestions.append({
+                "type": "product",
+                "id": str(p.get("id")),
+                "label": name,
+                "category": p.get("category"),
+                "price": float(p.get("price") or 0.0),
+            })
+        if len(suggestions) >= 6:
+            break
+
+    cats = sorted({str(p.get("category") or "").strip() for p in visible if p.get("category")})
+    for c in cats:
+        if q_low in c.lower() and f"cat:{c.lower()}" not in seen:
+            seen.add(f"cat:{c.lower()}")
+            suggestions.append({"type": "category", "label": c, "category": c})
+
+    crops = sorted({str(tc).strip() for p in visible for tc in (p.get("target_crops") or []) if tc})
+    for cr in crops:
+        if q_low in cr.lower() and f"crop:{cr.lower()}" not in seen:
+            seen.add(f"crop:{cr.lower()}")
+            suggestions.append({"type": "crop", "label": cr})
+
+    return {"suggestions": suggestions[:10]}
+
+
+@router.get("/recommendations")
+async def get_marketplace_recommendations(
+    product_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=8, ge=1, le=20),
+    current_user: Optional[UserResponse] = Depends(get_optional_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Returns transparent crop-based, related, and co-occurring recommendations (distinct from ads)."""
+    products = await db["products"].find().to_list(500)
+    visible = [p for p in (products or []) if _is_public_catalog_product(p)]
+    sellers_map, rev_stats_map, farmer_crops, farmer_reports = await _load_marketplace_context(db, current_user)
+    enriched = [
+        _enrich_product(p, sellers_map, rev_stats_map, farmer_crops, farmer_reports)
+        for p in visible
+    ]
+
+    based_on_crops = [p for p in enriched if p.get("ai_guidance", {}).get("recommended") and p.get("id") != product_id][:limit]
+
+    anchor = next((p for p in enriched if p.get("id") == product_id), None) if product_id else None
+    related_products: List[dict] = []
+    frequently_bought_together: List[dict] = []
+
+    if anchor:
+        a_cat = str(anchor.get("category") or "").lower()
+        a_crops = {str(c).lower() for c in (anchor.get("target_crops") or []) if c}
+        scored_rel = []
+        for cand in enriched:
+            if cand["id"] == anchor["id"]:
+                continue
+            score = 0
+            if str(cand.get("category") or "").lower() == a_cat:
+                score += 3
+            c_crops = {str(c).lower() for c in (cand.get("target_crops") or []) if c}
+            score += 2 * len(a_crops & c_crops)
+            if score > 0:
+                scored_rel.append((cand, score))
+        scored_rel.sort(key=lambda pair: (pair[1], float(pair[0].get("average_rating") or 0.0)), reverse=True)
+        related_products = [pair[0] for pair in scored_rel[:limit]]
+
+        # Check real order co-occurrence first
+        try:
+            co_counts: Dict[str, int] = {}
+            past_orders = await db["orders"].find({"status": {"$nin": ["cancelled", "cancelled_cod"]}}).limit(200).to_list(200)
+            for ord_doc in (past_orders or []):
+                pids_in_ord = {str(it.get("id") or it.get("product_id") or "") for it in (ord_doc.get("items") or [])}
+                if anchor["id"] in pids_in_ord:
+                    for other_pid in pids_in_ord:
+                        if other_pid and other_pid != anchor["id"]:
+                            co_counts[other_pid] = co_counts.get(other_pid, 0) + 1
+            if co_counts:
+                emap = {p["id"]: p for p in enriched}
+                ranked_ids = sorted(co_counts.keys(), key=lambda pid: co_counts[pid], reverse=True)
+                frequently_bought_together = [emap[pid] for pid in ranked_ids if pid in emap][:3]
+        except Exception:
+            pass
+
+        if not frequently_bought_together:
+            # Deterministic complementary pairing by input category
+            complementary_map = {
+                "seeds": ("bio fertilizer", "organic fertilizer", "fertilizer"),
+                "nursery": ("organic fertilizer", "bio fertilizer"),
+                "fertilizer": ("seeds", "pesticide"),
+                "pesticide": ("equipment", "fungicide"),
+                "fungicide": ("equipment", "bio fertilizer"),
+            }
+            targets = complementary_map.get(a_cat, ("organic fertilizer", "fertilizer"))
+            frequently_bought_together = [
+                p for p in enriched
+                if p["id"] != anchor["id"] and str(p.get("category") or "").lower() in targets and int(p.get("stock_quantity") or 0) > 0
+            ][:3]
+
+    return {
+        "based_on_crops": based_on_crops,
+        "related_products": related_products,
+        "frequently_bought_together": frequently_bought_together,
+        "source_note": "Generated from catalog attributes, your registered farm crops, and historical orders (never sponsored).",
+    }
+
+
+@router.get("/sellers/{seller_id}")
+async def get_public_seller_storefront(
+    seller_id: str,
+    current_user: Optional[UserResponse] = Depends(get_optional_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Public storefront profile & approved catalog for a verified marketplace seller (no bank/GST/PII)."""
+    profile = await db["seller_profiles"].find_one({"user_id": seller_id})
+    user_doc = await db["users"].find_one({"id": seller_id})
+    if not profile and not user_doc:
+        raise HTTPException(status_code=404, detail="Seller storefront not found")
+
+    products = await db["products"].find({"seller_id": seller_id}).to_list(300)
+    visible = [p for p in (products or []) if _is_public_catalog_product(p)]
+    sellers_map, rev_stats_map, farmer_crops, farmer_reports = await _load_marketplace_context(db, current_user)
+    enriched = [
+        _enrich_product(p, sellers_map, rev_stats_map, farmer_crops, farmer_reports)
+        for p in visible
+    ]
+    rated = [float(p["average_rating"]) for p in enriched if float(p.get("review_count") or 0) > 0]
+    avg_seller_rating = round(sum(rated) / len(rated), 1) if rated else 0.0
+
+    return {
+        "seller_id": seller_id,
+        "business_name": (profile or {}).get("business_name") or (user_doc or {}).get("name") or "Agri Seller",
+        "is_verified": (profile or {}).get("verification_status") == "approved" or bool((user_doc or {}).get("is_verified")),
+        "district": (profile or {}).get("district") or (user_doc or {}).get("district"),
+        "state": (profile or {}).get("state"),
+        "description": (profile or {}).get("bio") or "Verified agricultural inputs partner on Dr Agri AI.",
+        "average_rating": avg_seller_rating,
+        "product_count": len(enriched),
+        "products": enriched,
+    }
+
+
+@router.post("/upload-image")
+async def upload_marketplace_image(
+    file: UploadFile = File(...),
+    current_user: UserResponse = Depends(get_current_user),
+):
+    """Validates and uploads product or review imagery cleanly (Cloudinary if configured, else /uploads/products)."""
+    allowed_types = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
+    if (file.content_type or "").lower() not in allowed_types:
+        raise HTTPException(status_code=400, detail="Only JPG, PNG, or WebP images are permitted.")
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Image size must not exceed 5 MB.")
+
+    if settings.CLOUDINARY_CLOUD_NAME and settings.CLOUDINARY_API_KEY and settings.CLOUDINARY_API_SECRET:
+        try:
+            cloudinary.config(
+                cloud_name=settings.CLOUDINARY_CLOUD_NAME,
+                api_key=settings.CLOUDINARY_API_KEY,
+                api_secret=settings.CLOUDINARY_API_SECRET,
+                secure=True,
+            )
+            res = cloudinary.uploader.upload(content, folder="dr_agri_products", resource_type="image")
+            return {"url": res["secure_url"], "storage": "cloudinary"}
+        except Exception:
+            pass
+
+    ext_map = {"image/png": "png", "image/webp": "webp", "image/jpeg": "jpg", "image/jpg": "jpg"}
+    ext = ext_map.get((file.content_type or "").lower(), "jpg")
+    os.makedirs(os.path.join("uploads", "products"), exist_ok=True)
+    fname = f"{uuid.uuid4().hex}.{ext}"
+    fpath = os.path.join("uploads", "products", fname)
+    with open(fpath, "wb") as f:
+        f.write(content)
+    return {"url": f"/uploads/products/{fname}", "storage": "local"}
 
 
 @router.get("/supplies/{product_id}")
@@ -320,21 +766,324 @@ async def get_supply_detail(
     prod = await db["products"].find_one({"id": product_id})
     if not prod:
         raise HTTPException(status_code=404, detail="Product not found")
+    user_role = str(getattr(current_user.role, "value", current_user.role) or "").upper() if current_user else ""
+    is_owner_or_admin = bool(
+        current_user and (user_role in {"ADMIN", "SUPER_ADMIN"} or str(prod.get("seller_id") or "") == str(current_user.id))
+    )
+    if not is_owner_or_admin and not _is_public_catalog_product(prod):
+        raise HTTPException(status_code=404, detail="Product not found")
     sellers_map, rev_stats_map, farmer_crops, farmer_reports = await _load_marketplace_context(db, current_user)
     enriched = _enrich_product(prod, sellers_map, rev_stats_map, farmer_crops, farmer_reports)
     try:
         revs = await db["reviews"].find({"product_id": product_id}).to_list(100)
+        visible_revs = []
         for r in (revs or []):
-            if "_id" in r:
-                r["_id"] = str(r["_id"])
-        enriched["reviews"] = revs or []
+            if str(r.get("moderation_status") or "published").lower() in {"hidden", "removed"}:
+                continue
+            row = dict(r)
+            if "_id" in row:
+                row["_id"] = str(row["_id"])
+            visible_revs.append(row)
+        enriched["reviews"] = visible_revs
     except Exception:
         enriched["reviews"] = []
     return enriched
 
+
+@router.get("/cart")
+async def get_server_cart(
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    cart_doc = await db["carts"].find_one({"user_id": uid})
+    return await _hydrate_server_cart(db, cart_doc)
+
+
+@router.post("/cart/items")
+async def add_server_cart_item(
+    payload: CartItemPayload,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    prod = await db["products"].find_one({"id": payload.product_id})
+    if not prod or not _is_public_catalog_product(prod):
+        raise HTTPException(status_code=404, detail="Product not found or unavailable.")
+    pricing = _resolve_cart_entry_pricing(prod, payload.variant_id, payload.purchase_mode)
+    if pricing["stock_quantity"] <= 0 and not payload.save_for_later:
+        raise HTTPException(status_code=400, detail="Product is currently out of stock.")
+
+    now_dt = datetime.now(timezone.utc)
+    cart_doc = await db["carts"].find_one({"user_id": uid}) or {"user_id": uid, "items": []}
+    entries = list(cart_doc.get("items") or [])
+    key = _item_key(payload.product_id, pricing["variant_id"])
+    matched = False
+    for entry in entries:
+        if _item_key(entry.get("product_id"), entry.get("variant_id")) == key:
+            next_qty = (entry.get("quantity") or 0) + payload.quantity
+            if pricing["stock_quantity"] > 0 and next_qty > pricing["stock_quantity"]:
+                next_qty = pricing["stock_quantity"]
+            entry["quantity"] = max(1, next_qty)
+            entry["save_for_later"] = bool(payload.save_for_later)
+            entry["purchase_mode"] = pricing["purchase_mode"]
+            matched = True
+            break
+    if not matched:
+        init_qty = min(payload.quantity, pricing["stock_quantity"]) if pricing["stock_quantity"] > 0 else 1
+        entries.append({
+            "product_id": payload.product_id,
+            "variant_id": pricing["variant_id"],
+            "quantity": max(1, init_qty),
+            "purchase_mode": pricing["purchase_mode"],
+            "save_for_later": bool(payload.save_for_later),
+            "added_at": now_dt,
+        })
+    await db["carts"].update_one(
+        {"user_id": uid},
+        {"$set": {"user_id": uid, "items": entries, "updated_at": now_dt}},
+        upsert=True,
+    )
+    return await _hydrate_server_cart(db, {"user_id": uid, "items": entries})
+
+
+@router.patch("/cart/items/{item_key}")
+async def update_server_cart_item(
+    item_key: str,
+    payload: CartItemUpdatePayload,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    cart_doc = await db["carts"].find_one({"user_id": uid})
+    if not cart_doc:
+        raise HTTPException(status_code=404, detail="Cart item not found")
+    entries = list(cart_doc.get("items") or [])
+    idx = next((i for i, e in enumerate(entries) if _item_key(e.get("product_id"), e.get("variant_id")) == item_key), None)
+    if idx is None:
+        raise HTTPException(status_code=404, detail="Cart item not found")
+
+    if payload.quantity == 0:
+        entries.pop(idx)
+    else:
+        entry = entries[idx]
+        prod = await db["products"].find_one({"id": entry.get("product_id")})
+        if not prod:
+            entries.pop(idx)
+        else:
+            next_var = payload.variant_id if payload.variant_id is not None else entry.get("variant_id")
+            next_mode = payload.purchase_mode if payload.purchase_mode is not None else entry.get("purchase_mode", "onetime")
+            pricing = _resolve_cart_entry_pricing(prod, next_var, next_mode)
+            if payload.quantity is not None:
+                if pricing["stock_quantity"] > 0 and payload.quantity > pricing["stock_quantity"]:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Only {pricing['stock_quantity']} unit(s) available in stock.",
+                    )
+                entry["quantity"] = payload.quantity
+            entry["variant_id"] = pricing["variant_id"]
+            entry["purchase_mode"] = pricing["purchase_mode"]
+            if payload.save_for_later is not None:
+                entry["save_for_later"] = bool(payload.save_for_later)
+    now_dt = datetime.now(timezone.utc)
+    await db["carts"].update_one(
+        {"user_id": uid},
+        {"$set": {"items": entries, "updated_at": now_dt}},
+        upsert=True,
+    )
+    return await _hydrate_server_cart(db, {"user_id": uid, "items": entries})
+
+
+@router.delete("/cart/items/{item_key}")
+async def remove_server_cart_item(
+    item_key: str,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    cart_doc = await db["carts"].find_one({"user_id": uid}) or {"items": []}
+    entries = [e for e in (cart_doc.get("items") or []) if _item_key(e.get("product_id"), e.get("variant_id")) != item_key]
+    await db["carts"].update_one(
+        {"user_id": uid},
+        {"$set": {"items": entries, "updated_at": datetime.now(timezone.utc)}},
+        upsert=True,
+    )
+    return await _hydrate_server_cart(db, {"user_id": uid, "items": entries})
+
+
+@router.delete("/cart")
+async def clear_server_cart(
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    await db["carts"].update_one(
+        {"user_id": uid},
+        {"$set": {"items": [], "updated_at": datetime.now(timezone.utc)}},
+        upsert=True,
+    )
+    return {"items": [], "saved_for_later": [], "subtotal": 0.0, "total_quantity": 0}
+
+
+@router.post("/cart/merge")
+async def merge_guest_cart(
+    payload: CartMergePayload,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    cart_doc = await db["carts"].find_one({"user_id": uid}) or {"user_id": uid, "items": []}
+    entries = list(cart_doc.get("items") or [])
+    prods = await db["products"].find().to_list(500)
+    pmap = {str(p.get("id") or ""): p for p in (prods or [])}
+    now_dt = datetime.now(timezone.utc)
+
+    for g in payload.items:
+        prod = pmap.get(g.product_id)
+        if not prod or not _is_public_catalog_product(prod):
+            continue
+        pricing = _resolve_cart_entry_pricing(prod, g.variant_id, g.purchase_mode)
+        if pricing["stock_quantity"] <= 0 and not g.save_for_later:
+            continue
+        key = _item_key(g.product_id, pricing["variant_id"])
+        existing = next((e for e in entries if _item_key(e.get("product_id"), e.get("variant_id")) == key), None)
+        if existing:
+            next_qty = max(int(existing.get("quantity") or 1), g.quantity)
+            if pricing["stock_quantity"] > 0:
+                next_qty = min(next_qty, pricing["stock_quantity"])
+            existing["quantity"] = max(1, next_qty)
+        else:
+            qty = min(g.quantity, pricing["stock_quantity"]) if pricing["stock_quantity"] > 0 else 1
+            entries.append({
+                "product_id": g.product_id,
+                "variant_id": pricing["variant_id"],
+                "quantity": max(1, qty),
+                "purchase_mode": pricing["purchase_mode"],
+                "save_for_later": bool(g.save_for_later),
+                "added_at": now_dt,
+            })
+    await db["carts"].update_one(
+        {"user_id": uid},
+        {"$set": {"user_id": uid, "items": entries, "updated_at": now_dt}},
+        upsert=True,
+    )
+    return await _hydrate_server_cart(db, {"user_id": uid, "items": entries})
+
+
+@router.get("/wishlist")
+async def get_wishlist(
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    doc = await db["wishlists"].find_one({"user_id": uid}) or {}
+    return {"product_ids": list(doc.get("product_ids") or [])}
+
+
+@router.post("/wishlist/{product_id}")
+async def add_to_wishlist(
+    product_id: str,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    prod = await db["products"].find_one({"id": product_id})
+    if not prod:
+        raise HTTPException(status_code=404, detail="Product not found")
+    doc = await db["wishlists"].find_one({"user_id": uid}) or {}
+    ids = list(dict.fromkeys([*list(doc.get("product_ids") or []), product_id]))
+    await db["wishlists"].update_one(
+        {"user_id": uid},
+        {"$set": {"user_id": uid, "product_ids": ids, "updated_at": datetime.now(timezone.utc)}},
+        upsert=True,
+    )
+    return {"product_ids": ids}
+
+
+@router.delete("/wishlist/{product_id}")
+async def remove_from_wishlist(
+    product_id: str,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    doc = await db["wishlists"].find_one({"user_id": uid}) or {}
+    ids = [pid for pid in (doc.get("product_ids") or []) if pid != product_id]
+    await db["wishlists"].update_one(
+        {"user_id": uid},
+        {"$set": {"user_id": uid, "product_ids": ids, "updated_at": datetime.now(timezone.utc)}},
+        upsert=True,
+    )
+    return {"product_ids": ids}
+
+
+@router.post("/recently-viewed/{product_id}")
+async def record_recently_viewed(
+    product_id: str,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    now_dt = datetime.now(timezone.utc)
+    await db["recently_viewed"].update_one(
+        {"user_id": uid, "product_id": product_id},
+        {"$set": {"user_id": uid, "product_id": product_id, "viewed_at": now_dt}},
+        upsert=True,
+    )
+    return {"ok": True}
+
+
+@router.get("/recently-viewed")
+async def get_recently_viewed(
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    uid = str(current_user.id)
+    rows = await db["recently_viewed"].find({"user_id": uid}).sort("viewed_at", -1).limit(12).to_list(12)
+    pids = [str(r.get("product_id")) for r in (rows or []) if r.get("product_id")]
+    if not pids:
+        return []
+    prods = await db["products"].find({"id": {"$in": pids}}).to_list(50)
+    pmap = {str(p.get("id")): p for p in (prods or []) if _is_public_catalog_product(p)}
+    sellers_map, rev_stats_map, farmer_crops, farmer_reports = await _load_marketplace_context(db, current_user)
+    return [
+        _enrich_product(pmap[pid], sellers_map, rev_stats_map, farmer_crops, farmer_reports)
+        for pid in pids
+        if pid in pmap
+    ]
+
+
+@router.get("/offers")
+async def get_active_offers(db=Depends(get_mongo_db)):
+    """Returns active coupons & promotional catalog offers configured in MongoDB."""
+    now_dt = datetime.now(timezone.utc)
+    coupons = await db["coupons"].find({"is_active": True}).to_list(50)
+    active_coupons = []
+    for c in (coupons or []):
+        if c.get("max_uses") is not None and int(c.get("uses_count") or 0) >= int(c["max_uses"]):
+            continue
+        vu = c.get("valid_until")
+        if vu and isinstance(vu, datetime):
+            vu_utc = vu if vu.tzinfo else vu.replace(tzinfo=timezone.utc)
+            if vu_utc < now_dt:
+                continue
+        active_coupons.append({
+            "id": str(c.get("id") or c.get("_id") or ""),
+            "code": c.get("code"),
+            "discount_type": c.get("discount_type") or "percentage",
+            "discount_percentage": float(c.get("discount_percentage") or 0.0),
+            "discount_value": float(c.get("discount_value") if c.get("discount_value") is not None else (c.get("discount_percentage") or 0.0)),
+            "min_order_amount": float(c.get("min_order_amount") or 0.0),
+            "max_discount_cap": float(c["max_discount_cap"]) if c.get("max_discount_cap") is not None else None,
+            "description": c.get("description") or f"Save on eligible agricultural inputs with {c.get('code')}",
+        })
+    return {"coupons": active_coupons}
+
 @router.post("/listings", response_model=CropListing)
 async def create_crop_listing(listing: CropListing, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
     """Farmers use this to post their yield predictions to wholesale buyers."""
+    if float(listing.quantity_tons or 0) <= 0 or float(listing.asking_price_per_ton or 0) <= 0:
+        raise HTTPException(status_code=400, detail="Quantity and asking price must be greater than zero.")
     listing.farmer_id = str(current_user.id)
     listing_dict = listing.model_dump(by_alias=True, exclude={"id"})
     
@@ -353,6 +1102,15 @@ async def get_crop_listings(db = Depends(get_mongo_db)):
 @router.post("/bids", response_model=Bid)
 async def place_bid(bid: Bid, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
     """Buyers place a bid on a farmer's crop listing."""
+    if float(bid.bid_amount_per_ton or 0) <= 0:
+        raise HTTPException(status_code=400, detail="Bid amount must be greater than zero.")
+    listing = await db["listings"].find_one({"_id": ObjectId(bid.listing_id)})
+    if not listing:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if listing.get("status") != "Active":
+        raise HTTPException(status_code=400, detail="Listing is no longer accepting bids.")
+    if str(listing.get("farmer_id") or "") == str(current_user.id):
+        raise HTTPException(status_code=400, detail="You cannot place a bid on your own listing.")
     bid.buyer_id = str(current_user.id)
     bid_dict = bid.model_dump(by_alias=True, exclude={"id"})
     
@@ -375,33 +1133,81 @@ async def get_listing_bids(listing_id: str, current_user: UserResponse = Depends
 
 @router.post("/bids/{bid_id}/accept")
 async def accept_bid(bid_id: str, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
-    """Farmers accept a bid."""
+    """Farmers accept a bid atomically."""
     bid = await db["bids"].find_one({"_id": ObjectId(bid_id)})
     if not bid:
         raise HTTPException(status_code=404, detail="Bid not found")
-        
+
     listing = await db["listings"].find_one({"_id": ObjectId(bid["listing_id"])})
     if not listing:
         raise HTTPException(status_code=404, detail="Listing not found")
     if listing.get("farmer_id") != str(current_user.id):
         raise HTTPException(status_code=403, detail="Not authorized to accept this bid")
-        
-    # Mark bid as Accepted, all others as Rejected
+
+    claimed = await db["listings"].find_one_and_update(
+        {"_id": ObjectId(bid["listing_id"]), "status": "Active"},
+        {"$set": {"status": "Sold"}},
+        return_document=True,
+    )
+    if not claimed and hasattr(claimed, "__class__"):
+        pass
+    if claimed is None and listing.get("status") != "Active":
+        raise HTTPException(status_code=409, detail="This listing has already been sold.")
+
     await db["bids"].update_many({"listing_id": bid["listing_id"]}, {"$set": {"status": "Rejected"}})
     await db["bids"].update_one({"_id": ObjectId(bid_id)}, {"$set": {"status": "Accepted"}})
     
-    # Mark listing as Sold
-    await db["listings"].update_one({"_id": ObjectId(bid["listing_id"])}, {"$set": {"status": "Sold"}})
-    
     return {"message": "Bid accepted! The buyer will be notified to complete the payment."}
+
+async def _recalc_product_rating(db, product_id: str) -> None:
+    try:
+        pipeline = [
+            {"$match": {"product_id": product_id, "moderation_status": {"$nin": ["hidden", "removed"]}}},
+            {"$group": {"_id": "$product_id", "avg_rating": {"$avg": "$rating"}, "count": {"$sum": 1}}},
+        ]
+        aggr = await db["reviews"].aggregate(pipeline).to_list(1)
+        if aggr:
+            stats = aggr[0]
+            await db["products"].update_one(
+                {"id": product_id},
+                {"$set": {"average_rating": stats["avg_rating"], "review_count": stats["count"]}},
+            )
+        else:
+            await db["products"].update_one(
+                {"id": product_id},
+                {"$set": {"average_rating": 0.0, "review_count": 0}},
+            )
+    except Exception:
+        pass
+
+
+async def _find_review_by_id(db, review_id: str) -> Optional[dict]:
+    doc = None
+    try:
+        doc = await db["reviews"].find_one({"_id": ObjectId(review_id)})
+    except Exception:
+        pass
+    if not doc:
+        doc = await db["reviews"].find_one({"_id": review_id})
+    if not doc:
+        doc = await db["reviews"].find_one({"id": review_id})
+    return doc
+
 
 @router.get("/products/{product_id}/reviews")
 async def get_product_reviews(product_id: str, db = Depends(get_mongo_db)):
-    """Fetch reviews for a product."""
-    reviews = await db["reviews"].find({"product_id": product_id}).to_list(100)
-    for r in reviews:
-        r["_id"] = str(r["_id"])
-    return reviews
+    """Fetch published reviews for a product."""
+    reviews = await db["reviews"].find({"product_id": product_id}).to_list(200)
+    visible = []
+    for r in (reviews or []):
+        if str(r.get("moderation_status") or "published").lower() in {"hidden", "removed"}:
+            continue
+        row = dict(r)
+        if "_id" in row:
+            row["_id"] = str(row["_id"])
+        visible.append(row)
+    return visible
+
 
 @router.post("/products/{product_id}/reviews", response_model=ProductReview)
 async def submit_review(product_id: str, review: ProductReview, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
@@ -413,7 +1219,7 @@ async def submit_review(product_id: str, review: ProductReview, current_user: Us
         ord_match = await db["orders"].find_one({
             "user_id": str(current_user.id),
             "status": {"$nin": ["cancelled", "cancelled_cod"]},
-            "items.id": product_id,
+            "$or": [{"items.id": product_id}, {"items.product_id": product_id}],
         })
         review.verified_purchase = bool(ord_match)
     except Exception:
@@ -423,33 +1229,113 @@ async def submit_review(product_id: str, review: ProductReview, current_user: Us
     result = await db["reviews"].insert_one(review_dict)
     review_dict["_id"] = str(result.inserted_id)
     
-    # Update Mongo Product average rating
-    pipeline = [
-        {"$match": {"product_id": product_id}},
-        {"$group": {"_id": "$product_id", "avg_rating": {"$avg": "$rating"}, "count": {"$sum": 1}}}
-    ]
-    aggr = await db["reviews"].aggregate(pipeline).to_list(1)
-    if aggr:
-        stats = aggr[0]
-        await db["products"].update_one(
-            {"id": product_id},
-            {"$set": {
-                "average_rating": stats["avg_rating"],
-                "review_count": stats["count"]
-            }}
-        )
-    
+    await _recalc_product_rating(db, product_id)
     return review_dict
+
+
+@router.post("/reviews/{review_id}/helpful")
+async def toggle_review_helpful(
+    review_id: str,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    rev = await _find_review_by_id(db, review_id)
+    if not rev:
+        raise HTTPException(status_code=404, detail="Review not found")
+    uid = str(current_user.id)
+    voters = list(rev.get("helpful_voter_ids") or [])
+    if uid in voters:
+        voters = [v for v in voters if v != uid]
+        voted = False
+    else:
+        voters.append(uid)
+        voted = True
+    count = len(voters)
+    await db["reviews"].update_one(
+        {"_id": rev.get("_id")},
+        {"$set": {"helpful_voter_ids": voters, "helpful_count": count}},
+    )
+    return {"review_id": review_id, "helpful_count": count, "voted": voted}
+
+
+@router.post("/reviews/{review_id}/report")
+async def report_review_abuse(
+    review_id: str,
+    payload: ReviewReportPayload,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    rev = await _find_review_by_id(db, review_id)
+    if not rev:
+        raise HTTPException(status_code=404, detail="Review not found")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "review_id": str(rev.get("_id") or review_id),
+        "product_id": rev.get("product_id"),
+        "reporter_id": str(current_user.id),
+        "reporter_name": current_user.name,
+        "reason": payload.reason.strip(),
+        "details": (payload.details or "").strip() or None,
+        "status": "open",
+        "created_at": datetime.now(timezone.utc),
+    }
+    await db["review_reports"].insert_one(doc)
+    return {"message": "Review reported for moderation", "report_id": doc["id"]}
+
+
+@router.put("/reviews/{review_id}")
+async def update_own_review(
+    review_id: str,
+    payload: ProductReview,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    rev = await _find_review_by_id(db, review_id)
+    if not rev:
+        raise HTTPException(status_code=404, detail="Review not found")
+    if str(rev.get("user_id") or "") != str(current_user.id):
+        raise HTTPException(status_code=403, detail="You can only edit your own review.")
+    updates = {
+        "rating": payload.rating,
+        "title": payload.title,
+        "comment": payload.comment,
+        "photos": payload.photos,
+        "edited_at": datetime.now(timezone.utc),
+    }
+    await db["reviews"].update_one({"_id": rev.get("_id")}, {"$set": updates})
+    await _recalc_product_rating(db, str(rev.get("product_id") or ""))
+    merged = {**rev, **updates}
+    merged["_id"] = str(merged.get("_id"))
+    return merged
+
+
+@router.delete("/reviews/{review_id}")
+async def delete_own_review(
+    review_id: str,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    rev = await _find_review_by_id(db, review_id)
+    if not rev:
+        raise HTTPException(status_code=404, detail="Review not found")
+    role_val = str(getattr(current_user.role, "value", current_user.role) or "").upper()
+    if str(rev.get("user_id") or "") != str(current_user.id) and role_val not in {"ADMIN", "SUPER_ADMIN"}:
+        raise HTTPException(status_code=403, detail="Not authorized to delete this review.")
+    await db["reviews"].delete_one({"_id": rev.get("_id")})
+    await _recalc_product_rating(db, str(rev.get("product_id") or ""))
+    return {"message": "Review removed"}
 
 class OrderItem(BaseModel):
     product_id: str
+    variant_id: Optional[str] = None
     name: str
-    quantity: int
-    price: float
+    quantity: int = Field(..., ge=1, le=500)
+    price: float = Field(default=0.0, ge=0.0)
+
 
 class OrderRequest(BaseModel):
     items: List[OrderItem]
-    total_amount: float
+    total_amount: float = 0.0
     shipping_address: str
     lat: Optional[float] = None
     lng: Optional[float] = None
@@ -460,9 +1346,10 @@ class OrderRequest(BaseModel):
     landmark: Optional[str] = None
     delivery_instructions: Optional[str] = None
 
+
 @router.post("/orders")
 async def create_order(order: OrderRequest, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
-    """Creates a new marketplace order with atomic stock checks and warehouse inventory sync."""
+    """Creates a new marketplace order with atomic stock deduction and strictly server-verified pricing."""
     if not order.items:
         raise HTTPException(status_code=400, detail="Order must contain at least one item.")
     if not order.shipping_address or len(order.shipping_address.strip()) < 5:
@@ -474,29 +1361,64 @@ async def create_order(order: OrderRequest, current_user: UserResponse = Depends
 
     verified_items = []
     computed_total = 0.0
-    stock_deducted_any = False
+    deducted_records = []
 
     for item in order.items:
         prod = await db["products"].find_one({"id": item.product_id})
-        item_dict = item.model_dump()
-        if prod:
-            avail = int(prod.get("stock_quantity") or 0)
-            if avail < item.quantity:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Insufficient stock for {prod.get('name', item.name)}. Only {avail} left.",
-                )
-            base_p = float(prod.get("price") or 0.0)
-            disc_p = float(prod.get("discount_percentage") or 0.0)
-            unit_p = round(base_p * (1.0 - max(0.0, min(90.0, disc_p)) / 100.0), 2)
-            item_dict["price"] = unit_p
-            computed_total += unit_p * item.quantity
-        else:
-            computed_total += float(item.price or 0.0) * item.quantity
+        if not prod:
+            raise HTTPException(status_code=404, detail=f"Product '{item.name}' not found in catalog.")
+        if not _is_public_catalog_product(prod):
+            raise HTTPException(status_code=400, detail=f"Product '{prod.get('name', item.name)}' is not available for purchase.")
+        pricing = _resolve_cart_entry_pricing(prod, item.variant_id, "onetime")
+        avail = int(prod.get("stock_quantity") or 0)
+        if avail < item.quantity:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient stock for {prod.get('name', item.name)}. Only {avail} left.",
+            )
+        unit_p = pricing["base_price"]
+        item_dict = {
+            "id": prod["id"],
+            "product_id": prod["id"],
+            "variant_id": pricing["variant_id"],
+            "variant_label": pricing["variant_label"],
+            "name": prod.get("name", item.name),
+            "quantity": item.quantity,
+            "price": unit_p,
+            "gst_rate": pricing["gst_rate"],
+            "seller_id": prod.get("seller_id"),
+        }
+        computed_total += unit_p * item.quantity
         verified_items.append(item_dict)
 
-    final_total = round(computed_total if computed_total > 0 else float(order.total_amount), 2)
+    # Atomic stock deduction before inserting order (roll back earlier deductions if any item races out)
+    for idx_item in verified_items:
+        qty = int(idx_item["quantity"])
+        pid = idx_item["id"]
+        prod_snap = await db["products"].find_one({"id": pid})
+        prev_s = int((prod_snap or {}).get("stock_quantity") or 0)
+        updated_prod = await db["products"].find_one_and_update(
+            {"id": pid, "stock_quantity": {"$gte": qty}},
+            {"$inc": {"stock_quantity": -qty}},
+            return_document=True,
+        )
+        if not updated_prod:
+            for rb in deducted_records:
+                await db["products"].update_one({"id": rb["id"]}, {"$inc": {"stock_quantity": rb["qty"]}})
+            raise HTTPException(status_code=400, detail=f"Insufficient stock for {idx_item['name']}.")
+        deducted_records.append({"id": pid, "qty": qty})
+        new_s = int(updated_prod.get("stock_quantity", max(0, prev_s - qty)))
+        await db["inventory_logs"].insert_one(MongoInventoryLog(
+            user_id=str(current_user.id),
+            item_id=pid,
+            item_name=idx_item["name"],
+            action="SALE_DEDUCTION",
+            quantity_change=-qty,
+            previous_stock=prev_s,
+            new_stock=new_s,
+        ).model_dump())
 
+    final_total = round(computed_total, 2)
     new_order = MongoOrder(
         user_id=str(current_user.id),
         order_ref=ref_code,
@@ -504,36 +1426,15 @@ async def create_order(order: OrderRequest, current_user: UserResponse = Depends
         subtotal=final_total,
         total_amount=final_total,
         payment_method="cod",
-        status="pending",
+        status="completed",
         shipping_address=order.shipping_address.strip(),
-        created_at=now_dt
+        invoice_number=f"INV-{ref_code}",
+        created_at=now_dt,
     )
     order_dict = new_order.model_dump()
-    for item in verified_items:
-        prod = await db["products"].find_one({"id": item.get("product_id")})
-        if prod:
-            qty = int(item.get("quantity", 1))
-            updated_prod = await db["products"].find_one_and_update(
-                {"id": item.get("product_id"), "stock_quantity": {"$gte": qty}},
-                {"$inc": {"stock_quantity": -qty}},
-                return_document=True,
-            )
-            prev_s = int(prod.get("stock_quantity") or 0)
-            new_s = int(updated_prod.get("stock_quantity", max(0, prev_s - qty))) if updated_prod else max(0, prev_s - qty)
-            await db["inventory_logs"].insert_one(MongoInventoryLog(
-                user_id=str(current_user.id),
-                item_id=str(item.get("product_id")),
-                item_name=item.get("name") or prod.get("name") or "Product",
-                action="SALE_DEDUCTION",
-                quantity_change=-qty,
-                previous_stock=prev_s,
-                new_stock=new_s,
-            ).model_dump())
-            stock_deducted_any = True
-
     order_dict.update({
         "order_type": "marketplace",
-        "stock_deducted": stock_deducted_any,
+        "stock_deducted": bool(deducted_records),
         "delivery_status": "Order Placed",
         "payment_status": "cod_pending",
         "delivery_lat": v_lat if has_coords else None,
@@ -548,19 +1449,18 @@ async def create_order(order: OrderRequest, current_user: UserResponse = Depends
     })
     await db["orders"].insert_one(order_dict)
 
-    # Trigger Email Notification
-    email_body = f"Hello {current_user.name},\n\nYour order {ref_code} has been successfully placed!\nTotal: INR {order.total_amount}\n\nThank you for shopping with Dr Agri AI."
+    email_body = f"Hello {current_user.name},\n\nYour order {ref_code} has been successfully placed!\nTotal: INR {final_total:.2f}\n\nThank you for shopping with Dr Agri AI."
     NotificationService.send_email(
         user_email=current_user.email,
         subject=f"Dr Agri Order Confirmation - {ref_code}",
         body=email_body,
-        user_prefs=current_user.notifications
+        user_prefs=current_user.notifications,
     )
 
     new_shipment = MongoShipment(
         order_id=order_dict["id"],
         status="Order Placed",
-        updated_at=now_dt
+        updated_at=now_dt,
     )
     sh_dict = new_shipment.model_dump()
     sh_dict.update({
@@ -577,29 +1477,4 @@ async def create_order(order: OrderRequest, current_user: UserResponse = Depends
         target_user_ids=[str(current_user.id)],
         notify_admins=True,
     )
-    
-    # Auto-add purchased items to user's warehouse inventory
-    inventory_items_to_insert = []
-    for item in order.items:
-        existing_item = await db["warehouse_items"].find_one({"user_id": str(current_user.id), "product_name": item.name})
-        if existing_item:
-            await db["warehouse_items"].update_one(
-                {"id": existing_item["id"]},
-                {"$inc": {"current_stock": item.quantity}}
-            )
-        else:
-            inv_item = MongoWarehouseItem(
-                user_id=str(current_user.id),
-                product_name=item.name,
-                category="Marketplace Purchase",
-                warehouse_zone="Receiving Dock",
-                current_stock=item.quantity,
-                reorder_threshold=5,
-                price_per_unit=item.price
-            )
-            inventory_items_to_insert.append(inv_item.model_dump())
-            
-    if inventory_items_to_insert:
-        await db["warehouse_items"].insert_many(inventory_items_to_insert)
-    
-    return {"message": "Order placed successfully", "order_id": order_dict["id"]}
+    return {"message": "Order placed successfully", "order_id": order_dict["id"], "order_ref": ref_code, "total": final_total}
