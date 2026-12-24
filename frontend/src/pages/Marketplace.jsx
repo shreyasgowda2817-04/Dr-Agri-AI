@@ -8,10 +8,13 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import {
   ShoppingCart, Search, Star, Heart, X, Package,
   Handshake, TrendingUp, Plus, Tag, ChevronDown, CheckCircle,
-  Leaf, Zap, Truck, ShieldCheck, ClipboardList, Navigation, FileText, Scale, MapPin
+  Truck, ShieldCheck, ClipboardList, Navigation, FileText, Scale, MapPin
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import SponsoredAds from '../components/ads/SponsoredAds';
+import SafeProductImage from '../components/marketplace/SafeProductImage';
+import ProductDetailsModal from '../components/marketplace/ProductDetailsModal';
+import { computeProductPricing } from '../utils/productUtils';
 
 // ─── Category config ────────────────────────────────────────────────────────
 const CATEGORIES = [
@@ -85,18 +88,19 @@ const Marketplace = () => {
   const [deliveryAddress, setDeliveryAddress] = useState(() => localStorage.getItem('dr_agri_delivery_address') || '');
   const [cancellingOrderRef, setCancellingOrderRef] = useState(null);
   const [selectedProduct, setSelectedProduct] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState(null);
   const [couponCode, setCouponCode] = useState('');
   const [couponApplied, setCouponApplied] = useState(false);
   const [showListingModal, setShowListingModal] = useState(false);
   const [listingForm, setListingForm] = useState({ crop_name: '', quantity_tons: '', asking_price_per_ton: '', location: '' });
-  const [qty, setQty] = useState(1);
   const [reviews, setReviews] = useState([]);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [newReview, setNewReview] = useState({ rating: 5, comment: '' });
   const [showBidModal, setShowBidModal] = useState(false);
   const [activeListingId, setActiveListingId] = useState(null);
   const [bidAmount, setBidAmount] = useState('');
-  const [activeModalTab, setActiveModalTab] = useState('overview');
-  const [purchaseMode, setPurchaseMode] = useState('onetime');
   const user = useSelector((state) => state.auth.user);
   const cartItems = useSelector((state) => state.cart.items || []);
   const cartCount = cartItems.reduce((sum, item) => sum + (item.quantity || 1), 0);
@@ -153,54 +157,88 @@ const Marketplace = () => {
     toast.info(wishlist.includes(id) ? 'Removed from wishlist' : '❤️ Added to wishlist!');
   };
 
-  const handleAddToCart = (item, quantity = 1) => {
-    
+  const extractSavedPincode = (addr) => {
+    const match = String(addr || '').match(/\b([1-9]\d{5})\b/);
+    return match ? match[1] : '';
+  };
 
+  const handleAddToCart = (item, quantity = 1) => {
     dispatch(addItem({ ...item, quantity }));
     dispatch(openCart());
     toast.success(`${item.name} added to cart!`);
     setSelectedProduct(null);
   };
 
-  const fetchReviews = async (productId) => {
-    
+  const handleBuyNow = (item, quantity = 1) => {
+    dispatch(addItem({ ...item, quantity }));
+    dispatch(openCart());
+    setSelectedProduct(null);
+  };
 
+  const fetchReviews = async (productId) => {
+    setReviewsLoading(true);
     try {
       const res = await api.get(`/marketplace/products/${productId}/reviews`);
-      setReviews(res.data);
-    } catch { toast.error("Failed to fetch reviews"); }
+      setReviews(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      toast.error('Failed to fetch reviews');
+    } finally {
+      setReviewsLoading(false);
+    }
+  };
+
+  const loadProductDetail = async (item) => {
+    if (!item?.id) return;
+    setDetailLoading(true);
+    setDetailError(null);
+    try {
+      const res = await api.get(`/marketplace/supplies/${item.id}`);
+      const detail = res?.data;
+      if (detail && !Array.isArray(detail) && detail.id) {
+        setSelectedProduct((prev) => (prev && prev.id === item.id ? { ...prev, ...detail } : prev));
+        if (Array.isArray(detail.reviews)) {
+          setReviews(detail.reviews);
+        }
+      }
+    } catch {
+      setDetailError('Could not refresh latest product details.');
+    } finally {
+      setDetailLoading(false);
+    }
   };
 
   const handleOpenProduct = (item) => {
-    
-
     setSelectedProduct(item);
-    setQty(1);
-    setActiveModalTab('overview');
-    setPurchaseMode('onetime');
+    setDetailError(null);
     fetchReviews(item.id);
+    loadProductDetail(item);
   };
 
   const submitReview = async (e) => {
-    
-
     e.preventDefault();
+    if (!selectedProduct?.id) return;
+    setReviewSubmitting(true);
     try {
       const res = await api.post(`/marketplace/products/${selectedProduct.id}/reviews`, newReview);
-      toast.success("Review submitted!");
+      toast.success('Review submitted!');
       setNewReview({ rating: 5, comment: '' });
-      setReviews(prev => [res.data, ...prev]);
-      
+      setReviews((prev) => [res.data, ...prev]);
+
+      const nextCount = (selectedProduct.review_count || 0) + 1;
       const updatedProduct = {
         ...selectedProduct,
-        review_count: (selectedProduct.review_count || 0) + 1,
-        average_rating: selectedProduct.average_rating 
-          ? ((selectedProduct.average_rating * selectedProduct.review_count) + res.data.rating) / ((selectedProduct.review_count || 0) + 1)
-          : res.data.rating
+        review_count: nextCount,
+        average_rating: selectedProduct.average_rating
+          ? ((selectedProduct.average_rating * (selectedProduct.review_count || 0)) + res.data.rating) / nextCount
+          : res.data.rating,
       };
       setSelectedProduct(updatedProduct);
-      setSupplies(prev => prev.map(p => p.id === updatedProduct.id ? updatedProduct : p));
-    } catch { toast.error("Failed to submit review"); }
+      setSupplies((prev) => prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p)));
+    } catch {
+      toast.error('Failed to submit review');
+    } finally {
+      setReviewSubmitting(false);
+    }
   };
 
   const applyCoupon = () => {
@@ -493,8 +531,9 @@ const Marketplace = () => {
               {filtered.map(item => {
                 const stars = item.average_rating || 0;
                 const reviewsCount = item.review_count || 0;
-                const discount = item.discount_percentage || 0;
-                const originalPrice = discount > 0 ? (item.price / (1 - discount / 100)).toFixed(2) : null;
+                const cardPricing = computeProductPricing(item, 1, 'onetime');
+                const discount = cardPricing.discountPct;
+                const originalPrice = cardPricing.originalPrice > cardPricing.sellingPrice ? cardPricing.originalPrice.toFixed(2) : null;
                 const inWishlist = wishlist.includes(item.id);
 
                 return (
@@ -509,11 +548,12 @@ const Marketplace = () => {
                   >
                     {/* Image */}
                     <div className="relative bg-gradient-to-br from-gray-50 to-gray-100 h-40 flex items-center justify-center overflow-hidden">
-                      {item.image_url ? (
-                        <img src={item.image_url} alt={item.name} className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
-                      ) : (
-                        <span className="text-5xl">{CATEGORIES.find(c => c.value === item.category)?.icon || '📦'}</span>
-                      )}
+                      <SafeProductImage
+                        src={item.image_url}
+                        alt={item.name}
+                        category={item.category}
+                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                      />
                       {/* Discount Badge */}
                       {discount > 0 && (
                         <span className="absolute top-2 left-2 bg-red-500 text-white text-xs font-bold px-2 py-1 rounded-lg">
@@ -567,7 +607,7 @@ const Marketplace = () => {
                         </div>
                         <div className="text-xs font-medium text-gray-500 flex items-center gap-1 mb-2.5">
                           <ShieldCheck size={12} className="text-[#096B50]" />
-                          <span>{item.seller_name || 'Dr Agri Verified Seller'}</span>
+                          <span>{item.seller_name || 'Dr Agri Catalog Partner'}</span>
                         </div>
                         <button
                           disabled={item.stock_quantity === 0}
@@ -693,11 +733,12 @@ const Marketplace = () => {
                   <div key={item.id} className="bg-white rounded-3xl border border-gray-100 p-5 shadow-sm flex flex-col justify-between gap-4">
                     <div className="flex items-start gap-4">
                       <div className="w-20 h-20 rounded-2xl bg-gray-50 border border-gray-100 flex items-center justify-center overflow-hidden shrink-0">
-                        {item.image_url ? (
-                          <img src={item.image_url} alt={item.name} className="w-full h-full object-cover" />
-                        ) : (
-                          <Package size={24} className="text-gray-300" />
-                        )}
+                        <SafeProductImage
+                          src={item.image_url}
+                          alt={item.name}
+                          category={item.category}
+                          className="w-full h-full object-cover"
+                        />
                       </div>
                       <div className="min-w-0 flex-1">
                         <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">
@@ -771,11 +812,12 @@ const Marketplace = () => {
                           <div key={idx} className="flex justify-between items-center bg-white p-4 rounded-xl border border-gray-100 shadow-sm hover:shadow-md transition">
                             <div className="flex items-center gap-4">
                               <div className="w-16 h-16 bg-gray-50 rounded-xl flex items-center justify-center overflow-hidden border border-gray-100 shrink-0">
-                                {product.image_url ? (
-                                  <img src={product.image_url} alt={item.name} className="w-full h-full object-cover" />
-                                ) : (
-                                  <Package size={24} className="text-gray-300" />
-                                )}
+                                <SafeProductImage
+                                  src={product.image_url}
+                                  alt={item.name}
+                                  category={product.category || item.category}
+                                  className="w-full h-full object-cover"
+                                />
                               </div>
                               <div>
                                 <h4 className="font-bold text-gray-900 line-clamp-1 text-sm md:text-base">{item.name}</h4>
@@ -851,278 +893,26 @@ const Marketplace = () => {
       )}
 
       {/* ─── Product Detail Modal ─── */}
-      <AnimatePresence>
-        {selectedProduct && (
-          <motion.div className="fixed inset-0 z-[100] flex items-center justify-center p-4 md:p-8" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <div className="absolute inset-0 bg-gray-900/80 backdrop-blur-md" onClick={() => setSelectedProduct(null)} />
-            
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative bg-white rounded-[2rem] shadow-2xl w-full max-w-5xl h-[90vh] md:h-[85vh] flex flex-col md:flex-row overflow-hidden border border-white/20"
-            >
-              <button 
-                onClick={() => setSelectedProduct(null)} 
-                className="absolute top-6 right-6 z-50 w-11 h-11 flex items-center justify-center bg-white/90 backdrop-blur-xl rounded-full shadow-[0_8px_16px_-4px_rgba(0,0,0,0.1)] hover:bg-white transition-all hover:scale-105 active:scale-95 text-gray-700 hover:text-gray-900 border border-gray-100 focus:outline-none focus:ring-4 focus:ring-green-500/20"
-              >
-                <X size={20} strokeWidth={2.5} />
-              </button>
-
-              {/* Left Side: Product Image & Gallery */}
-              <div className="w-full md:w-[45%] bg-gray-50 flex flex-col p-4 sm:p-6 md:p-8 border-b md:border-b-0 md:border-r border-gray-100 shrink-0">
-                <div className="flex-1 flex items-center justify-center relative group overflow-hidden rounded-2xl bg-white p-4 shadow-sm border border-gray-100 min-h-[180px] sm:min-h-[220px] md:min-h-[300px]">
-                  {selectedProduct.image_url ? (
-                    <img src={selectedProduct.image_url} alt={selectedProduct.name} className="w-full h-auto max-h-48 md:max-h-full object-contain mix-blend-multiply group-hover:scale-110 transition-transform duration-700 ease-in-out" />
-                  ) : (
-                    <span className="text-6xl sm:text-8xl">{CATEGORIES.find(c => c.value === selectedProduct.category)?.icon || '📦'}</span>
-                  )}
-                  <div className="absolute bottom-4 right-4 bg-white/90 backdrop-blur px-3 py-1.5 rounded-full text-xs font-bold text-gray-500 shadow-sm opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 border border-gray-100">
-                    <Search size={12} />{t("hover_to_zoom")}</div>
-                </div>
-
-                {selectedProduct.image_url && (
-                  <div className="flex gap-2 sm:gap-3 mt-4 sm:mt-6">
-                    <button className="w-12 h-12 sm:w-16 sm:h-16 rounded-xl border-2 border-green-500 p-1 bg-white shadow-sm hover:scale-105 transition"><img src={selectedProduct.image_url} className="w-full h-full object-cover rounded-lg" /></button>
-                    <button className="w-12 h-12 sm:w-16 sm:h-16 rounded-xl border border-gray-200 p-1 bg-white hover:border-gray-300 opacity-60 hover:opacity-100 hover:scale-105 transition"><img src={selectedProduct.image_url} className="w-full h-full object-cover rounded-lg grayscale" /></button>
-                  </div>
-                )}
-              </div>
-
-              {/* Right Side: Product Details */}
-              <div className="relative w-full md:w-[55%] bg-white h-full flex flex-col min-w-0">
-                <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-8 pb-[180px] sm:pb-[200px] custom-scrollbar">
-                  
-                  <div className="inline-flex items-center gap-2 bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-100 px-3 py-1.5 rounded-full mb-4">
-                    <span className="text-emerald-600">✨</span>
-                    <span className="text-xs font-bold text-emerald-800">{t("ai_recommended__high")}</span>
-                  </div>
-
-                  <div className="flex justify-between items-start mb-2">
-                    <div>
-                      <span className="text-xs font-bold text-green-600 uppercase tracking-widest">{selectedProduct.category}</span>
-                      <h2 className="text-2xl sm:text-3xl font-bold text-gray-900 mt-1 tracking-tight">{selectedProduct.name}</h2>
-                    </div>
-                    <button onClick={() => toggleWishlist(selectedProduct.id)} className={`p-2.5 rounded-full transition ${wishlist.includes(selectedProduct.id) ? 'bg-red-50 text-red-500' : 'bg-gray-50 text-gray-400 hover:bg-red-50 hover:text-red-400'}`}>
-                      <Heart size={22} fill={wishlist.includes(selectedProduct.id) ? 'currentColor' : 'none'} />
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-3 mb-6">
-                    <div className="flex items-center bg-amber-50 px-2 py-1 rounded-lg">
-                      <Star size={14} className="text-amber-500 fill-amber-500 mr-1" />
-                      <span className="text-sm font-bold text-amber-700">{(selectedProduct.average_rating || 0).toFixed(1)}</span>
-                    </div>
-                    <button onClick={() => setActiveModalTab('reviews')} className="text-sm font-medium text-gray-500 hover:text-green-600 transition underline decoration-gray-300 underline-offset-4 cursor-pointer">
-                      {selectedProduct.review_count || 0}{t("verified_reviews")}</button>
-                  </div>
-
-                  {/* ─── Premium Tabs ─── */}
-                  <div className="flex gap-6 border-b border-gray-100 mb-6">
-                    {['overview', 'ai_analysis', 'specs', 'reviews'].map(tab => (
-                      <button 
-                        key={tab} 
-                        onClick={() => setActiveModalTab(tab)}
-                        className={`pb-3 text-sm font-bold transition-all relative ${activeModalTab === tab ? 'text-green-600' : 'text-gray-400 hover:text-gray-600'}`}
-                      >
-                        {tab === 'ai_analysis' ? '✨ AI Analysis' : tab.charAt(0).toUpperCase() + tab.slice(1)}
-                        {activeModalTab === tab && (
-                          <motion.div layoutId="modalTab" className="absolute bottom-0 left-0 right-0 h-0.5 bg-green-600 rounded-t-full" />
-                        )}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* ─── Tab Contents ─── */}
-                  <AnimatePresence mode="wait">
-                    <motion.div
-                      key={activeModalTab}
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -10 }}
-                      transition={{ duration: 0.2 }}
-                    >
-                      {/* OVERVIEW TAB */}
-                      {activeModalTab === 'overview' && (
-                        <div>
-                          <p className="text-gray-600 text-[15px] leading-relaxed mb-8">{selectedProduct.description || 'Premium quality agricultural product sourced and certified by Dr Agri.'}</p>
-
-                          <div className="grid grid-cols-2 gap-4 mb-8">
-                            {[
-                              { icon: <ShieldCheck size={20} className="text-blue-500"/>, title: 'Certified', sub: selectedProduct.is_organic ? '100% Organic' : 'Quality Checked', bg: 'bg-blue-50' },
-                              { icon: <Truck size={20} className="text-purple-500"/>, title: 'Fast Delivery', sub: '2-4 business days', bg: 'bg-purple-50' },
-                              { icon: <Leaf size={20} className="text-green-500"/>, title: 'Eco-Friendly', sub: 'Sustainable packing', bg: 'bg-green-50' },
-                              { icon: <CheckCircle size={20} className="text-amber-500"/>, title: 'In Stock', sub: 'Ready to ship', bg: 'bg-amber-50' },
-                            ].map((t, i) => (
-                              <div key={i} className="flex items-center gap-3 p-3 rounded-2xl border border-gray-100 bg-white shadow-sm cursor-default">
-                                <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.bg}`}>{t.icon}</div>
-                                <div>
-                                  <p className="text-xs font-bold text-gray-900">{t.title}</p>
-                                  <p className="text-xs font-medium text-gray-500">{t.sub}</p>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-
-                          <div className="bg-gray-50 rounded-2xl p-5 border border-gray-100">
-                            <div className="flex justify-between items-center mb-4">
-                              <span className="font-bold text-sm text-gray-900">{t("select_quantity")}</span>
-                              <span className="text-xs font-semibold text-green-700 bg-green-100 px-2.5 py-1 rounded-full">
-                                {selectedProduct.stock_quantity > 0 ? `${selectedProduct.stock_quantity} Available` : 'Out of Stock'}
-                              </span>
-                            </div>
-                            
-                            <div className="flex items-center gap-4">
-                              <div className="flex items-center gap-1 bg-white border border-gray-200 rounded-xl p-1 shadow-sm">
-                                <button onClick={() => setQty(q => Math.max(1, q - 1))} className="w-10 h-10 rounded-lg text-gray-600 hover:bg-gray-50 flex items-center justify-center transition">−</button>
-                                <span className="w-12 text-center font-bold text-gray-900 text-lg">{qty}</span>
-                                <button onClick={() => setQty(q => q + 1)} className="w-10 h-10 rounded-lg text-gray-600 hover:bg-gray-50 flex items-center justify-center transition">+</button>
-                              </div>
-                              
-                              {['Seeds', 'Fertilizer', 'Organic Fertilizer', 'Pesticide'].includes(selectedProduct.category) && (
-                                <div className="flex-1 bg-white border border-blue-100 rounded-xl p-3 flex items-center gap-3 shadow-sm">
-                                  <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-500 flex items-center justify-center">📐</div>
-                                  <div>
-                                    <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">{t("coverage_area")}</p>
-                                    <p className="text-sm font-bold text-blue-900">{t("approx_")}{(qty * 0.5).toFixed(1)}{t("acres")}</p>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* AGRONOMY & SAFETY TAB */}
-                      {activeModalTab === 'ai_analysis' && (
-                        <div className="space-y-4">
-                          <div className="bg-emerald-50/50 rounded-2xl p-6 border border-emerald-100 space-y-4">
-                            <h3 className="font-bold text-emerald-900 flex items-center gap-2">
-                              <ShieldCheck size={18} className="text-emerald-600" /> Verified Product &amp; Field Handling Guide
-                            </h3>
-                            <p className="text-sm text-emerald-900/90 leading-relaxed">
-                              Follow the manufacturer packaging label for exact dilution and pre-harvest waiting periods.
-                            </p>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                              <div className="bg-white rounded-xl p-3.5 border border-emerald-100">
-                                <p className="font-bold text-gray-800 uppercase tracking-wide mb-1">Recommended Dosage</p>
-                                <p className="text-gray-700 font-semibold">{selectedProduct.dosage_per_acre || 'Refer to printed container leaflet'}</p>
-                              </div>
-                              <div className="bg-white rounded-xl p-3.5 border border-emerald-100">
-                                <p className="font-bold text-gray-800 uppercase tracking-wide mb-1">Input Classification</p>
-                                <p className="text-gray-700 font-semibold">{selectedProduct.is_organic ? 'Certified Organic Input' : `${selectedProduct.category || 'Agricultural Input'} — Handle with care`}</p>
-                              </div>
-                            </div>
-                            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-900 space-y-1">
-                              <p className="font-bold">Mandatory Safety Precautions</p>
-                              <p>Wear protective gloves and mask when mixing foliar sprays or fertilizers. Keep out of reach of children and avoid spraying against high wind.</p>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* SPECS TAB */}
-                      {activeModalTab === 'specs' && (
-                        <div className="grid grid-cols-1 gap-4">
-                          {[
-                            { label: 'Category', value: selectedProduct.category },
-                            { label: 'Dosage per Acre', value: selectedProduct.dosage_per_acre || 'Standard Application' },
-                            { label: 'Organic Certification', value: selectedProduct.is_organic ? 'Certified Organic' : 'Non-Organic' },
-                            { label: 'SKU', value: `AGRI-${selectedProduct.id?.substring(0,6).toUpperCase() || 'X991'}` },
-                            { label: 'Manufacturer', value: 'Dr Agri Partner Network' },
-                            { label: 'Shelf Life', value: '24 Months from manufacturing' }
-                          ].map((spec, i) => (
-                            <div key={i} className="flex flex-col sm:flex-row sm:justify-between py-3 border-b border-gray-100 last:border-0">
-                              <span className="text-sm text-gray-500">{spec.label}</span>
-                              <span className="text-sm font-bold text-gray-900">{spec.value}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* REVIEWS TAB */}
-                      {activeModalTab === 'reviews' && (
-                        <div>
-                          <form onSubmit={submitReview} className="bg-white border border-gray-200 p-5 rounded-2xl mb-8 shadow-sm">
-                            <div className="flex items-center justify-between mb-4">
-                              <span className="font-bold text-sm text-gray-900">{t("rate_this_product")}</span>
-                              <div className="flex gap-1">
-                                {[1,2,3,4,5].map(s => (
-                                  <Star key={s} size={24} onClick={() => setNewReview({ ...newReview, rating: s })} className={`cursor-pointer transition-transform hover:scale-110 ${s <= newReview.rating ? 'text-amber-400 fill-amber-400' : 'text-gray-200'}`} />
-                                ))}
-                              </div>
-                            </div>
-                            <textarea required value={newReview.comment} onChange={e => setNewReview({ ...newReview, comment: e.target.value })} placeholder="What did you like or dislike?" className="w-full text-sm border-gray-200 rounded-xl p-4 outline-none focus:ring-2 focus:ring-green-500 mb-3 border bg-gray-50 focus:bg-white transition-colors" rows="3"></textarea>
-                            <button type="submit" className="bg-gray-900 text-white font-bold text-sm px-6 py-2.5 rounded-xl hover:bg-gray-800 transition float-right">{t("post_review")}</button>
-                            <div className="clear-both"></div>
-                          </form>
-
-                          <div className="space-y-5">
-                            {reviews.length === 0 ? (
-                              <div className="text-center py-8 text-gray-400 bg-gray-50 rounded-2xl">{t("be_the_first_to_revi")}</div>
-                            ) : reviews.map((r, i) => (
-                              <div key={i} className="border-b border-gray-100 pb-5 last:border-0">
-                                <div className="flex items-center justify-between mb-2">
-                                  <div className="flex items-center gap-2">
-                                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-green-400 to-emerald-600 text-white flex items-center justify-center font-bold text-xs shadow-sm">{r.user_name.charAt(0)}</div>
-                                    <span className="font-bold text-sm text-gray-900">{r.user_name}</span>
-                                    <span className="flex items-center gap-1 text-xs font-semibold text-green-700 bg-green-50 border border-green-100 px-2 py-0.5 rounded-full"><CheckCircle size={12}/>{t("verified")}</span>
-                                  </div>
-                                  <div className="flex">
-                                    {[1,2,3,4,5].map(s => <Star key={s} size={12} className={s <= r.rating ? 'text-amber-400 fill-amber-400' : 'text-gray-200'} />)}
-                                  </div>
-                                </div>
-                                <p className="text-sm text-gray-600 pl-10">{r.comment}</p>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </motion.div>
-                  </AnimatePresence>
-                </div>
-
-                {/* Sticky Bottom Premium Checkout Bar */}
-                <div className="absolute bottom-0 left-0 w-full bg-white/90 backdrop-blur-xl border-t border-gray-100 p-5 md:p-6 shadow-[0_-10px_30px_-15px_rgba(0,0,0,0.15)] z-10 flex flex-col gap-4">
-                  
-                  {/* Dynamic Pricing Toggles */}
-                  <div className="flex items-center bg-gray-100 p-1 rounded-xl w-full">
-                    <button onClick={() => setPurchaseMode('onetime')} className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${purchaseMode === 'onetime' ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}>{t("one_time_purchase")}</button>
-                    <button onClick={() => setPurchaseMode('subscribe')} className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 ${purchaseMode === 'subscribe' ? 'bg-green-100 text-green-800 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
-                      <Leaf size={12} className={purchaseMode === 'subscribe' ? 'text-green-600' : 'text-gray-400'}/>{t("subscribe___save_10_")}</button>
-                  </div>
-
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <p className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight">
-                          ₹{(selectedProduct.price * qty * (purchaseMode === 'subscribe' ? 0.9 : 1)).toFixed(2)}
-                        </p>
-                        {purchaseMode === 'subscribe' ? (
-                          <span className="bg-green-100 text-green-700 text-xs font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">{t("10__sub_savings")}</span>
-                        ) : selectedProduct.discount_percentage > 0 && (
-                          <span className="bg-red-100 text-red-600 text-xs font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">{selectedProduct.discount_percentage}{t("__off")}</span>
-                        )}
-                      </div>
-                      <p className="text-xs font-semibold text-gray-400 uppercase tracking-widest mt-0.5">{t("total_price")}{purchaseMode === 'subscribe' && '(Auto-Renews)'}</p>
-                    </div>
-                    
-                    <button
-                      disabled={selectedProduct.stock_quantity === 0}
-                      onClick={() => handleAddToCart(selectedProduct, qty)}
-                      className="flex-none px-8 py-4 bg-gray-900 text-white rounded-2xl font-bold text-base hover:bg-gray-800 transition-all hover:scale-[1.02] active:scale-95 shadow-xl shadow-gray-900/20 flex items-center gap-2 disabled:bg-gray-300 disabled:cursor-not-allowed disabled:shadow-none"
-                    >
-                      <ShoppingCart size={20} />
-                      {selectedProduct.stock_quantity > 0 ? `Add to Cart` : 'Out of Stock'}
-                    </button>
-                  </div>
-                </div>
-
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {selectedProduct && (
+        <ProductDetailsModal
+          product={selectedProduct}
+          detailLoading={detailLoading}
+          detailError={detailError}
+          onRetryDetail={() => loadProductDetail(selectedProduct)}
+          onClose={() => setSelectedProduct(null)}
+          wishlist={wishlist}
+          onToggleWishlist={toggleWishlist}
+          onAddToCart={handleAddToCart}
+          onBuyNow={handleBuyNow}
+          reviews={reviews}
+          reviewsLoading={reviewsLoading}
+          newReview={newReview}
+          onChangeReview={setNewReview}
+          onSubmitReview={submitReview}
+          reviewSubmitting={reviewSubmitting}
+          savedPincode={extractSavedPincode(deliveryAddress)}
+        />
+      )}
 
       {/* Product Side-by-Side Comparison Modal */}
       {showCompareModal && (

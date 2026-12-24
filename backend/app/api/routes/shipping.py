@@ -11,10 +11,11 @@ Provides:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any, Dict, List
+from datetime import datetime, timedelta, timezone
+import re
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.dependencies import get_current_user
 from app.core.database import get_mongo_db
@@ -22,6 +23,7 @@ from app.models.user import UserResponse
 from app.services.delivery_engine import (
     LIVE_TRACKING_STATUSES,
     _ensure_utc,
+    calculate_delivery_charge,
     extract_order_coords,
     get_customer_active_otp,
     get_delivery_settings,
@@ -177,6 +179,88 @@ async def get_authenticated_order_tracking(
         "delivery_rating": order.get("delivery_rating"),
         "timeline": timeline,
         "updated_at": serialize_dt(shipment.get("updated_at") or order.get("updated_at") or order.get("created_at")),
+    }
+
+
+@router.get("/serviceability")
+async def check_pincode_serviceability(
+    pincode: str = Query(..., description="6-digit Indian PIN code"),
+    subtotal: float = Query(0.0, ge=0.0),
+    category: Optional[str] = Query(default=None),
+    db=Depends(get_mongo_db),
+):
+    """
+    Validates PIN code delivery availability, estimated shipping charge, and dispatch window
+    from configured delivery settings and active verified partner zones.
+    """
+    pin = str(pincode or "").strip()
+    if not re.match(r"^[1-9]\d{5}$", pin):
+        raise HTTPException(
+            status_code=400,
+            detail="Please enter a valid 6-digit Indian PIN code (e.g. 560001).",
+        )
+
+    cfg = await get_delivery_settings(db)
+    free_threshold = float(cfg.get("free_delivery_threshold", 999.0))
+    delivery_fee = calculate_delivery_charge(float(subtotal or 0.0), None, cfg)
+    partners = []
+    try:
+        partners = await db["delivery_partners"].find({"is_verified": True, "is_suspended": {"$ne": True}}).to_list(200)
+    except Exception:
+        partners = []
+
+    pin_prefix3 = pin[:3]
+    has_direct_partner = False
+    for p in partners:
+        areas = [str(a).strip().lower() for a in (p.get("service_areas") or []) if str(a).strip()]
+        if pin.lower() in areas or pin_prefix3.lower() in areas:
+            has_direct_partner = True
+            break
+
+    is_karnataka_pin = pin.startswith(("56", "57", "58", "59"))
+    is_south_hub = pin.startswith(("5", "6"))
+    cat_l = str(category or "").strip().lower()
+
+    if cat_l == "nursery" and not (has_direct_partner or is_south_hub):
+        return {
+            "serviceable": False,
+            "valid_format": True,
+            "pincode": pin,
+            "delivery_fee": delivery_fee,
+            "free_delivery_above": free_threshold,
+            "estimated_days_min": None,
+            "estimated_days_max": None,
+            "estimated_delivery_from": None,
+            "estimated_delivery_to": None,
+            "cod_available": False,
+            "reason": "Live nursery saplings ship only within verified regional agro-hub zones (South India 5xxxxx–6xxxxx PIN codes) to prevent root drying in transit.",
+        }
+
+    if has_direct_partner or is_karnataka_pin:
+        min_days, max_days = (2, 3) if has_direct_partner else (2, 4)
+        hub_note = "Direct regional hub coverage"
+    else:
+        min_days, max_days = 4, 6
+        hub_note = "Standard nationwide agri-courier dispatch"
+
+    now_utc = datetime.now(timezone.utc)
+    est_from = (now_utc + timedelta(days=min_days)).date().isoformat()
+    est_to = (now_utc + timedelta(days=max_days)).date().isoformat()
+
+    return {
+        "serviceable": True,
+        "valid_format": True,
+        "pincode": pin,
+        "region_hint": hub_note,
+        "delivery_fee": delivery_fee,
+        "free_delivery_above": free_threshold,
+        "estimated_days_min": min_days,
+        "estimated_days_max": max_days,
+        "estimated_delivery_from": est_from,
+        "estimated_delivery_to": est_to,
+        "cod_available": is_karnataka_pin or has_direct_partner or float(subtotal or 0.0) <= 10000.0,
+        "perishable_note": "Packed in ventilated moisture-retaining wrap." if cat_l == "nursery" else None,
+        "reason": None,
     }
 
 

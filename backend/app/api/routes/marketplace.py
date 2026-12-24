@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from app.services.delivery_engine import record_status_event, validate_coords, emit_delivery_event
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, get_optional_current_user
 from app.models.user import UserResponse
 from app.models.marketplace import Product, CropListing, Bid, ProductReview
 from app.models.mongo_models import MongoOrder, MongoShipment, MongoWarehouseItem, MongoInventoryLog
@@ -9,19 +9,328 @@ from app.services.notification_service import NotificationService
 from app.core.database import get_mongo_db
 from datetime import datetime, timezone
 from bson import ObjectId
+import inspect
 import random
+import re
 import string
 from pydantic import BaseModel
 
 router = APIRouter()
 
+_BLOCKED_IMAGE_HOSTS = ("chatgpt.com", "share.google", "google.com/url", "localhost:0")
+_HEALTHY_TOKENS = {"healthy", "tomato___healthy", "normal", "none", "unknown", ""}
+_RECURRING_CATEGORIES = {"fertilizer", "organic fertilizer", "bio fertilizer", "pesticide", "fungicide"}
+
+
+def _is_valid_image_url(url: Optional[str]) -> bool:
+    if not url or not isinstance(url, str):
+        return False
+    u = url.strip()
+    if not u:
+        return False
+    low = u.lower()
+    if any(h in low for h in _BLOCKED_IMAGE_HOSTS):
+        return False
+    if u.startswith("/") and not u.startswith("//"):
+        return True
+    if low.startswith(("https://", "http://", "data:image/")):
+        return True
+    return False
+
+
+def _sanitize_product_description(desc: Optional[str], name: str, category: str) -> str:
+    cleaned = str(desc or "").strip()
+    cleaned = re.sub(
+        r"\bTrusted by thousands of farmers for excellent results\.?",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .-")
+    if not cleaned or cleaned.lower() == f"premium grade {name.lower()}":
+        return f"{name} ({category}) listed in the Dr Agri AI agricultural catalog. Review verified specifications and dosage details before use."
+    return cleaned
+
+
+def _build_category_specifications(p: dict, seller_name: str, seller_verified: bool) -> List[Dict[str, str]]:
+    cat = str(p.get("category") or "General")
+    cat_l = cat.lower()
+    pid = str(p.get("id") or "")
+    specs: List[Dict[str, str]] = [
+        {"label": "Category", "value": cat},
+        {"label": "Catalog SKU", "value": str(p.get("sku") or (f"AGRI-{pid[:6].upper()}" if pid else "Catalog Item"))},
+        {"label": "Seller", "value": f"{seller_name}{' (Verified)' if seller_verified else ''}"},
+    ]
+    if p.get("pack_size") or p.get("weight") or p.get("unit"):
+        specs.append({"label": "Pack / Unit", "value": str(p.get("pack_size") or p.get("weight") or p.get("unit"))})
+    if p.get("dosage_per_acre"):
+        specs.append({"label": "Dosage per Acre", "value": str(p.get("dosage_per_acre"))})
+    if cat_l == "nursery":
+        if p.get("variety"):
+            specs.append({"label": "Variety / Rootstock", "value": str(p.get("variety"))})
+        if p.get("plant_age_months"):
+            specs.append({"label": "Plant Age", "value": f"{p.get('plant_age_months')} months"})
+        specs.append({"label": "Dispatch Form", "value": str(p.get("dispatch_form") or "Live nursery polybag / root ball")})
+        specs.append({"label": "Care Guidance", "value": "Inspect leaf turgor on arrival; transplant during cool morning or evening hours."})
+    elif cat_l == "seeds":
+        if p.get("variety"):
+            specs.append({"label": "Seed Variety", "value": str(p.get("variety"))})
+        if p.get("germination_rate"):
+            specs.append({"label": "Tested Germination", "value": str(p.get("germination_rate"))})
+        if p.get("sowing_season"):
+            specs.append({"label": "Suitable Season", "value": str(p.get("sowing_season"))})
+        specs.append({"label": "Seed Lot Verification", "value": "Check printed lot number and test date on packet before sowing."})
+    elif "fertilizer" in cat_l:
+        if p.get("npk_ratio"):
+            specs.append({"label": "Nutrient Analysis", "value": str(p.get("npk_ratio"))})
+        specs.append({"label": "Origin Grade", "value": "Organic Input" if p.get("is_organic") else "Conventional Nutrient Input"})
+        specs.append({"label": "Application Check", "value": "Follow soil test rates and avoid excess application before heavy rain."})
+    elif cat_l in ("pesticide", "fungicide"):
+        if p.get("active_ingredient"):
+            specs.append({"label": "Active Ingredient", "value": str(p.get("active_ingredient"))})
+        if p.get("pre_harvest_interval_days"):
+            specs.append({"label": "Pre-Harvest Interval", "value": f"{p.get('pre_harvest_interval_days')} days"})
+        specs.append({"label": "Safety Requirement", "value": "Wear gloves and mask while mixing; read statutory bottle leaflet."})
+    elif cat_l == "equipment":
+        if p.get("material"):
+            specs.append({"label": "Build Material", "value": str(p.get("material"))})
+        if p.get("warranty_months"):
+            specs.append({"label": "Warranty", "value": f"{p.get('warranty_months')} months"})
+        specs.append({"label": "Handling & Storage", "value": "Clean and dry after field operation; store away from moisture."})
+
+    crops_list = [str(c).strip() for c in (p.get("target_crops") or []) if str(c).strip()]
+    if crops_list:
+        specs.append({"label": "Target Crops", "value": ", ".join(crops_list)})
+    diseases_list = [
+        str(d).replace("___", " ").replace("_", " ").strip()
+        for d in (p.get("target_diseases") or [])
+        if str(d).strip().lower() not in _HEALTHY_TOKENS
+    ]
+    if diseases_list:
+        specs.append({"label": "Target Issues", "value": ", ".join(dict.fromkeys(diseases_list))})
+    return specs
+
+
+def _compute_ai_guidance(
+    p: dict,
+    farmer_crops: Optional[List[dict]],
+    farmer_reports: Optional[List[dict]],
+) -> Dict[str, Any]:
+    if not farmer_crops and not farmer_reports:
+        return {
+            "recommended": False,
+            "matched_on": [],
+            "explanation": "No active crop plots or crop disease scans on your account match this item yet.",
+            "limitations": "AI guidance activates only when your registered crops or recent scan reports match the product's verified use case.",
+        }
+
+    crop_names = {
+        str(c.get("crop_name") or "").strip().lower()
+        for c in (farmer_crops or [])
+        if c.get("crop_name") and c.get("is_active", True) is not False
+    }
+    report_crops = {
+        str(r.get("crop_name") or "").strip().lower()
+        for r in (farmer_reports or [])
+        if r.get("crop_name") and str(r.get("crop_name") or "").strip().lower() not in _HEALTHY_TOKENS
+    }
+    report_diseases = {
+        str(r.get("disease_name") or "").replace("___", " ").replace("_", " ").strip().lower()
+        for r in (farmer_reports or [])
+        if not r.get("is_uncertain")
+        and str(r.get("disease_name") or "").strip().lower() not in _HEALTHY_TOKENS
+    }
+    all_user_crops = {c for c in (crop_names | report_crops) if c}
+
+    prod_crops = [str(c).strip() for c in (p.get("target_crops") or []) if str(c).strip()]
+    prod_diseases = [
+        str(d).replace("___", " ").replace("_", " ").strip()
+        for d in (p.get("target_diseases") or [])
+        if str(d).strip().lower() not in _HEALTHY_TOKENS
+    ]
+    matched_on: List[str] = []
+
+    for pc in prod_crops:
+        if any(pc.lower() in uc or uc in pc.lower() for uc in all_user_crops):
+            matched_on.append(f"Registered crop: {pc}")
+
+    for pd_item in prod_diseases:
+        if any(pd_item.lower() in rd or rd in pd_item.lower() for rd in report_diseases):
+            matched_on.append(f"Scan report match: {pd_item}")
+
+    if matched_on:
+        dedup = list(dict.fromkeys(matched_on))[:4]
+        return {
+            "recommended": True,
+            "matched_on": dedup,
+            "explanation": f"Relevant based on {', '.join(dedup)}.",
+            "limitations": "Advisory support only based on logged records; confirm field severity, weather window, and printed label dosage before applying.",
+        }
+
+    return {
+        "recommended": False,
+        "matched_on": [],
+        "explanation": "This product does not directly match your currently registered crop cycles or active scan diagnoses.",
+        "limitations": "Guidance covers only crops and confirmed scan reports saved in your account.",
+    }
+
+
+def _enrich_product(
+    raw: dict,
+    sellers_map: Dict[str, dict],
+    rev_stats_map: Dict[str, Dict[str, Any]],
+    farmer_crops: Optional[List[dict]] = None,
+    farmer_reports: Optional[List[dict]] = None,
+) -> dict:
+    p = dict(raw)
+    p.pop("_id", None)
+    pid = str(p.get("id") or "")
+    cat = str(p.get("category") or "Other")
+    name = str(p.get("name") or "Agricultural Product")
+
+    raw_imgs = []
+    if isinstance(p.get("images"), list):
+        raw_imgs.extend(p["images"])
+    if p.get("image_url"):
+        raw_imgs.insert(0, p["image_url"])
+    valid_imgs = list(dict.fromkeys(str(u).strip() for u in raw_imgs if _is_valid_image_url(u)))
+    p["images"] = valid_imgs
+    p["image_url"] = valid_imgs[0] if valid_imgs else None
+
+    seller_id = str(p.get("seller_id") or "")
+    seller_doc = sellers_map.get(seller_id) if seller_id else None
+    if seller_doc:
+        seller_name = seller_doc.get("name") or p.get("seller_name") or "Verified Supplier"
+        seller_verified = bool(seller_doc.get("is_verified", True)) and seller_doc.get("is_active", True) is not False
+    elif p.get("seller_name"):
+        seller_name = str(p.get("seller_name"))
+        seller_verified = bool(p.get("seller_verified", False))
+    else:
+        seller_name = "Dr Agri Catalog Partner"
+        seller_verified = False
+
+    p["seller_name"] = seller_name
+    p["seller_verified"] = seller_verified
+
+    disc = max(0.0, min(90.0, float(p.get("discount_percentage") or 0.0)))
+    price = round(float(p.get("price") or 0.0), 2)
+    explicit_orig = p.get("original_price") or p.get("mrp")
+    if explicit_orig and float(explicit_orig) > price:
+        orig_price = round(float(explicit_orig), 2)
+    elif disc > 0 and price > 0:
+        orig_price = round(price / (1.0 - disc / 100.0), 2)
+    else:
+        orig_price = price
+
+    p["price"] = price
+    p["discount_percentage"] = disc
+    p["original_price"] = orig_price
+
+    if pid in rev_stats_map:
+        p["average_rating"] = round(float(rev_stats_map[pid]["avg"]), 1)
+        p["review_count"] = int(rev_stats_map[pid]["count"])
+    elif p.get("review_count") and int(p.get("review_count") or 0) > 0:
+        p["average_rating"] = round(float(p.get("average_rating") or 0.0), 1)
+        p["review_count"] = int(p.get("review_count") or 0)
+    else:
+        p["average_rating"] = 0.0
+        p["review_count"] = 0
+
+    explicit_sub = p.get("is_subscription_eligible")
+    if isinstance(explicit_sub, bool):
+        p["is_subscription_eligible"] = explicit_sub
+    else:
+        p["is_subscription_eligible"] = cat.strip().lower() in _RECURRING_CATEGORIES
+
+    p["description"] = _sanitize_product_description(p.get("description"), name, cat)
+    p["certification_label"] = (
+        str(p["certification_label"])
+        if p.get("certification_label")
+        else ("Organic Input (Refer packaging certificate)" if p.get("is_organic") else None)
+    )
+    p["specifications"] = _build_category_specifications(p, seller_name, seller_verified)
+    p["ai_guidance"] = _compute_ai_guidance(p, farmer_crops, farmer_reports)
+    return p
+
+
+async def _load_marketplace_context(db, current_user: Optional[UserResponse]):
+    sellers_map: Dict[str, dict] = {}
+    rev_stats_map: Dict[str, Dict[str, Any]] = {}
+    farmer_crops: List[dict] = []
+    farmer_reports: List[dict] = []
+    try:
+        sellers = await db["users"].find({"is_active": {"$ne": False}}).to_list(500)
+        if isinstance(sellers, list):
+            for u in sellers:
+                uid = str(u.get("id") or u.get("_id") or "")
+                if uid:
+                    sellers_map[uid] = u
+    except Exception:
+        pass
+    try:
+        agg_cur = db["reviews"].aggregate([
+            {"$match": {"product_id": {"$exists": True, "$ne": None}}},
+            {"$group": {"_id": "$product_id", "avg": {"$avg": "$rating"}, "count": {"$sum": 1}}},
+        ])
+        rev_rows = await agg_cur.to_list(500)
+        if isinstance(rev_rows, list):
+            for row in rev_rows:
+                if row.get("_id"):
+                    rev_stats_map[str(row["_id"])] = {"avg": row.get("avg") or 0.0, "count": row.get("count") or 0}
+    except Exception:
+        pass
+    if current_user:
+        uid = str(current_user.id)
+        try:
+            crops_res = await db["crops"].find({"user_id": uid}).to_list(100)
+            if isinstance(crops_res, list):
+                farmer_crops = crops_res
+        except Exception:
+            pass
+        try:
+            rep_res = await db["disease_reports"].find({"user_id": uid}).to_list(50)
+            if isinstance(rep_res, list):
+                farmer_reports = rep_res
+        except Exception:
+            pass
+    return sellers_map, rev_stats_map, farmer_crops, farmer_reports
+
+
 @router.get("/supplies")
-async def get_supplies(db = Depends(get_mongo_db)):
-    """Returns catalog of farming supplies for purchase from MongoDB."""
-    products = await db["products"].find().to_list(100)
-    for p in products:
-        p.pop("_id", None)
-    return products
+async def get_supplies(
+    current_user: Optional[UserResponse] = Depends(get_optional_current_user),
+    db = Depends(get_mongo_db),
+):
+    """Returns verified catalog of farming supplies enriched with pricing, images, and context-aware AI guidance."""
+    products = await db["products"].find().to_list(200)
+    sellers_map, rev_stats_map, farmer_crops, farmer_reports = await _load_marketplace_context(db, current_user)
+    return [
+        _enrich_product(p, sellers_map, rev_stats_map, farmer_crops, farmer_reports)
+        for p in (products or [])
+    ]
+
+
+@router.get("/supplies/{product_id}")
+async def get_supply_detail(
+    product_id: str,
+    current_user: Optional[UserResponse] = Depends(get_optional_current_user),
+    db = Depends(get_mongo_db),
+):
+    """Fetch complete details for a single marketplace product."""
+    prod = await db["products"].find_one({"id": product_id})
+    if not prod:
+        raise HTTPException(status_code=404, detail="Product not found")
+    sellers_map, rev_stats_map, farmer_crops, farmer_reports = await _load_marketplace_context(db, current_user)
+    enriched = _enrich_product(prod, sellers_map, rev_stats_map, farmer_crops, farmer_reports)
+    try:
+        revs = await db["reviews"].find({"product_id": product_id}).to_list(100)
+        for r in (revs or []):
+            if "_id" in r:
+                r["_id"] = str(r["_id"])
+        enriched["reviews"] = revs or []
+    except Exception:
+        enriched["reviews"] = []
+    return enriched
 
 @router.post("/listings", response_model=CropListing)
 async def create_crop_listing(listing: CropListing, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
@@ -96,10 +405,19 @@ async def get_product_reviews(product_id: str, db = Depends(get_mongo_db)):
 
 @router.post("/products/{product_id}/reviews", response_model=ProductReview)
 async def submit_review(product_id: str, review: ProductReview, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
-    """Submit a review and update product average rating."""
+    """Submit a review, check purchase verification, and update product average rating."""
     review.product_id = product_id
     review.user_id = str(current_user.id)
     review.user_name = current_user.name
+    try:
+        ord_match = await db["orders"].find_one({
+            "user_id": str(current_user.id),
+            "status": {"$nin": ["cancelled", "cancelled_cod"]},
+            "items.id": product_id,
+        })
+        review.verified_purchase = bool(ord_match)
+    except Exception:
+        review.verified_purchase = False
     review_dict = review.model_dump(by_alias=True, exclude={"id"})
     
     result = await db["reviews"].insert_one(review_dict)

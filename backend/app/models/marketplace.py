@@ -58,6 +58,7 @@ class ProductReview(BaseModel):
     user_name: Optional[str] = None
     rating: int = Field(..., ge=1, le=5)
     comment: str
+    verified_purchase: bool = False
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
     model_config = ConfigDict(
