@@ -88,7 +88,10 @@ def _resolve_email_config() -> Dict[str, Any]:
     if (smtp_user and not smtp_pass) or (smtp_pass and not smtp_user):
         config_issues.append("SMTP requires both EMAIL_USER and EMAIL_PASS.")
     if smtp_ready and not (sendgrid_ready or resend_ready):
-        if str(settings.ENVIRONMENT).lower() == "production":
+        is_hosted_prod = str(settings.ENVIRONMENT).lower() == "production" or bool(
+            os.getenv("RENDER") or os.getenv("RENDER_SERVICE_ID")
+        )
+        if is_hosted_prod:
             config_issues.append(
                 "Only SMTP is configured in production; Render restricts outbound SMTP ports. Configure SendGrid or Resend HTTPS API."
             )

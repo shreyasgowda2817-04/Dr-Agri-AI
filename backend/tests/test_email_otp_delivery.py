@@ -332,3 +332,18 @@ def test_admin_email_health_monitoring_and_rbac():
             assert len(db["audit_logs"].docs) >= 1
     finally:
         app.dependency_overrides.clear()
+
+
+def test_render_smtp_only_flags_config_issue(monkeypatch):
+    email_svc.email_health_tracker.reset_for_tests()
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.delenv("SENDGRID_API_KEY", raising=False)
+    monkeypatch.delenv("SENDGRID_FROM_EMAIL", raising=False)
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.delenv("RESEND_FROM_EMAIL", raising=False)
+    monkeypatch.setenv("EMAIL_USER", "alerts@example.com")
+    monkeypatch.setenv("EMAIL_PASS", "app-pass-placeholder")
+
+    status = email_svc.get_email_service_status()
+    assert status["active_primary_provider"] == "smtp"
+    assert any("Render restricts outbound SMTP ports" in issue for issue in status["config_issues"])

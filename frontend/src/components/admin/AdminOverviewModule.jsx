@@ -764,15 +764,31 @@ const AdminOverviewModule = ({
                   Primary provider: {(emailHealth?.active_primary_provider || 'none').toUpperCase()} (Pref: {emailHealth?.configured_provider || 'auto'})
                 </p>
               </div>
-              <span
-                className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
-                  emailHealth?.configured
-                    ? 'bg-emerald-50 text-[#047857] border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
-                    : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800'
-                }`}
-              >
-                {emailHealth?.configured ? 'Configured & Ready' : 'Not Configured'}
-              </span>
+              {(() => {
+                const hasEmailIssues = Array.isArray(emailHealth?.config_issues) && emailHealth.config_issues.length > 0;
+                const smtpBlocked =
+                  emailHealth?.active_primary_provider === 'smtp' &&
+                  /oserror|timeout|network/i.test(String(emailHealth?.last_sanitized_error || ''));
+                if (!emailHealth?.configured) {
+                  return (
+                    <span className="px-2.5 py-1 rounded-full text-xs font-semibold border bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800">
+                      Not Configured
+                    </span>
+                  );
+                }
+                if (hasEmailIssues || smtpBlocked) {
+                  return (
+                    <span className="px-2.5 py-1 rounded-full text-xs font-semibold border bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">
+                      SMTP Blocked · Use HTTPS API
+                    </span>
+                  );
+                }
+                return (
+                  <span className="px-2.5 py-1 rounded-full text-xs font-semibold border bg-emerald-50 text-[#047857] border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800">
+                    Configured &amp; Ready
+                  </span>
+                );
+              })()}
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
