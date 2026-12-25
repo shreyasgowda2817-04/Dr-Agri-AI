@@ -373,7 +373,7 @@ const Login = () => {
       setEmailOtpSent(true);
       setEmailOtp('');
       setEmailOtpExpirySecs(Number(res.data?.expires_in_seconds || 300));
-      setEmailOtpCooldown(Number(res.data?.resend_after_seconds || 30));
+      setEmailOtpCooldown(Number(res.data?.resend_after_seconds || 60));
       toast.success(t('auth_otp_sent_toast', 'Verification code sent to your email.'));
     } catch (err) {
       setErrorInfo(parseAuthError(err, t, { context: 'otp' }));

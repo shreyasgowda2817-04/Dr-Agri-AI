@@ -116,7 +116,7 @@ export function parseAuthError(err, t, { context = 'login' } = {}) {
     return {
       code: isCooldown ? 'otp_cooldown' : 'rate_limit',
       message: isCooldown
-        ? translate('auth_err_otp_cooldown', 'Please wait 30 seconds before requesting another code.')
+        ? translate('auth_err_otp_cooldown', 'Please wait 60 seconds before requesting another code.')
         : translate('auth_err_too_many_attempts', 'Too many attempts. Please wait before trying again.'),
       retryable: false,
       requestId,

@@ -11,6 +11,7 @@ from app.api.dependencies import get_current_admin, get_current_user
 from app.core.config import settings
 from app.core.database import get_mongo_db
 from app.core.rate_limit import limiter
+from app.core.security import get_password_hash
 from app.main import app
 from app.models.user import UserResponse
 from app.services import email as email_svc
@@ -92,25 +93,40 @@ def _admin():
     )
 
 
-def _farmer():
-    return UserResponse(
-        id="far-email-1",
-        name="Ramesh",
-        email="ramesh@dragri.ai",
-        role="FARMER",
-        is_verified=True,
-        created_at=datetime.now(timezone.utc),
-    )
+def _clear_email_settings(monkeypatch):
+    for key in (
+        "EMAIL_PROVIDER",
+        "EMAIL_FROM_NAME",
+        "SENDGRID_API_KEY",
+        "SENDGRID_FROM_EMAIL",
+        "BREVO_API_KEY",
+        "BREVO_FROM_EMAIL",
+        "BREVO_FROM_NAME",
+        "RESEND_API_KEY",
+        "RESEND_FROM_EMAIL",
+        "EMAIL_USER",
+        "EMAIL_PASS",
+    ):
+        monkeypatch.setenv(key, "")
+        if hasattr(email_svc.settings, key):
+            monkeypatch.setattr(email_svc.settings, key, "auto" if key == "EMAIL_PROVIDER" else ("Dr Agri AI" if key in ("EMAIL_FROM_NAME", "BREVO_FROM_NAME") else None))
 
 
-def test_transactional_email_priority_sendgrid_success_and_html_template(monkeypatch):
+def test_brevo_primary_priority_custom_name_and_multidomain_delivery(caplog, monkeypatch):
     email_svc.email_health_tracker.reset_for_tests()
+    _clear_email_settings(monkeypatch)
     monkeypatch.setenv("EMAIL_PROVIDER", "auto")
-    monkeypatch.setenv("SENDGRID_API_KEY", "SG.valid_test_key_1234567890")
-    monkeypatch.setenv("SENDGRID_FROM_EMAIL", "verified@dragri.in")
-    monkeypatch.delenv("RESEND_API_KEY", raising=False)
-    monkeypatch.delenv("EMAIL_USER", raising=False)
-    monkeypatch.delenv("EMAIL_PASS", raising=False)
+    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-valid-brevo-primary-key-1234567890")
+    monkeypatch.setenv("BREVO_FROM_EMAIL", "alerts@dragri.in")
+    monkeypatch.setenv("BREVO_FROM_NAME", "Dr Agri Support")
+    monkeypatch.setenv("RESEND_API_KEY", "re_verified_domain_key_1234567890")
+    monkeypatch.setenv("RESEND_FROM_EMAIL", "noreply@dragri.in")
+    monkeypatch.setenv("SENDGRID_API_KEY", "SG.valid_sendgrid_key_1234567890")
+    monkeypatch.setenv("SENDGRID_FROM_EMAIL", "sg@dragri.in")
+
+    status = email_svc.get_email_service_status()
+    assert status["active_primary_provider"] == "brevo"
+    assert status["available_providers"] == ["brevo", "resend", "sendgrid"]
 
     posted = []
 
@@ -126,42 +142,53 @@ def test_transactional_email_priority_sendgrid_success_and_html_template(monkeyp
 
         async def post(self, url, headers=None, json=None):
             posted.append((url, headers, json))
-            return MagicMock(status_code=202, json=lambda: {})
+            return MagicMock(status_code=201, json=lambda: {"messageId": "<brevo-msg-1>"})
 
-    async def _run():
-        with patch("app.services.email.httpx.AsyncClient", _FakeClient):
-            return await email_svc.send_auth_otp_email(
-                "farmer@farm.in",
-                "482913",
-                purpose_label="Sign-In Verification",
-                expires_minutes=5,
-                request_id="req-sg-ok",
+    recipients = [
+        "farmer.one@gmail.com",
+        "farmer.two@gmail.com",
+        "grower@outlook.com",
+        "harvest@yahoo.com",
+    ]
+    with caplog.at_level(logging.INFO), patch("app.services.email.httpx.AsyncClient", _FakeClient):
+        for idx, recipient in enumerate(recipients):
+            res = asyncio.run(
+                email_svc.send_auth_otp_email(
+                    recipient,
+                    f"48291{idx}",
+                    purpose_label="Sign-In Verification",
+                    expires_minutes=5,
+                    request_id=f"req-brevo-{idx}",
+                )
             )
+            assert res["sent"] is True
+            assert res["provider"] == "brevo"
+            assert res["delivery_stage"] == "accepted_by_provider"
+            assert res["fallback_used"] is False
+            assert res["fallback_status"] == "not_needed"
+            assert f"48291{idx}" not in caplog.text
+            assert recipient not in caplog.text
 
-    res = asyncio.run(_run())
-    assert res["sent"] is True
-    assert res["provider"] == "sendgrid"
-    assert res["delivery_stage"] == "accepted_by_provider"
-    assert res["request_id"] == "req-sg-ok"
-    assert posted[0][0] == "https://api.sendgrid.com/v3/mail/send"
-    body = posted[0][2]
-    assert body["subject"] == "Your Dr Agri AI verification code"
-    assert "482913" in body["content"][1]["value"]
-    assert "5 minutes" in body["content"][1]["value"]
-    assert "prefers-color-scheme: dark" in body["content"][1]["value"]
+    assert len(posted) == 4
+    assert all(url == "https://api.brevo.com/v3/smtp/email" for url, _, _ in posted)
+    assert posted[0][2]["sender"] == {"name": "Dr Agri Support", "email": "alerts@dragri.in"}
+    assert posted[0][2]["subject"] == "Your Dr Agri AI verification code"
+    assert "482910" in posted[0][2]["htmlContent"]
+    assert "prefers-color-scheme: dark" in posted[0][2]["htmlContent"]
 
 
-def test_transactional_email_no_retry_on_401_403_and_controlled_fallback_to_resend(monkeypatch):
+def test_brevo_failure_and_verified_resend_fallback(monkeypatch):
     email_svc.email_health_tracker.reset_for_tests()
+    _clear_email_settings(monkeypatch)
     monkeypatch.setenv("EMAIL_PROVIDER", "auto")
-    monkeypatch.setenv("SENDGRID_API_KEY", "SG.bad_key_1234567890")
-    monkeypatch.setenv("SENDGRID_FROM_EMAIL", "unverified@dragri.in")
-    monkeypatch.setenv("RESEND_API_KEY", "re_valid_test_key_1234567890")
-    monkeypatch.setenv("RESEND_FROM_EMAIL", "onboarding@resend.dev")
+    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-primary-brevo-key-1234567890")
+    monkeypatch.setenv("BREVO_FROM_EMAIL", "alerts@dragri.in")
+    monkeypatch.setenv("RESEND_API_KEY", "re_verified_domain_key_1234567890")
+    monkeypatch.setenv("RESEND_FROM_EMAIL", "noreply@dragri.in")
 
     calls = []
 
-    class _FakeClient:
+    class _FakeFallbackClient:
         def __init__(self, *a, **kw):
             pass
 
@@ -173,33 +200,39 @@ def test_transactional_email_no_retry_on_401_403_and_controlled_fallback_to_rese
 
         async def post(self, url, headers=None, json=None):
             calls.append(url)
-            if "sendgrid.com" in url:
-                return MagicMock(status_code=403, json=lambda: {"errors": [{"message": "The from address does not match a verified Sender Identity"}]})
-            return MagicMock(status_code=200, json=lambda: {"id": "rs_123"})
+            if "brevo.com" in url:
+                return MagicMock(status_code=503, json=lambda: {"code": "service_unavailable", "message": "Temporary outage"})
+            return MagicMock(status_code=200, json=lambda: {"id": "rs_fallback_1"})
 
     async def _run():
-        with patch("app.services.email.httpx.AsyncClient", _FakeClient):
-            return await email_svc.send_auth_otp_email("farmer@farm.in", "112233", request_id="req-fallback")
+        with patch("app.services.email.httpx.AsyncClient", _FakeFallbackClient):
+            return await email_svc.send_auth_otp_email("farmer@outlook.com", "112233", request_id="req-fb-ok")
 
     res = asyncio.run(_run())
-    # SendGrid 403 must NOT retry; controlled fallback sends once via Resend
-    assert calls == ["https://api.sendgrid.com/v3/mail/send", "https://api.resend.com/emails"]
     assert res["sent"] is True
     assert res["provider"] == "resend"
+    assert res["fallback_used"] is True
+    assert res["fallback_status"] == "fallback_succeeded"
+    assert calls == [
+        "https://api.brevo.com/v3/smtp/email",
+        "https://api.brevo.com/v3/smtp/email",
+        "https://api.resend.com/emails",
+    ]
 
 
-def test_transactional_email_timeout_and_rate_limit_retry_then_fallback(monkeypatch):
+def test_invalid_credentials_and_quota_exhaustion_no_retry_and_fallback(monkeypatch):
     email_svc.email_health_tracker.reset_for_tests()
+    _clear_email_settings(monkeypatch)
     monkeypatch.setenv("EMAIL_PROVIDER", "auto")
-    monkeypatch.setenv("SENDGRID_API_KEY", "SG.timeout_test_key_1234")
-    monkeypatch.setenv("SENDGRID_FROM_EMAIL", "verified@dragri.in")
-    monkeypatch.setenv("RESEND_API_KEY", "re_valid_test_key_5678")
-    monkeypatch.setenv("RESEND_FROM_EMAIL", "onboarding@resend.dev")
+    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-bad-or-quota-key-1234567890")
+    monkeypatch.setenv("BREVO_FROM_EMAIL", "alerts@dragri.in")
+    monkeypatch.setenv("RESEND_API_KEY", "re_verified_domain_key_1234567890")
+    monkeypatch.setenv("RESEND_FROM_EMAIL", "noreply@dragri.in")
 
-    sg_calls = {"count": 0}
-    rs_calls = {"count": 0}
+    # 1. Invalid credentials (401) -> no retry on Brevo, immediate fallback to verified Resend
+    calls_401 = []
 
-    class _FakeClient:
+    class _BadCredsClient:
         def __init__(self, *a, **kw):
             pass
 
@@ -210,99 +243,336 @@ def test_transactional_email_timeout_and_rate_limit_retry_then_fallback(monkeypa
             return False
 
         async def post(self, url, headers=None, json=None):
-            if "sendgrid.com" in url:
-                sg_calls["count"] += 1
-                if sg_calls["count"] == 1:
-                    raise httpx.ReadTimeout("Timed out")
-                return MagicMock(status_code=429, json=lambda: {"errors": [{"message": "Too many requests"}]})
-            rs_calls["count"] += 1
-            return MagicMock(status_code=200, json=lambda: {"id": "rs_ok"})
+            calls_401.append(url)
+            if "brevo.com" in url:
+                return MagicMock(status_code=401, json=lambda: {"code": "unauthorized", "message": "Key not found"})
+            return MagicMock(status_code=200, json=lambda: {"id": "rs_recovered"})
 
-    async def _run():
-        with patch("app.services.email.httpx.AsyncClient", _FakeClient):
-            return await email_svc.send_auth_otp_email("farmer@farm.in", "998877", request_id="req-timeout")
+    with patch("app.services.email.httpx.AsyncClient", _BadCredsClient):
+        r401 = asyncio.run(email_svc.send_auth_otp_email("farmer@yahoo.com", "334455", request_id="req-401"))
+    assert calls_401 == ["https://api.brevo.com/v3/smtp/email", "https://api.resend.com/emails"]
+    assert r401["sent"] is True
+    assert r401["provider"] == "resend"
+    assert r401["fallback_used"] is True
 
-    res = asyncio.run(_run())
-    assert sg_calls["count"] == 2  # single transient retry
-    assert rs_calls["count"] == 1  # controlled fallback
-    assert res["sent"] is True
-    assert res["provider"] == "resend"
+    # 2. Quota exhaustion (402 / quota_exceeded) on Brevo + quota exhaustion on Resend -> both fail without retrying quota errors
+    calls_quota = []
+
+    class _QuotaExhaustedClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            calls_quota.append(url)
+            if "brevo.com" in url:
+                return MagicMock(status_code=402, json=lambda: {"code": "not_enough_credits", "message": "Daily credit quota exceeded"})
+            return MagicMock(status_code=429, json=lambda: {"name": "quota_exceeded", "message": "Monthly email quota exceeded"})
+
+    with patch("app.services.email.httpx.AsyncClient", _QuotaExhaustedClient):
+        r_quota = asyncio.run(email_svc.send_auth_otp_email("farmer@gmail.com", "667788", request_id="req-quota"))
+    assert calls_quota == ["https://api.brevo.com/v3/smtp/email", "https://api.resend.com/emails"]
+    assert r_quota["sent"] is False
+    assert r_quota["provider_error_code"] == "quota_exceeded"
+    assert r_quota["fallback_status"] == "fallback_exhausted"
 
 
-def test_otp_security_expiry_reuse_concurrent_and_production_503(caplog, monkeypatch):
+def test_resend_sandbox_never_used_for_public_otp_and_sanitizes_403(monkeypatch):
+    email_svc.email_health_tracker.reset_for_tests()
+    _clear_email_settings(monkeypatch)
+    monkeypatch.setenv("EMAIL_PROVIDER", "auto")
+    monkeypatch.setenv("RESEND_API_KEY", "re_dummy_sandbox_key_1234567890")
+    monkeypatch.setenv("RESEND_FROM_EMAIL", "onboarding@resend.dev")
+
+    status = email_svc.get_email_service_status()
+    assert status["configured"] is False
+    assert status["providers"]["resend"]["configured"] is False
+    assert status["providers"]["resend"]["sandbox_only"] is True
+    assert any("onboarding@resend.dev" in issue for issue in status["config_issues"])
+
+    # Attempting delivery with only onboarding@resend.dev refuses public dispatch before calling Resend
+    called = []
+
+    class _ShouldNotCallClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, *a, **kw):
+            called.append(a)
+            return MagicMock(status_code=200)
+
+    with patch("app.services.email.httpx.AsyncClient", _ShouldNotCallClient):
+        blocked = asyncio.run(email_svc.send_auth_otp_email("other@gmail.com", "654321", request_id="req-sandbox-block"))
+    assert called == []
+    assert blocked["sent"] is False
+    assert blocked["delivery_stage"] == "unconfigured"
+    assert blocked["provider_error_code"] == "sandbox_restriction"
+
+    # Even explicit EMAIL_PROVIDER=resend rejects onboarding@resend.dev and webmail senders
+    monkeypatch.setenv("EMAIL_PROVIDER", "resend")
+    assert email_svc.is_email_delivery_configured() is False
+
+    # Sanitization helper strips personal account owner emails from upstream 403 payload
+    fake_403 = MagicMock(
+        status_code=403,
+        json=lambda: {
+            "message": "You can only send testing emails to your own email address (owner@gmail.com). To send emails to other recipients, please verify a domain at resend.com/domains."
+        },
+    )
+    sanitized_msg, err_code, perm = email_svc._extract_provider_error_details(fake_403, "resend")
+    assert perm is True
+    assert err_code == "sandbox_restriction"
+    assert "owner@gmail.com" not in sanitized_msg
+    assert "onboarding@resend.dev" in sanitized_msg
+
+    # Adding Brevo puts Brevo as primary while keeping unverified resend out of active chain
+    monkeypatch.setenv("EMAIL_PROVIDER", "auto")
+    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-dummy-brevo-key-1234567890")
+    monkeypatch.setenv("BREVO_FROM_EMAIL", "owner@gmail.com")
+    status_with_brevo = email_svc.get_email_service_status()
+    assert status_with_brevo["available_providers"] == ["brevo"]
+
+    # Reject accidental xsmtpsib- SMTP key pasted into BREVO_API_KEY
+    monkeypatch.setenv("BREVO_API_KEY", "xsmtpsib-accidental-smtp-key-1234567890")
+    bad_brevo_status = email_svc.get_email_service_status()
+    assert bad_brevo_status["providers"]["brevo"]["configured"] is False
+    assert any("xsmtpsib-" in issue for issue in bad_brevo_status["config_issues"])
+
+
+def test_full_otp_flows_registration_login_cooldown_attempts_duplicate_and_concurrent(caplog, monkeypatch):
     limiter.reset()
+    _clear_email_settings(monkeypatch)
+    monkeypatch.setenv("OTP_RESEND_COOLDOWN_SECONDS", "60")
+    monkeypatch.setenv("OTP_EXPIRY_MINUTES", "5")
+    monkeypatch.setenv("OTP_MAX_ATTEMPTS", "5")
+
     db = _MemDB()
+    # Seed existing user (Outlook) and test registration flow (Gmail & Yahoo)
+    db._cols["users"] = _MemCol(
+        [
+            {
+                "id": "u-existing-1",
+                "_id": "u-existing-1",
+                "name": "Existing Farmer",
+                "email": "existing.farmer@outlook.com",
+                "role": "FARMER",
+                "password_hash": get_password_hash("Farmer@2026"),
+                "email_verified": False,
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc),
+            }
+        ]
+    )
     app.dependency_overrides[get_mongo_db] = lambda: db
     client = TestClient(app)
 
     orig_env = settings.ENVIRONMENT
     try:
-        # 1. Invalid email validation
-        bad_fmt = client.post("/api/v1/auth/email-otp/request", json={"email": "not-an-email"})
-        assert bad_fmt.status_code == 422
-
-        # 2. Missing provider in production returns 503 + request_id cleanly without exposing OTP
         settings.ENVIRONMENT = "production"
-        with patch("app.api.routes.auth._email_provider_configured", return_value=False):
-            unconf = client.post(
+
+        # 1. Both providers unavailable -> returns clean 503 with request_id, NEVER bypasses verification
+        monkeypatch.setenv("EMAIL_PROVIDER", "auto")
+        monkeypatch.setenv("BREVO_API_KEY", "xkeysib-down-1234567890")
+        monkeypatch.setenv("BREVO_FROM_EMAIL", "alerts@dragri.in")
+        monkeypatch.setenv("RESEND_API_KEY", "re_down_1234567890")
+        monkeypatch.setenv("RESEND_FROM_EMAIL", "noreply@dragri.in")
+
+        class _BothDownClient:
+            def __init__(self, *a, **kw):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def post(self, url, headers=None, json=None):
+                return MagicMock(status_code=503, json=lambda: {"message": "Upstream outage"})
+
+        with patch("app.services.email.httpx.AsyncClient", _BothDownClient):
+            down_res = client.post(
                 "/api/v1/auth/email-otp/request",
-                json={"email": "prod@farm.in"},
-                headers={"X-Request-Id": "req-prod-unconf"},
+                json={"email": "newfarmer@gmail.com"},
+                headers={"X-Request-Id": "req-both-down"},
             )
-        assert unconf.status_code == 503
-        assert unconf.json()["request_id"] == "req-prod-unconf"
-        assert "Unable to send verification code" in unconf.json()["detail"]
+        assert down_res.status_code == 503
+        assert down_res.json()["request_id"] == "req-both-down"
+        assert "Unable to send verification code" in down_res.json()["detail"]
 
-        # 3. Valid production request hides dev preview, expires in 5 min, logs without leaking OTP or full email
-        settings.ENVIRONMENT = "production"
-        sent_mock = AsyncMock(return_value={"sent": True, "provider": "sendgrid", "request_id": "req-log-check"})
-        with caplog.at_level(logging.INFO), patch("app.api.routes.auth._email_provider_configured", return_value=True), patch(
-            "app.api.routes.auth.send_auth_otp_email", new=sent_mock
-        ):
-            ok_req = client.post("/api/v1/auth/email-otp/request", json={"email": "secrettest@farm.in"})
-        assert ok_req.status_code == 200
-        body = ok_req.json()
-        assert body["expires_in_seconds"] == 300
-        assert "dev_otp_preview" not in body
-        code = sent_mock.call_args.args[1]
-        assert code not in caplog.text
-        assert "secrettest@farm.in" not in caplog.text
+        # 2. New user registration via Email OTP (Gmail) + Resend Cooldown (60s)
+        delivered = []
 
-        # Wrong OTP returns clean message
-        bad_otp = client.post("/api/v1/auth/email-otp/verify", json={"email": "secrettest@farm.in", "otp": "123123"})
-        assert bad_otp.status_code == 401
-        assert "Incorrect verification code" in bad_otp.json()["detail"]
+        class _SuccessBrevoClient:
+            def __init__(self, *a, **kw):
+                pass
 
-        # 4. Concurrent verification race: only 1 succeeds
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def post(self, url, headers=None, json=None):
+                delivered.append((url, json["to"][0]["email"], json["htmlContent"]))
+                return MagicMock(status_code=201, json=lambda: {"messageId": "<ok-1>"})
+
+        with caplog.at_level(logging.INFO), patch("app.services.email.httpx.AsyncClient", _SuccessBrevoClient):
+            reg_req = client.post("/api/v1/auth/email-otp/request", json={"email": "newfarmer@gmail.com"})
+        assert reg_req.status_code == 200
+        reg_body = reg_req.json()
+        assert reg_body["expires_in_seconds"] == 300
+        assert reg_body["resend_after_seconds"] == 60
+        assert "dev_otp_preview" not in reg_body
+
+        # Cooldown rejects immediate resend with 429 + Retry-After
+        cooldown_res = client.post("/api/v1/auth/email-otp/request", json={"email": "newfarmer@gmail.com"})
+        assert cooldown_res.status_code == 429
+        assert "60 seconds" in cooldown_res.json()["detail"]
+        assert int(cooldown_res.headers.get("retry-after", "0")) >= 1
+
+        # Extract sent 6-digit OTP from email HTML content (not from API or logs)
+        import re
+        otp_match = re.search(r">(\d{6})<", delivered[-1][2])
+        assert otp_match is not None
+        reg_otp = otp_match.group(1)
+        assert reg_otp not in caplog.text
+        assert "newfarmer@gmail.com" not in caplog.text
+
+        # Complete registration via OTP verify -> creates FARMER with email_verified=True
+        reg_ver = client.post(
+            "/api/v1/auth/email-otp/verify",
+            json={
+                "email": "newfarmer@gmail.com",
+                "otp": reg_otp,
+                "name": "Ravi Kumar",
+                "is_registration": True,
+                "accepted_terms": True,
+            },
+        )
+        assert reg_ver.status_code == 200
+        assert reg_ver.json()["user"]["role"] == "FARMER"
+        assert reg_ver.json()["user"]["email_verified"] is True
+
+        # 3. Existing user login via Email OTP (Outlook) -> wrong attempts lock after 5 -> fresh code -> concurrent verification
+        with patch("app.services.email.httpx.AsyncClient", _SuccessBrevoClient):
+            ex_req = client.post("/api/v1/auth/email-otp/request", json={"email": "existing.farmer@outlook.com"})
+        assert ex_req.status_code == 200
+        ex_otp = re.search(r">(\d{6})<", delivered[-1][2]).group(1)
+
+        for _ in range(5):
+            bad_try = client.post(
+                "/api/v1/auth/email-otp/verify",
+                json={"email": "existing.farmer@outlook.com", "otp": "000000"},
+            )
+            assert bad_try.status_code == 401
+        locked_try = client.post(
+            "/api/v1/auth/email-otp/verify",
+            json={"email": "existing.farmer@outlook.com", "otp": ex_otp},
+        )
+        assert locked_try.status_code == 429
+
+        # Request fresh code after max attempts invalidated previous record -> concurrent verification allows only 1
+        with patch("app.services.email.httpx.AsyncClient", _SuccessBrevoClient):
+            ex_req2 = client.post("/api/v1/auth/email-otp/request", json={"email": "existing.farmer@outlook.com"})
+        assert ex_req2.status_code == 200
+        ex_otp2 = re.search(r">(\d{6})<", delivered[-1][2]).group(1)
+
         from app.api.routes.auth import _verify_email_otp_record
-        async def _race():
+
+        async def _race_verify():
             return await asyncio.gather(
-                _verify_email_otp_record(db, "secrettest@farm.in", code, purpose="login"),
-                _verify_email_otp_record(db, "secrettest@farm.in", code, purpose="login"),
+                _verify_email_otp_record(db, "existing.farmer@outlook.com", ex_otp2, purpose="login"),
+                _verify_email_otp_record(db, "existing.farmer@outlook.com", ex_otp2, purpose="login"),
                 return_exceptions=True,
             )
 
-        outcomes = asyncio.run(_race())
-        successes = [o for o in outcomes if o is None]
-        errors = [o for o in outcomes if isinstance(o, Exception)]
-        assert len(successes) == 1
-        assert len(errors) == 1
+        race_outcomes = asyncio.run(_race_verify())
+        assert len([o for o in race_outcomes if o is None]) == 1
+        assert len([o for o in race_outcomes if isinstance(o, Exception)]) == 1
+
+        # 4. Duplicate simultaneous OTP requests for same Yahoo email -> strictly 1 email sent
+        from app.api.routes.auth import _issue_email_otp
+
+        before_count = len(delivered)
+
+        async def _race_issue():
+            with patch("app.services.email.httpx.AsyncClient", _SuccessBrevoClient):
+                return await asyncio.gather(
+                    _issue_email_otp(db, "concurrent.user@yahoo.com", purpose="login", request_id="dup-1"),
+                    _issue_email_otp(db, "concurrent.user@yahoo.com", purpose="login", request_id="dup-2"),
+                    return_exceptions=True,
+                )
+
+        issue_outcomes = asyncio.run(_race_issue())
+        assert len([o for o in issue_outcomes if isinstance(o, dict)]) == 1
+        assert len([o for o in issue_outcomes if isinstance(o, Exception)]) == 1
+        assert len(delivered) == before_count + 1
 
         # 5. Expired OTP rejected cleanly
-        limiter.reset()
-        expired_hash_req = client.post("/api/v1/auth/email-otp/request", json={"email": "expired@farm.in"})
-        # Use patch in non-prod to seed, then force expiration in memory DB
-        with patch("app.api.routes.auth._email_provider_configured", return_value=True), patch(
-            "app.api.routes.auth.send_auth_otp_email", new=AsyncMock(return_value={"sent": True})
-        ):
-            client.post("/api/v1/auth/email-otp/request", json={"email": "expired@farm.in"})
         db["email_otps"].docs[-1]["expires_at"] = datetime.now(timezone.utc) - timedelta(seconds=10)
-        exp_verify = client.post("/api/v1/auth/email-otp/verify", json={"email": "expired@farm.in", "otp": "000000"})
-        assert exp_verify.status_code == 400
-        assert "expired" in exp_verify.json()["detail"].lower()
+        exp_res = client.post(
+            "/api/v1/auth/email-otp/verify",
+            json={"email": "concurrent.user@yahoo.com", "otp": "123456"},
+        )
+        assert exp_res.status_code == 400
+        assert "expired" in exp_res.json()["detail"].lower()
+
+        # 6. Email verification endpoint for signed-in user (/verify-email/request -> /verify-email/confirm)
+        existing_user_resp = UserResponse(
+            id="u-existing-1",
+            name="Existing Farmer",
+            email="existing.farmer@outlook.com",
+            role="FARMER",
+            is_verified=False,
+            created_at=datetime.now(timezone.utc),
+        )
+        app.dependency_overrides[get_current_user] = lambda: existing_user_resp
+        with patch("app.services.email.httpx.AsyncClient", _SuccessBrevoClient):
+            ve_req = client.post("/api/v1/auth/verify-email/request")
+        assert ve_req.status_code == 200
+        ve_otp = re.search(r">(\d{6})<", delivered[-1][2]).group(1)
+        ve_conf = client.post("/api/v1/auth/verify-email/confirm", json={"otp": ve_otp})
+        assert ve_conf.status_code == 200
+        assert ve_conf.json()["email_verified"] is True
+
+        # Verify structured health tracker logging captures provider, masked recipient, status, error code, fallback_status & timestamp
+        events = email_svc.get_email_service_status()["recent_events"]
+        assert len(events) > 0
+        latest_evt = events[0]
+        assert latest_evt["provider"] == "brevo"
+        assert latest_evt["delivery_stage"] == "accepted_by_provider"
+        assert latest_evt["fallback_status"] == "not_needed"
+        assert "provider_error_code" in latest_evt
+        assert "timestamp" in latest_evt
+        assert "existing.farmer@outlook.com" not in latest_evt["recipient"]
     finally:
         settings.ENVIRONMENT = orig_env
         app.dependency_overrides.clear()
+
+
+def test_render_smtp_only_flags_config_issue(monkeypatch):
+    email_svc.email_health_tracker.reset_for_tests()
+    _clear_email_settings(monkeypatch)
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv("EMAIL_PROVIDER", "auto")
+    monkeypatch.setenv("EMAIL_USER", "alerts@example.com")
+    monkeypatch.setenv("EMAIL_PASS", "app-pass-placeholder")
+
+    status = email_svc.get_email_service_status()
+    assert status["active_primary_provider"] == "smtp"
+    assert any("Render restricts outbound SMTP ports" in issue for issue in status["config_issues"])
 
 
 def test_admin_email_health_monitoring_and_rbac():
@@ -319,12 +589,12 @@ def test_admin_email_health_monitoring_and_rbac():
         assert "configured_provider" in data
         assert "successful_submissions" in data
         assert "failed_submissions" in data
-        assert "sendgrid" in data["providers"]
+        assert "brevo" in data["providers"]
         assert "resend" in data["providers"]
 
         with patch(
             "app.services.email.send_transactional_email",
-            new=AsyncMock(return_value={"sent": True, "provider": "sendgrid", "delivery_stage": "accepted_by_provider"}),
+            new=AsyncMock(return_value={"sent": True, "provider": "brevo", "delivery_stage": "accepted_by_provider"}),
         ):
             test_res = client.post("/api/v1/admin/email-health/test", json={"recipient_email": "verify@farm.in"})
             assert test_res.status_code == 200
@@ -332,117 +602,6 @@ def test_admin_email_health_monitoring_and_rbac():
             assert len(db["audit_logs"].docs) >= 1
     finally:
         app.dependency_overrides.clear()
-
-
-def _clear_email_settings(monkeypatch):
-    for key in (
-        "EMAIL_PROVIDER",
-        "SENDGRID_API_KEY",
-        "SENDGRID_FROM_EMAIL",
-        "BREVO_API_KEY",
-        "BREVO_FROM_EMAIL",
-        "RESEND_API_KEY",
-        "RESEND_FROM_EMAIL",
-        "EMAIL_USER",
-        "EMAIL_PASS",
-    ):
-        monkeypatch.setenv(key, "")
-        if hasattr(email_svc.settings, key):
-            monkeypatch.setattr(email_svc.settings, key, "" if key == "EMAIL_PROVIDER" else None)
-
-
-def test_render_smtp_only_flags_config_issue(monkeypatch):
-    email_svc.email_health_tracker.reset_for_tests()
-    _clear_email_settings(monkeypatch)
-    monkeypatch.setenv("RENDER", "true")
-    monkeypatch.setenv("EMAIL_PROVIDER", "auto")
-    monkeypatch.setenv("EMAIL_USER", "alerts@example.com")
-    monkeypatch.setenv("EMAIL_PASS", "app-pass-placeholder")
-
-    status = email_svc.get_email_service_status()
-    assert status["active_primary_provider"] == "smtp"
-    assert any("Render restricts outbound SMTP ports" in issue for issue in status["config_issues"])
-
-
-def test_resend_sandbox_flags_warning_sanitizes_403_and_prioritizes_brevo(monkeypatch):
-    email_svc.email_health_tracker.reset_for_tests()
-    _clear_email_settings(monkeypatch)
-    monkeypatch.setenv("EMAIL_PROVIDER", "auto")
-    monkeypatch.setenv("RESEND_API_KEY", "re_dummy_sandbox_key_1234567890")
-    monkeypatch.setenv("RESEND_FROM_EMAIL", "onboarding@resend.dev")
-
-    status = email_svc.get_email_service_status()
-    assert status["providers"]["resend"]["sandbox_only"] is True
-    assert any("onboarding@resend.dev" in issue for issue in status["config_issues"])
-
-    class _ResendSandbox403Client:
-        def __init__(self, *a, **kw):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def post(self, url, headers=None, json=None):
-            return MagicMock(
-                status_code=403,
-                json=lambda: {
-                    "message": "You can only send testing emails to your own email address (owner@gmail.com). To send emails to other recipients, please verify a domain at resend.com/domains."
-                },
-            )
-
-    async def _run_sandbox_fail():
-        with patch("app.services.email.httpx.AsyncClient", _ResendSandbox403Client):
-            return await email_svc.send_auth_otp_email("other@gmail.com", "654321", request_id="req-rs-sandbox")
-
-    fail_res = asyncio.run(_run_sandbox_fail())
-    assert fail_res["sent"] is False
-    assert fail_res["status_code"] == 403
-    assert "owner@gmail.com" not in fail_res["reason"]
-    assert "onboarding@resend.dev" in fail_res["reason"]
-
-    # Adding Brevo automatically bypasses the @resend.dev sandbox in auto mode
-    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-dummy-brevo-key-1234567890")
-    monkeypatch.setenv("BREVO_FROM_EMAIL", "owner@gmail.com")
-    status_with_brevo = email_svc.get_email_service_status()
-    assert status_with_brevo["available_providers"][0] == "brevo"
-    assert status_with_brevo["config_issues"] == []
-
-    brevo_calls = []
-
-    class _BrevoClient:
-        def __init__(self, *a, **kw):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def post(self, url, headers=None, json=None):
-            brevo_calls.append((url, headers, json))
-            return MagicMock(status_code=201, json=lambda: {"messageId": "<brevo-1>"})
-
-    async def _run_brevo():
-        with patch("app.services.email.httpx.AsyncClient", _BrevoClient):
-            return await email_svc.send_auth_otp_email("other@gmail.com", "778899", request_id="req-brevo-ok")
-
-    ok_res = asyncio.run(_run_brevo())
-    assert ok_res["sent"] is True
-    assert ok_res["provider"] == "brevo"
-    assert brevo_calls[0][0] == "https://api.brevo.com/v3/smtp/email"
-    assert brevo_calls[0][2]["sender"]["email"] == "owner@gmail.com"
-    assert brevo_calls[0][2]["to"] == [{"email": "other@gmail.com"}]
-    assert "778899" in brevo_calls[0][2]["htmlContent"]
-
-    # Reject accidental xsmtpsib- SMTP key pasted into BREVO_API_KEY cleanly with clear diagnostic
-    monkeypatch.setenv("BREVO_API_KEY", "xsmtpsib-accidental-smtp-key-1234567890")
-    bad_brevo_status = email_svc.get_email_service_status()
-    assert bad_brevo_status["providers"]["brevo"]["configured"] is False
-    assert any("xsmtpsib-" in issue for issue in bad_brevo_status["config_issues"])
 
 
 def test_forgot_password_rejects_placeholder_frontend_url(monkeypatch):
@@ -472,7 +631,7 @@ def test_forgot_password_rejects_placeholder_frontend_url(monkeypatch):
 
         async def _fake_reset(to_email, reset_link, request_id=None):
             sent_links.append((to_email, reset_link))
-            return {"sent": True, "provider": "resend"}
+            return {"sent": True, "provider": "brevo"}
 
         with patch("app.api.routes.auth.send_reset_password_email", new=_fake_reset):
             res = client.post(

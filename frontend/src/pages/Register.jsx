@@ -213,7 +213,7 @@ const Register = () => {
       setOtpSent(true);
       setOtp('');
       setOtpExpirySecs(Number(res.data?.expires_in_seconds || 300));
-      setOtpResendCooldown(Number(res.data?.resend_after_seconds || 30));
+      setOtpResendCooldown(Number(res.data?.resend_after_seconds || 60));
       toast.success('6-digit OTP sent to your mobile number.');
     } catch (err) {
       setErrorInfo(parseAuthError(err, t, { context: 'otp' }));
@@ -252,7 +252,7 @@ const Register = () => {
       setOtpSent(true);
       setOtp('');
       setOtpExpirySecs(Number(res.data?.expires_in_seconds || 300));
-      setOtpResendCooldown(Number(res.data?.resend_after_seconds || 30));
+      setOtpResendCooldown(Number(res.data?.resend_after_seconds || 60));
       toast.success(t('auth_otp_sent_toast', 'Verification code sent to your email.'));
     } catch (err) {
       setErrorInfo(parseAuthError(err, t, { context: 'otp' }));

@@ -97,7 +97,7 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_ID: str | None = None
     GOOGLE_CLIENT_SECRET: str | None = None
 
-    # Email (HTTPS transactional delivery: SendGrid, Brevo, Resend, or explicit SMTP)
+    # Email (HTTPS transactional delivery: Brevo primary, verified-domain Resend secondary, SendGrid, or explicit SMTP)
     EMAIL_PROVIDER: str = "auto"
     EMAIL_FROM_NAME: str = "Dr Agri AI"
     SMTP_SERVER: str = "smtp.gmail.com"
@@ -108,8 +108,14 @@ class Settings(BaseSettings):
     SENDGRID_FROM_EMAIL: str | None = None
     BREVO_API_KEY: str | None = None
     BREVO_FROM_EMAIL: str | None = None
+    BREVO_FROM_NAME: str = "Dr Agri AI"
     RESEND_API_KEY: str | None = None
     RESEND_FROM_EMAIL: str | None = None
+
+    # Email OTP security policy
+    OTP_EXPIRY_MINUTES: int = 5
+    OTP_RESEND_COOLDOWN_SECONDS: int = 60
+    OTP_MAX_ATTEMPTS: int = 5
 
     # SMS (Twilio)
     TWILIO_ACCOUNT_SID: str | None = None

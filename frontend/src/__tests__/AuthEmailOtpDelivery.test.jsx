@@ -129,10 +129,10 @@ describe('Email OTP Error Handling, Technical Details Toggle, Multilingual & Sig
   it('shows exact cooldown, expired, and incorrect OTP messages and translates in Kannada & Hindi', async () => {
     mockApi.post
       .mockRejectedValueOnce({
-        response: { status: 429, data: { detail: 'Please wait 30 seconds before requesting another code.' } },
+        response: { status: 429, data: { detail: 'Please wait 60 seconds before requesting another code.' } },
       })
       .mockResolvedValueOnce({
-        data: { message: 'Sent', expires_in_seconds: 300, resend_after_seconds: 30 },
+        data: { message: 'Sent', expires_in_seconds: 300, resend_after_seconds: 60 },
       })
       .mockRejectedValueOnce({
         response: { status: 400, data: { detail: 'Your code has expired. Request a new code.' } },
@@ -167,7 +167,7 @@ describe('Email OTP Error Handling, Technical Details Toggle, Multilingual & Sig
     // Cooldown 429
     fireEvent.click(screen.getByRole('button', { name: /Send 6-Digit Code/i }));
     await waitFor(() => {
-      expect(screen.getByText('Please wait 30 seconds before requesting another code.')).toBeTruthy();
+      expect(screen.getByText('Please wait 60 seconds before requesting another code.')).toBeTruthy();
     });
 
     // Successful request -> Expired -> Incorrect
@@ -204,7 +204,7 @@ describe('Email OTP Error Handling, Technical Details Toggle, Multilingual & Sig
   it('supports Email OTP signup verification on Register page cleanly', async () => {
     mockApi.post.mockImplementation((url) => {
       if (url === '/auth/email-otp/request') {
-        return Promise.resolve({ data: { message: 'Sent', expires_in_seconds: 300, resend_after_seconds: 30 } });
+        return Promise.resolve({ data: { message: 'Sent', expires_in_seconds: 300, resend_after_seconds: 60 } });
       }
       if (url === '/auth/email-otp/verify') {
         return Promise.resolve({

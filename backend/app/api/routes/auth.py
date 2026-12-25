@@ -1003,17 +1003,43 @@ def _hash_email_otp(email: str, purpose: str, otp_code: str) -> str:
     return hmac.new(secret, msg, hashlib.sha256).hexdigest()
 
 
+def _otp_expiry_minutes() -> int:
+    try:
+        return max(1, min(60, int(os.getenv("OTP_EXPIRY_MINUTES") or getattr(settings, "OTP_EXPIRY_MINUTES", 5) or 5)))
+    except (TypeError, ValueError):
+        return 5
+
+
+def _otp_cooldown_seconds() -> int:
+    try:
+        return max(
+            0,
+            min(600, int(os.getenv("OTP_RESEND_COOLDOWN_SECONDS") or getattr(settings, "OTP_RESEND_COOLDOWN_SECONDS", 60) or 60)),
+        )
+    except (TypeError, ValueError):
+        return 60
+
+
+def _otp_max_attempts() -> int:
+    try:
+        return max(1, min(20, int(os.getenv("OTP_MAX_ATTEMPTS") or getattr(settings, "OTP_MAX_ATTEMPTS", 5) or 5)))
+    except (TypeError, ValueError):
+        return 5
+
+
 async def _issue_email_otp(
     db,
     email: str,
     purpose: str = "login",
     purpose_label: str = "Sign-In Verification",
-    ttl_minutes: int = 5,
+    ttl_minutes: Optional[int] = None,
     request_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     normalized_email = email.strip().lower()
     req_id = request_id or str(uuid.uuid4())
     lock = _get_otp_lock(f"{normalized_email}:{purpose}")
+    effective_ttl = ttl_minutes if ttl_minutes is not None else _otp_expiry_minutes()
+    cooldown_seconds = _otp_cooldown_seconds()
 
     async with lock:
         now = datetime.now(timezone.utc)
@@ -1023,11 +1049,32 @@ async def _issue_email_otp(
             expires_at = _ensure_utc(existing.get("expires_at"))
             if created_at and expires_at and expires_at > now:
                 elapsed = (now - created_at).total_seconds()
-                if elapsed < 30:
+                if elapsed < cooldown_seconds:
+                    wait_secs = max(1, int(cooldown_seconds - elapsed))
                     raise HTTPException(
                         status_code=429,
-                        detail="Please wait 30 seconds before requesting another code.",
+                        detail=f"Please wait {cooldown_seconds} seconds before requesting another code.",
+                        headers={"Retry-After": str(wait_secs)},
                     )
+
+        # Per-email 15-minute request quota across IP rotations
+        rate_col = db["email_otp_rate_limits"]
+        rate_rec = await rate_col.find_one({"email": normalized_email})
+        recent_ts = (
+            [
+                float(ts)
+                for ts in (rate_rec.get("timestamps") or [])
+                if isinstance(ts, (int, float)) and (now.timestamp() - float(ts)) < 900
+            ]
+            if rate_rec
+            else []
+        )
+        if len(recent_ts) >= 10:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many attempts. Please wait before trying again.",
+                headers={"Retry-After": "60"},
+            )
 
         provider_configured = _email_provider_configured()
         if not provider_configured and settings.ENVIRONMENT.lower() == "production":
@@ -1048,14 +1095,17 @@ async def _issue_email_otp(
                 "otp_hash": otp_hash,
                 "attempts": 0,
                 "created_at": now,
-                "expires_at": now + timedelta(minutes=ttl_minutes),
+                "expires_at": now + timedelta(minutes=effective_ttl),
             }
         )
+        await rate_col.delete_many({"email": normalized_email})
+        await rate_col.insert_one({"email": normalized_email, "timestamps": recent_ts + [now.timestamp()]})
+
         mail_status = await send_auth_otp_email(
             normalized_email,
             otp_code,
             purpose_label,
-            ttl_minutes,
+            effective_ttl,
             request_id=req_id,
         )
         mail_sent = bool(mail_status.get("sent")) if isinstance(mail_status, dict) else bool(mail_status)
@@ -1070,9 +1120,10 @@ async def _issue_email_otp(
         resp: Dict[str, Any] = {
             "message": "Verification code sent to your email." if mail_sent else "Email verification code generated.",
             "email": _mask_email(normalized_email),
-            "expires_in_seconds": ttl_minutes * 60,
-            "resend_after_seconds": 30,
+            "expires_in_seconds": effective_ttl * 60,
+            "resend_after_seconds": cooldown_seconds,
             "delivery_mode": "email" if mail_sent else "sandbox_preview",
+            "delivery_stage": mail_status.get("delivery_stage") if isinstance(mail_status, dict) else ("accepted_by_provider" if mail_sent else "sandbox_preview"),
         }
         if not mail_sent and settings.ENVIRONMENT.lower() != "production":
             resp["dev_otp_preview"] = otp_code
@@ -1081,6 +1132,7 @@ async def _issue_email_otp(
 
 async def _verify_email_otp_record(db, email: str, otp: str, purpose: str = "login") -> None:
     normalized_email = email.strip().lower()
+    max_attempts = _otp_max_attempts()
     record = await db["email_otps"].find_one({"email": normalized_email, "purpose": purpose})
     now = datetime.now(timezone.utc)
     if not record:
@@ -1089,7 +1141,7 @@ async def _verify_email_otp_record(db, email: str, otp: str, purpose: str = "log
     if exp and exp <= now:
         await db["email_otps"].delete_one({"email": normalized_email, "purpose": purpose})
         raise HTTPException(status_code=400, detail="Your code has expired. Request a new code.")
-    if int(record.get("attempts") or 0) >= 5:
+    if int(record.get("attempts") or 0) >= max_attempts:
         await db["email_otps"].delete_one({"email": normalized_email, "purpose": purpose})
         raise HTTPException(status_code=429, detail="Too many failed code attempts. Request a new verification code.")
     expected_hash = _hash_email_otp(normalized_email, purpose, otp.strip())
@@ -1113,14 +1165,13 @@ async def request_email_otp(
     payload: EmailOtpRequestPayload,
     db=Depends(get_mongo_db),
 ):
-    """Send a single-use 6-digit verification code to user's email (HTTPS primary / SMTP fallback)."""
+    """Send a single-use 6-digit verification code to user's email (Brevo HTTPS primary / verified Resend secondary)."""
     req_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
     return await _issue_email_otp(
         db,
         str(payload.email),
         purpose="login",
         purpose_label="Sign-In Verification",
-        ttl_minutes=5,
         request_id=req_id,
     )
 
@@ -1200,7 +1251,6 @@ async def request_verify_own_email(
         current_user.email,
         purpose="email_verify",
         purpose_label="Confirm Email Address",
-        ttl_minutes=5,
         request_id=req_id,
     )
 
@@ -1311,7 +1361,6 @@ async def send_two_factor_setup_email_otp(
         user_email,
         purpose="mfa_setup_reauth",
         purpose_label="Two-Factor Setup Verification",
-        ttl_minutes=5,
         request_id=req_id,
     )
 
@@ -1544,7 +1593,6 @@ async def send_mfa_email_otp(
         user_dict["email"],
         purpose="mfa_2fa",
         purpose_label="Two-Factor Sign-In",
-        ttl_minutes=5,
         request_id=req_id,
     )
 
