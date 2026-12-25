@@ -2,19 +2,31 @@ import { useTranslation } from 'react-i18next';
 import { Outlet, Link, Navigate, useLocation } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { LogoIcon } from '../common/AppLogo';
-import { getRoleHomeRoute } from '../../utils/roleRouting';
+import { resolveAuthorizedDestination } from '../../utils/roleRouting';
 
 const AuthLayout = () => {
   const { t } = useTranslation();
-  const { user, isAuthenticated } = useSelector((state) => state.auth);
+  const { user, isAuthenticated, isInitializing, authLoading, hasResolvedInitialAuth } = useSelector(
+    (state) => state.auth
+  );
   const location = useLocation();
 
-  if (isAuthenticated) {
-    const from = location.state?.from?.pathname;
-    const target = from && from !== '/login' && from !== '/register'
-      ? from
-      : getRoleHomeRoute(user);
+  if (isAuthenticated && user) {
+    const queryNext = new URLSearchParams(location.search || '').get('next');
+    const stateFrom = location.state?.from?.pathname
+      ? `${location.state.from.pathname}${location.state.from.search || ''}`
+      : null;
+    let storedFrom = null;
+    try {
+      storedFrom = sessionStorage.getItem('post_auth_redirect');
+    } catch {}
+    const target = resolveAuthorizedDestination(user, [queryNext, stateFrom, storedFrom]);
     return <Navigate to={target} replace />;
+  }
+
+  // While session is restoring from token without cached user object yet, wait so Login shows spinner once
+  if (isAuthenticated && !user && !hasResolvedInitialAuth && (isInitializing || authLoading)) {
+    return <Outlet />;
   }
 
   return (

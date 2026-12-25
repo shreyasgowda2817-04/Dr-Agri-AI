@@ -334,16 +334,106 @@ def test_admin_email_health_monitoring_and_rbac():
         app.dependency_overrides.clear()
 
 
+def _clear_email_settings(monkeypatch):
+    for key in (
+        "EMAIL_PROVIDER",
+        "SENDGRID_API_KEY",
+        "SENDGRID_FROM_EMAIL",
+        "BREVO_API_KEY",
+        "BREVO_FROM_EMAIL",
+        "RESEND_API_KEY",
+        "RESEND_FROM_EMAIL",
+        "EMAIL_USER",
+        "EMAIL_PASS",
+    ):
+        monkeypatch.setenv(key, "")
+        if hasattr(email_svc.settings, key):
+            monkeypatch.setattr(email_svc.settings, key, "" if key == "EMAIL_PROVIDER" else None)
+
+
 def test_render_smtp_only_flags_config_issue(monkeypatch):
     email_svc.email_health_tracker.reset_for_tests()
+    _clear_email_settings(monkeypatch)
     monkeypatch.setenv("RENDER", "true")
-    monkeypatch.delenv("SENDGRID_API_KEY", raising=False)
-    monkeypatch.delenv("SENDGRID_FROM_EMAIL", raising=False)
-    monkeypatch.delenv("RESEND_API_KEY", raising=False)
-    monkeypatch.delenv("RESEND_FROM_EMAIL", raising=False)
+    monkeypatch.setenv("EMAIL_PROVIDER", "auto")
     monkeypatch.setenv("EMAIL_USER", "alerts@example.com")
     monkeypatch.setenv("EMAIL_PASS", "app-pass-placeholder")
 
     status = email_svc.get_email_service_status()
     assert status["active_primary_provider"] == "smtp"
     assert any("Render restricts outbound SMTP ports" in issue for issue in status["config_issues"])
+
+
+def test_resend_sandbox_flags_warning_sanitizes_403_and_prioritizes_brevo(monkeypatch):
+    email_svc.email_health_tracker.reset_for_tests()
+    _clear_email_settings(monkeypatch)
+    monkeypatch.setenv("EMAIL_PROVIDER", "auto")
+    monkeypatch.setenv("RESEND_API_KEY", "re_dummy_sandbox_key_1234567890")
+    monkeypatch.setenv("RESEND_FROM_EMAIL", "onboarding@resend.dev")
+
+    status = email_svc.get_email_service_status()
+    assert status["providers"]["resend"]["sandbox_only"] is True
+    assert any("onboarding@resend.dev" in issue for issue in status["config_issues"])
+
+    class _ResendSandbox403Client:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            return MagicMock(
+                status_code=403,
+                json=lambda: {
+                    "message": "You can only send testing emails to your own email address (owner@gmail.com). To send emails to other recipients, please verify a domain at resend.com/domains."
+                },
+            )
+
+    async def _run_sandbox_fail():
+        with patch("app.services.email.httpx.AsyncClient", _ResendSandbox403Client):
+            return await email_svc.send_auth_otp_email("other@gmail.com", "654321", request_id="req-rs-sandbox")
+
+    fail_res = asyncio.run(_run_sandbox_fail())
+    assert fail_res["sent"] is False
+    assert fail_res["status_code"] == 403
+    assert "owner@gmail.com" not in fail_res["reason"]
+    assert "onboarding@resend.dev" in fail_res["reason"]
+
+    # Adding Brevo automatically bypasses the @resend.dev sandbox in auto mode
+    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-dummy-brevo-key-1234567890")
+    monkeypatch.setenv("BREVO_FROM_EMAIL", "owner@gmail.com")
+    status_with_brevo = email_svc.get_email_service_status()
+    assert status_with_brevo["available_providers"][0] == "brevo"
+    assert status_with_brevo["config_issues"] == []
+
+    brevo_calls = []
+
+    class _BrevoClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            brevo_calls.append((url, headers, json))
+            return MagicMock(status_code=201, json=lambda: {"messageId": "<brevo-1>"})
+
+    async def _run_brevo():
+        with patch("app.services.email.httpx.AsyncClient", _BrevoClient):
+            return await email_svc.send_auth_otp_email("other@gmail.com", "778899", request_id="req-brevo-ok")
+
+    ok_res = asyncio.run(_run_brevo())
+    assert ok_res["sent"] is True
+    assert ok_res["provider"] == "brevo"
+    assert brevo_calls[0][0] == "https://api.brevo.com/v3/smtp/email"
+    assert brevo_calls[0][2]["sender"]["email"] == "owner@gmail.com"
+    assert brevo_calls[0][2]["to"] == [{"email": "other@gmail.com"}]
+    assert "778899" in brevo_calls[0][2]["htmlContent"]

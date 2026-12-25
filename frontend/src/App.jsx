@@ -2,7 +2,14 @@ import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-
 import { ToastContainer } from 'react-toastify';
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { restoreSession, logout, setTokenFromOAuth, tokenRefreshedFromInterceptor } from './store/slices/authSlice';
+import {
+  restoreSession,
+  fetchUser,
+  logout,
+  setTokenFromOAuth,
+  tokenRefreshedFromInterceptor,
+  syncAuthFromStorage,
+} from './store/slices/authSlice';
 import { clearCart } from './store/slices/cartSlice';
 import 'react-toastify/dist/ReactToastify.css';
 import DashboardLayout from './components/layout/DashboardLayout';
@@ -158,12 +165,35 @@ function App() {
       }
     };
 
+    const handleMfaRequired = () => {
+      dispatch(fetchUser());
+    };
+
+    const handleStorageSync = (event) => {
+      if (
+        !event ||
+        event.key === null ||
+        ['token', 'refreshToken', 'user', 'dr_agri_remember_me'].includes(event.key)
+      ) {
+        if (event?.key === 'token' && !event?.newValue) {
+          dispatch(logout());
+          dispatch(clearCart());
+          return;
+        }
+        dispatch(syncAuthFromStorage());
+      }
+    };
+
     window.addEventListener('auth:refreshed', handleRefreshed);
     window.addEventListener('auth:unauthorized', handleUnauthorized);
+    window.addEventListener('auth:mfa-required', handleMfaRequired);
+    window.addEventListener('storage', handleStorageSync);
 
     return () => {
       window.removeEventListener('auth:refreshed', handleRefreshed);
       window.removeEventListener('auth:unauthorized', handleUnauthorized);
+      window.removeEventListener('auth:mfa-required', handleMfaRequired);
+      window.removeEventListener('storage', handleStorageSync);
     };
   }, [dispatch]);
 

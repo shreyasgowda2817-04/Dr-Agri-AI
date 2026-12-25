@@ -97,7 +97,7 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_ID: str | None = None
     GOOGLE_CLIENT_SECRET: str | None = None
 
-    # Email (HTTPS transactional delivery: SendGrid, Resend, or explicit SMTP)
+    # Email (HTTPS transactional delivery: SendGrid, Brevo, Resend, or explicit SMTP)
     EMAIL_PROVIDER: str = "auto"
     EMAIL_FROM_NAME: str = "Dr Agri AI"
     SMTP_SERVER: str = "smtp.gmail.com"
@@ -106,6 +106,8 @@ class Settings(BaseSettings):
     EMAIL_PASS: str | None = None
     SENDGRID_API_KEY: str | None = None
     SENDGRID_FROM_EMAIL: str | None = None
+    BREVO_API_KEY: str | None = None
+    BREVO_FROM_EMAIL: str | None = None
     RESEND_API_KEY: str | None = None
     RESEND_FROM_EMAIL: str | None = None
 

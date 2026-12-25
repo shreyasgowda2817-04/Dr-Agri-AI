@@ -24,7 +24,7 @@ import SEO from '../seo/SEO.jsx';
 import AuthControlsHeader from '../components/auth/AuthControlsHeader';
 import AuthErrorAlert from '../components/auth/AuthErrorAlert';
 import useAuthProviders from '../hooks/useAuthProviders';
-import { getRoleHomeRoute } from '../utils/roleRouting';
+import { resolveAuthorizedDestination } from '../utils/roleRouting';
 import { readPendingMfa, storePendingMfa, clearPendingMfa } from '../utils/authStorage';
 import { parseAuthError, validateEmailFormat, validateMobileDigits } from '../utils/authErrors';
 
@@ -167,11 +167,7 @@ const Login = () => {
   }, [location.search, t]);
 
   const resolveDestination = (targetUser = null) => {
-    if (targetUser?.mfa_enrollment_required) {
-      return '/settings/security?mfa_setup=1';
-    }
     const queryNext = new URLSearchParams(location.search || '').get('next');
-    const safeNext = queryNext && queryNext.startsWith('/') && !queryNext.startsWith('//') ? queryNext : null;
     const stateFrom = location.state?.from?.pathname
       ? `${location.state.from.pathname}${location.state.from.search || ''}`
       : null;
@@ -179,8 +175,7 @@ const Login = () => {
     try {
       storedFrom = sessionStorage.getItem('post_auth_redirect');
     } catch {}
-    if (safeNext || stateFrom || storedFrom) return safeNext || stateFrom || storedFrom;
-    return getRoleHomeRoute(targetUser);
+    return resolveAuthorizedDestination(targetUser, [queryNext, stateFrom, storedFrom]);
   };
 
   if (isInitializing || authLoading) {

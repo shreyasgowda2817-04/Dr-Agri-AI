@@ -2,9 +2,15 @@ import { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { ArrowRightLeft, ChevronDown, ShieldCheck, Sprout, Store, Check, Video, Megaphone } from 'lucide-react';
+import { toast } from 'react-toastify';
 import { ADMIN_PORTALS, normalizeUserRole } from '../../config/navigationConfig';
+import {
+  getPortalIdForRoute,
+  hasEffectiveMfaRequirement,
+  requiresAdminMfa,
+} from '../../utils/roleRouting';
 
-export function getWorkspaceOptionsForUser(user, currentPortal = 'admin') {
+export function getWorkspaceOptionsForUser(user, _currentPortal = 'admin') {
   const role = normalizeUserRole(user?.role);
   const isAdmin = role === 'ADMIN' || role === 'SUPER_ADMIN';
   const isWarehouse = role === 'WAREHOUSE_MANAGER';
@@ -15,7 +21,7 @@ export function getWorkspaceOptionsForUser(user, currentPortal = 'admin') {
   if (isAdmin) {
     return ADMIN_PORTALS;
   }
-  if (isWarehouse && currentPortal === 'admin') {
+  if (isWarehouse) {
     return [
       {
         id: 'admin',
@@ -134,16 +140,38 @@ const WorkspaceSwitcher = ({ currentPortal = 'admin' }) => {
     };
   }, [open]);
 
-  const options = getWorkspaceOptionsForUser(user, currentPortal);
+  const resolvedPortal = getPortalIdForRoute(location.pathname) || currentPortal;
+  const options = getWorkspaceOptionsForUser(user, resolvedPortal);
   if (options.length === 0) return null;
 
-  const activeMeta = options.find((o) => o.id === currentPortal) || options[0];
+  const activeMeta = options.find((o) => o.id === resolvedPortal) || options[0];
+  const needsAdminMfa = hasEffectiveMfaRequirement(user);
 
   const handleSelectPortal = (targetRoute) => {
     setOpen(false);
-    if (targetRoute) {
-      navigate(targetRoute);
+    if (!targetRoute) return;
+
+    if (needsAdminMfa && requiresAdminMfa(targetRoute)) {
+      try {
+        sessionStorage.setItem('post_auth_redirect', targetRoute);
+      } catch {}
+      if (location.pathname.startsWith('/settings/security')) {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('auth:mfa-highlight'));
+        }
+        toast.info('Complete Two-Factor Authentication below to unlock the Admin Portal.');
+        navigate(`/settings/security?mfa_setup=1&next=${encodeURIComponent(targetRoute)}`, {
+          replace: true,
+        });
+        return;
+      }
+      navigate(`/settings/security?mfa_setup=1&next=${encodeURIComponent(targetRoute)}`, {
+        state: { mfaRequired: true, from: { pathname: targetRoute } },
+      });
+      return;
     }
+
+    navigate(targetRoute);
   };
 
   return (
@@ -173,7 +201,8 @@ const WorkspaceSwitcher = ({ currentPortal = 'admin' }) => {
           </div>
           {options.map((ws) => {
             const Icon = ws.icon || ShieldCheck;
-            const isCurrent = ws.id === currentPortal;
+            const isCurrent = ws.id === resolvedPortal;
+            const gatedByMfa = needsAdminMfa && requiresAdminMfa(ws.to);
             return (
               <button
                 key={ws.id}
@@ -204,7 +233,13 @@ const WorkspaceSwitcher = ({ currentPortal = 'admin' }) => {
                     >
                       {ws.label}
                     </p>
-                    {isCurrent && <Check size={14} className="text-[#047857] dark:text-emerald-300 shrink-0" />}
+                    {gatedByMfa ? (
+                      <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-bold shrink-0">
+                        2FA Required
+                      </span>
+                    ) : (
+                      isCurrent && <Check size={14} className="text-[#047857] dark:text-emerald-300 shrink-0" />
+                    )}
                   </div>
                   <p className="text-xs text-[#64748B] dark:text-slate-400 mt-0.5 truncate">{ws.desc}</p>
                 </div>

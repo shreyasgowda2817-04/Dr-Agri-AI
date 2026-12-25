@@ -45,6 +45,17 @@ export const isTokenExpired = (token) => {
   }
 };
 
+const normalizeAuthUser = (user) => {
+  if (!user || typeof user !== 'object') return user;
+  if (user.two_factor_enabled) {
+    return {
+      ...user,
+      mfa_enrollment_required: false,
+    };
+  }
+  return user;
+};
+
 // Restore the farmer's session automatically across page refreshes, tabs, and browser restarts
 export const restoreSession = createAsyncThunk(
   'auth/restoreSession',
@@ -61,8 +72,9 @@ export const restoreSession = createAsyncThunk(
           timeout: 10000,
         });
         if (response.data) {
-          setStoredItem('user', JSON.stringify(response.data));
-          return { user: response.data, token, refreshToken };
+          const cleanUser = normalizeAuthUser(response.data);
+          setStoredItem('user', JSON.stringify(cleanUser));
+          return { user: cleanUser, token, refreshToken };
         }
       } catch (err) {
         // If network error, timeout, or server sleeping, PRESERVE cached session (offline resilience)
@@ -98,11 +110,12 @@ export const restoreSession = createAsyncThunk(
 
       const { access_token, refresh_token: newRefreshToken, user } = refreshResponse.data;
       if (access_token) {
+        const cleanUser = normalizeAuthUser(user);
         setStoredItem('token', access_token);
         const finalRefreshToken = newRefreshToken || refreshToken;
         if (finalRefreshToken) setStoredItem('refreshToken', finalRefreshToken);
-        if (user) setStoredItem('user', JSON.stringify(user));
-        return { user, token: access_token, refreshToken: finalRefreshToken };
+        if (cleanUser) setStoredItem('user', JSON.stringify(cleanUser));
+        return { user: cleanUser, token: access_token, refreshToken: finalRefreshToken };
       }
       return rejectWithValue('No token returned');
     } catch (refreshErr) {
@@ -256,8 +269,9 @@ const authSlice = createSlice({
           state.refreshToken = refreshToken;
         }
         if (payload.user) {
-          state.user = payload.user;
-          setStoredItem('user', JSON.stringify(payload.user), rememberMe);
+          const cleanUser = normalizeAuthUser(payload.user);
+          state.user = cleanUser;
+          setStoredItem('user', JSON.stringify(cleanUser), rememberMe);
         }
         state.isAuthenticated = true;
       }
@@ -324,18 +338,42 @@ const authSlice = createSlice({
         setStoredItem('refreshToken', nextRefresh);
       }
       if (payload.user) {
-        state.user = payload.user;
-        setStoredItem('user', JSON.stringify(payload.user));
+        const cleanUser = normalizeAuthUser(payload.user);
+        state.user = cleanUser;
+        setStoredItem('user', JSON.stringify(cleanUser));
       }
       state.isAuthenticated = true;
       state.hasResolvedInitialAuth = true;
       state.isInitializing = false;
       state.authLoading = false;
     },
+    syncAuthFromStorage: (state, action) => {
+      const payload = action.payload || {};
+      const nextToken = payload.token ?? getStoredItem('token');
+      const nextRefresh = payload.refreshToken ?? getStoredItem('refreshToken');
+      let nextUser = payload.user;
+      if (nextUser === undefined) {
+        try {
+          const rawUser = getStoredItem('user');
+          nextUser = rawUser ? JSON.parse(rawUser) : null;
+        } catch {
+          nextUser = state.user;
+        }
+      }
+      state.token = nextToken || null;
+      state.refreshToken = nextRefresh || null;
+      state.user = normalizeAuthUser(nextUser) || null;
+      state.isAuthenticated = Boolean(nextToken || nextRefresh);
+      state.isInitializing = false;
+      state.authLoading = false;
+      state.hasResolvedInitialAuth = true;
+      state.error = null;
+    },
     setUser: (state, action) => {
-      state.user = action.payload;
-      if (action.payload) {
-        setStoredItem('user', JSON.stringify(action.payload));
+      const cleanUser = normalizeAuthUser(action.payload);
+      state.user = cleanUser;
+      if (cleanUser) {
+        setStoredItem('user', JSON.stringify(cleanUser));
       }
     },
   },
@@ -389,9 +427,10 @@ const authSlice = createSlice({
         state.isFetchingUser = true;
       })
       .addCase(fetchUser.fulfilled, (state, action) => {
-        state.user = action.payload;
-        if (action.payload) {
-          setStoredItem('user', JSON.stringify(action.payload));
+        const cleanUser = normalizeAuthUser(action.payload);
+        state.user = cleanUser;
+        if (cleanUser) {
+          setStoredItem('user', JSON.stringify(cleanUser));
         }
         state.isAuthenticated = true;
         state.isFetchingUser = false;
@@ -410,5 +449,12 @@ const authSlice = createSlice({
   },
 });
 
-export const { loginSuccess, logout, setTokenFromOAuth, tokenRefreshedFromInterceptor, setUser } = authSlice.actions;
+export const {
+  loginSuccess,
+  logout,
+  setTokenFromOAuth,
+  tokenRefreshedFromInterceptor,
+  syncAuthFromStorage,
+  setUser,
+} = authSlice.actions;
 export default authSlice.reducer;

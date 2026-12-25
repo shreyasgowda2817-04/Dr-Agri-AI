@@ -183,4 +183,47 @@ describe('Phase 3 Governance, Honesty & Safety', () => {
     expect(screen.getAllByText(/No Requests Recorded/i).length).toBeGreaterThan(0);
     expect(screen.queryByText('HEALTHY')).toBeNull();
   });
+
+  it('AdminOverviewModule distinguishes Resend sandbox mode from SMTP blocked warning', () => {
+    render(
+      <MemoryRouter>
+        <AdminOverviewModule
+          mode="ai-health"
+          analytics={{
+            total_users: 40,
+            active_farmers: 32,
+            orders_total: 10,
+            orders_revenue_inr: 5000,
+            revenue_breakdown: {
+              collected_payments_inr: 5000,
+              subscription_revenue_inr: 799,
+            },
+            total_scans: 15,
+            uncertain_scans: 3,
+            ai_api_usage: { runtime_model_requests: 0, runtime_model_successes: 0 },
+            ai_diagnostics: { models: {} },
+          }}
+          emailHealth={{
+            configured: true,
+            configured_provider: 'auto',
+            active_primary_provider: 'resend',
+            available_providers: ['resend'],
+            providers: {
+              sendgrid: { configured: false },
+              brevo: { configured: false },
+              resend: { configured: true, sandbox_only: true },
+            },
+            config_issues: [
+              'Resend is using testing sender (onboarding@resend.dev), which only delivers to your Resend account email and blocks other recipients (HTTP 403).',
+            ],
+            successful_submissions: 1,
+            failed_submissions: 1,
+          }}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText('Sandbox Mode · Verify Domain')).toBeTruthy();
+    expect(screen.queryByText('SMTP Blocked · Use HTTPS API')).toBeNull();
+  });
 });

@@ -765,10 +765,16 @@ const AdminOverviewModule = ({
                 </p>
               </div>
               {(() => {
-                const hasEmailIssues = Array.isArray(emailHealth?.config_issues) && emailHealth.config_issues.length > 0;
+                const issues = Array.isArray(emailHealth?.config_issues) ? emailHealth.config_issues : [];
+                const hasEmailIssues = issues.length > 0;
                 const smtpBlocked =
                   emailHealth?.active_primary_provider === 'smtp' &&
                   /oserror|timeout|network/i.test(String(emailHealth?.last_sanitized_error || ''));
+                const smtpOnlyWarning = issues.some((issue) => /smtp/i.test(String(issue)));
+                const sandboxOnly =
+                  Boolean(emailHealth?.providers?.resend?.sandbox_only) &&
+                  !emailHealth?.providers?.sendgrid?.configured &&
+                  !emailHealth?.providers?.brevo?.configured;
                 if (!emailHealth?.configured) {
                   return (
                     <span className="px-2.5 py-1 rounded-full text-xs font-semibold border bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800">
@@ -776,10 +782,24 @@ const AdminOverviewModule = ({
                     </span>
                   );
                 }
-                if (hasEmailIssues || smtpBlocked) {
+                if (smtpBlocked || smtpOnlyWarning) {
                   return (
                     <span className="px-2.5 py-1 rounded-full text-xs font-semibold border bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">
                       SMTP Blocked · Use HTTPS API
+                    </span>
+                  );
+                }
+                if (sandboxOnly) {
+                  return (
+                    <span className="px-2.5 py-1 rounded-full text-xs font-semibold border bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">
+                      Sandbox Mode · Verify Domain
+                    </span>
+                  );
+                }
+                if (hasEmailIssues) {
+                  return (
+                    <span className="px-2.5 py-1 rounded-full text-xs font-semibold border bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">
+                      Action Required
                     </span>
                   );
                 }

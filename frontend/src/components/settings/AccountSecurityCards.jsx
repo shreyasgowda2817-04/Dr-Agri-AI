@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   ShieldCheck,
@@ -11,6 +12,9 @@ import {
   CheckCircle2,
   History,
   Loader2,
+  ArrowRight,
+  Sprout,
+  AlertTriangle,
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import api from '../../services/api';
@@ -35,6 +39,39 @@ const EVENT_LABELS = {
   OAUTH_GOOGLE_SUCCESS: 'Google sign-in succeeded',
 };
 
+function classifyMfaError(err, t, phase = 'enable') {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return t('mfa_err_network', 'Network connection error. Please check your internet and try again.');
+  }
+  const errCode = String(err?.code || '').toUpperCase();
+  if (!err?.response || errCode === 'ECONNABORTED' || errCode === 'ERR_NETWORK') {
+    return t('mfa_err_network', 'Network connection error. Please check your internet and try again.');
+  }
+  const status = err.response.status;
+  const rawDetail = String(err.response?.data?.detail || '');
+  if (status === 403) {
+    return t('mfa_err_permission_denied', 'You do not have permission to perform this action.');
+  }
+  if (status === 401) {
+    if (phase === 'setup' || /expired|revoked|credentials|session/i.test(rawDetail)) {
+      return t('mfa_err_session_expired', 'Your session has expired. Please sign in again.');
+    }
+    if (/password/i.test(rawDetail)) {
+      return rawDetail;
+    }
+    return t(
+      'mfa_err_invalid_code',
+      'Invalid 6-digit verification code. Check your authenticator app clock and try again.'
+    );
+  }
+  if (phase === 'setup' || status >= 500 || status === 400) {
+    return rawDetail && status === 400
+      ? rawDetail
+      : t('mfa_err_setup_failed', 'Unable to initialize 2FA setup. Please try again.');
+  }
+  return rawDetail || t('mfa_err_setup_failed', 'Unable to initialize 2FA setup. Please try again.');
+}
+
 const AccountSecurityCards = ({
   user,
   securityEvents = [],
@@ -42,17 +79,33 @@ const AccountSecurityCards = ({
   onRefreshEvents,
   onSessionRotated,
   onUserRefresh,
+  requireMfaNotice = false,
+  highlightTwoFa = false,
+  twoFaSectionRef = null,
+  intendedDestination = null,
+  canReturnFarmerDashboard = false,
+  onReturnFarmerDashboard,
+  onContinueToDestination,
+  autoRedirectSeconds = null,
+  onCancelAutoRedirect,
+  profileVerificationState = 'idle',
+  onRetryProfileVerification,
 }) => {
+  const { t } = useTranslation();
+  const internalTwoFaRef = useRef(null);
+  const resolvedTwoFaRef = twoFaSectionRef || internalTwoFaRef;
+
   // Email verification state
   const [verifyOtpSent, setVerifyOtpSent] = useState(false);
   const [verifyOtp, setVerifyOtp] = useState('');
   const [emailVerifyLoading, setEmailVerifyLoading] = useState(false);
 
   // 2FA setup & management state
-  const [twoFaSetup, setTwoFaSetup] = useState(null); // { secret, otpauth_uri, issuer }
+  const [twoFaSetup, setTwoFaSetup] = useState(null); // { secret, otpauth_uri, issuer, requires_current_password }
   const [setupCode, setSetupCode] = useState('');
   const [setupPassword, setSetupPassword] = useState('');
   const [twoFaLoading, setTwoFaLoading] = useState(false);
+  const [twoFaError, setTwoFaError] = useState(null);
   const [generatedBackupCodes, setGeneratedBackupCodes] = useState([]);
   const [mfaActionMode, setMfaActionMode] = useState(null); // null | 'regen' | 'disable'
   const [actionCode, setActionCode] = useState('');
@@ -92,6 +145,8 @@ const AccountSecurityCards = ({
   };
 
   const handleStartTwoFaSetup = async () => {
+    if (twoFaLoading) return;
+    setTwoFaError(null);
     setTwoFaLoading(true);
     try {
       const res = await api.post('/auth/2fa/setup');
@@ -99,30 +154,54 @@ const AccountSecurityCards = ({
       setSetupCode('');
       setSetupPassword('');
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Could not start 2FA setup.');
+      const msg = classifyMfaError(err, t, 'setup');
+      setTwoFaError(msg);
+      toast.error(msg);
     } finally {
       setTwoFaLoading(false);
     }
   };
 
+  const handleNoticeSetupClick = () => {
+    if (resolvedTwoFaRef.current && typeof resolvedTwoFaRef.current.scrollIntoView === 'function') {
+      resolvedTwoFaRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    if (!twoFaSetup && !user?.two_factor_enabled) {
+      handleStartTwoFaSetup();
+    }
+  };
+
   const handleEnableTwoFa = async (e) => {
     e.preventDefault();
-    if (!setupCode.trim()) return;
+    if (twoFaLoading) return;
+    const normalizedCode = setupCode.replace(/\s+/g, '').trim();
+    if (!normalizedCode || normalizedCode.length < 6) {
+      const msg = t(
+        'mfa_err_invalid_code',
+        'Invalid 6-digit verification code. Check your authenticator app clock and try again.'
+      );
+      setTwoFaError(msg);
+      toast.error(msg);
+      return;
+    }
+    setTwoFaError(null);
     setTwoFaLoading(true);
     try {
       const res = await api.post('/auth/2fa/enable', {
-        code: setupCode.trim(),
+        code: normalizedCode,
         current_password: setupPassword || undefined,
       });
       setGeneratedBackupCodes(res.data?.backup_codes || []);
       setTwoFaSetup(null);
       setSetupCode('');
       setSetupPassword('');
-      onSessionRotated?.(res.data);
+      await Promise.resolve(onSessionRotated?.(res.data));
       onRefreshEvents?.();
       toast.success('Two-factor authentication is now enabled!');
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Invalid authenticator code or password.');
+      const msg = classifyMfaError(err, t, 'enable');
+      setTwoFaError(msg);
+      toast.error(msg);
     } finally {
       setTwoFaLoading(false);
     }
@@ -130,7 +209,8 @@ const AccountSecurityCards = ({
 
   const handleManageTwoFaSubmit = async (e) => {
     e.preventDefault();
-    if (!actionCode.trim() || !mfaActionMode) return;
+    if (twoFaLoading || !actionCode.trim() || !mfaActionMode) return;
+    setTwoFaError(null);
     setTwoFaLoading(true);
     try {
       if (mfaActionMode === 'regen') {
@@ -148,7 +228,7 @@ const AccountSecurityCards = ({
           current_password: actionPassword || undefined,
         });
         setGeneratedBackupCodes([]);
-        onSessionRotated?.(res.data);
+        await Promise.resolve(onSessionRotated?.(res.data));
         onRefreshEvents?.();
         toast.success('Two-factor authentication disabled.');
       }
@@ -156,9 +236,21 @@ const AccountSecurityCards = ({
       setActionCode('');
       setActionPassword('');
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Verification failed. Check your code and password.');
+      const msg = classifyMfaError(err, t, 'manage');
+      setTwoFaError(msg);
+      toast.error(msg);
     } finally {
       setTwoFaLoading(false);
+    }
+  };
+
+  const handleCopySetupKey = async () => {
+    if (!twoFaSetup?.secret) return;
+    try {
+      await navigator.clipboard.writeText(twoFaSetup.secret);
+      toast.success('Authenticator setup key copied.');
+    } catch {
+      toast.error('Clipboard unavailable. Select and copy the setup key manually.');
     }
   };
 
@@ -190,8 +282,65 @@ const AccountSecurityCards = ({
     URL.revokeObjectURL(url);
   };
 
+  const wizardSteps = [
+    { num: 1, label: t('mfa_step_1', 'Step 1 - Connect Authenticator App') },
+    { num: 2, label: t('mfa_step_2', 'Step 2 - Scan QR Code or Enter Setup Key') },
+    { num: 3, label: t('mfa_step_3', 'Step 3 - Enter Six-Digit Verification Code') },
+    { num: 4, label: t('mfa_step_4', 'Step 4 - Save Backup Codes') },
+    { num: 5, label: t('mfa_step_5', 'Step 5 - Continue to Admin Dashboard') },
+  ];
+
   return (
     <div className="space-y-6">
+      {/* ADMIN MANDATORY 2FA ENROLLMENT NOTICE */}
+      {requireMfaNotice && !user?.two_factor_enabled && (
+        <div
+          role="alert"
+          data-testid="admin-mfa-required-notice"
+          className="rounded-2xl p-5 sm:p-6 bg-amber-50 dark:bg-amber-950/35 border-2 border-amber-300 dark:border-amber-700 shadow-sm space-y-4"
+        >
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+              <ShieldAlert size={22} />
+            </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <h2 className="text-lg sm:text-xl font-extrabold text-amber-950 dark:text-amber-100">
+                {t('mfa_secure_admin_title', 'Secure Your Admin Account')}
+              </h2>
+              <p className="text-sm sm:text-base text-amber-900 dark:text-amber-200 leading-relaxed">
+                {t(
+                  'mfa_secure_admin_desc',
+                  'Two-factor authentication is required to access the Admin Portal. Complete the setup below to continue.'
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={handleNoticeSetupClick}
+              disabled={twoFaLoading}
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-sm font-bold transition inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              {twoFaLoading ? <Loader2 size={16} className="animate-spin" /> : <KeyRound size={16} />}
+              <span>{t('mfa_setup_cta', 'Set Up Authentication')}</span>
+            </button>
+
+            {canReturnFarmerDashboard && onReturnFarmerDashboard && (
+              <button
+                type="button"
+                onClick={onReturnFarmerDashboard}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-100 text-sm font-bold hover:bg-amber-100/60 dark:hover:bg-amber-900/40 transition inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Sprout size={16} className="text-[#047857]" />
+                <span>{t('mfa_return_dashboard', 'Return to Farmer Dashboard')}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* EMAIL VERIFICATION CARD */}
       <div className="bg-white dark:bg-gray-800 rounded-2xl p-5 sm:p-7 border border-gray-100 dark:border-gray-700 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -257,7 +406,16 @@ const AccountSecurityCards = ({
       </div>
 
       {/* TWO-FACTOR AUTHENTICATION (TOTP + BACKUP CODES) */}
-      <div className="bg-white dark:bg-gray-800 rounded-2xl p-5 sm:p-7 border border-gray-100 dark:border-gray-700 shadow-sm space-y-5">
+      <div
+        id="two-factor-auth-card"
+        ref={resolvedTwoFaRef}
+        data-testid="two-factor-auth-card"
+        className={`bg-white dark:bg-gray-800 rounded-2xl p-5 sm:p-7 border shadow-sm space-y-5 transition-all duration-300 ${
+          highlightTwoFa
+            ? 'border-[#047857] ring-4 ring-[#047857]/20'
+            : 'border-gray-100 dark:border-gray-700'
+        }`}
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-lg sm:text-xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
@@ -279,29 +437,74 @@ const AccountSecurityCards = ({
           </span>
         </div>
 
+        {/* Guided 5-Step Enrollment Indicator */}
+        {(requireMfaNotice || twoFaSetup || generatedBackupCodes.length > 0) && (
+          <ol
+            aria-label="2FA enrollment steps"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 text-xs"
+          >
+            {wizardSteps.map((st) => {
+              const completed = user?.two_factor_enabled
+                ? st.num <= (generatedBackupCodes.length > 0 && intendedDestination ? 4 : 4)
+                : twoFaSetup
+                  ? st.num === 1
+                  : false;
+              const current =
+                (st.num === 1 && !twoFaSetup && !user?.two_factor_enabled) ||
+                ((st.num === 2 || st.num === 3) && Boolean(twoFaSetup) && !user?.two_factor_enabled) ||
+                (st.num === 4 && Boolean(user?.two_factor_enabled) && generatedBackupCodes.length > 0) ||
+                (st.num === 5 && Boolean(user?.two_factor_enabled) && Boolean(intendedDestination));
+              return (
+                <li
+                  key={st.num}
+                  className={`px-3 py-2 rounded-xl border font-semibold leading-snug ${
+                    completed && !current
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                      : current
+                        ? 'bg-[#047857]/10 dark:bg-emerald-900/40 border-[#047857] text-[#047857] dark:text-emerald-200'
+                        : 'bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400'
+                  }`}
+                >
+                  {st.label}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+
+        {twoFaError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-sm sm:text-base font-medium text-red-800 dark:text-red-200"
+          >
+            <AlertTriangle size={18} className="shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+            <span>{twoFaError}</span>
+          </div>
+        )}
+
         {generatedBackupCodes.length > 0 && (
           <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-amber-900 dark:text-amber-200">
-                  Save Your Single-Use Backup Codes
+                  {t('mfa_step_4', 'Step 4 - Save Backup Codes')}
                 </h3>
                 <p className="text-xs text-amber-800 dark:text-amber-300">
-                  These codes are shown only once. Save them offline in case you lose your authenticator phone.
+                  Save Your Single-Use Backup Codes — shown only once. Store them offline in case you lose your authenticator phone.
                 </p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={handleCopyBackupCodes}
-                  className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-xs font-bold text-amber-900 flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-xs font-bold text-amber-900 flex items-center gap-1.5 cursor-pointer"
                 >
                   <Copy size={13} /> Copy
                 </button>
                 <button
                   type="button"
                   onClick={handleDownloadBackupCodes}
-                  className="px-3 py-1.5 rounded-lg bg-amber-900 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-amber-900 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   <Download size={13} /> Download .txt
                 </button>
@@ -320,72 +523,180 @@ const AccountSecurityCards = ({
           </div>
         )}
 
+        {/* Step 5: Backend Authorization Verification & Admin Redirect */}
+        {user?.two_factor_enabled && (intendedDestination || profileVerificationState === 'error') && (
+          <div
+            data-testid="mfa-continue-card"
+            className="p-4 sm:p-5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800 space-y-3"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-emerald-950 dark:text-emerald-100 flex items-center gap-2">
+                  <CheckCircle2 size={17} className="text-[#047857]" />
+                  {t('mfa_step_5', 'Step 5 - Continue to Admin Dashboard')}
+                </p>
+                {profileVerificationState === 'verifying' && (
+                  <p className="text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5">
+                    <Loader2 size={13} className="animate-spin" />
+                    Verifying updated admin permissions with server...
+                  </p>
+                )}
+                {profileVerificationState === 'error' && (
+                  <p className="text-xs font-semibold text-red-700 dark:text-red-300">
+                    {t(
+                      'mfa_err_profile_refresh',
+                      '2FA is active, but we could not verify your refreshed admin session. Click Retry to confirm and continue.'
+                    )}
+                  </p>
+                )}
+                {profileVerificationState !== 'error' && profileVerificationState !== 'verifying' && (
+                  <p className="text-xs text-emerald-800 dark:text-emerald-200">
+                    {autoRedirectSeconds !== null && autoRedirectSeconds > 0
+                      ? `Admin authorization verified. Redirecting in ${autoRedirectSeconds}s...`
+                      : 'Admin authorization verified. You can enter the Admin Portal now.'}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {profileVerificationState === 'error' ? (
+                  <button
+                    type="button"
+                    onClick={onRetryProfileVerification}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw size={14} />
+                    <span>{t('mfa_verify_profile_retry', 'Retry Profile Verification')}</span>
+                  </button>
+                ) : (
+                  <>
+                    {autoRedirectSeconds !== null && autoRedirectSeconds > 0 && onCancelAutoRedirect && (
+                      <button
+                        type="button"
+                        onClick={onCancelAutoRedirect}
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-100 text-xs font-bold cursor-pointer"
+                      >
+                        Stay &amp; Save Codes
+                      </button>
+                    )}
+                    {onContinueToDestination && (
+                      <button
+                        type="button"
+                        disabled={profileVerificationState === 'verifying'}
+                        onClick={onContinueToDestination}
+                        className="min-h-[44px] px-5 py-2 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                      >
+                        <span>{t('mfa_continue_admin', 'Continue to Admin Dashboard')}</span>
+                        <ArrowRight size={15} />
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {!user?.two_factor_enabled ? (
           !twoFaSetup ? (
-            <button
-              type="button"
-              onClick={handleStartTwoFaSetup}
-              disabled={twoFaLoading}
-              className="px-5 py-2.5 rounded-xl bg-[#096B50] hover:bg-[#103D32] text-white text-xs font-bold transition flex items-center gap-2 cursor-pointer disabled:opacity-60"
-            >
-              {twoFaLoading ? <Loader2 size={15} className="animate-spin" /> : <KeyRound size={15} />}
-              Set Up Authenticator App
-            </button>
+            <div className="space-y-3">
+              <p className="text-xs font-semibold text-gray-600 dark:text-gray-300">
+                {t('mfa_step_1', 'Step 1 - Connect Authenticator App')}: Install Google Authenticator, Authy, or Microsoft Authenticator on your phone.
+              </p>
+              <button
+                type="button"
+                onClick={handleStartTwoFaSetup}
+                disabled={twoFaLoading}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#096B50] hover:bg-[#103D32] text-white text-xs sm:text-sm font-bold transition flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                {twoFaLoading ? <Loader2 size={15} className="animate-spin" /> : <KeyRound size={15} />}
+                Set Up Authenticator App
+              </button>
+            </div>
           ) : (
             <form onSubmit={handleEnableTwoFa} className="grid grid-cols-1 md:grid-cols-2 gap-5 p-4 rounded-2xl bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700">
               <div className="flex flex-col items-center justify-center p-4 bg-white rounded-xl border border-gray-200">
+                <p className="text-xs font-bold text-[#047857] mb-3 text-center">
+                  {t('mfa_step_2', 'Step 2 - Scan QR Code or Enter Setup Key')}
+                </p>
                 <QRCodeSVG value={twoFaSetup.otpauth_uri} size={156} level="M" />
                 <p className="text-[11px] font-medium text-gray-500 mt-3 text-center">
                   Manual Setup Key:
                 </p>
-                <p className="font-mono text-xs font-bold text-gray-900 break-all mt-0.5 select-all">
+                <p className="font-mono text-xs font-bold text-gray-900 break-all mt-0.5 select-all text-center">
                   {twoFaSetup.secret}
                 </p>
+                <button
+                  type="button"
+                  onClick={handleCopySetupKey}
+                  className="mt-2 px-3 py-1 rounded-lg border border-gray-200 text-xs font-semibold text-gray-700 hover:bg-gray-50 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Copy size={12} /> Copy Key
+                </button>
               </div>
               <div className="space-y-3">
+                <p className="text-xs font-bold text-[#047857]">
+                  {t('mfa_step_3', 'Step 3 - Enter Six-Digit Verification Code')}
+                </p>
                 <p className="text-xs font-medium text-gray-600 dark:text-gray-300">
-                  1. Scan the QR code with Google Authenticator or Authy.
+                  1. Scan the QR code with Google Authenticator or Authy (or copy the Manual Setup Key).
                   <br />
                   2. Enter the 6-digit code shown in your app to confirm activation.
                 </p>
+                {twoFaSetup.requires_current_password !== false && (
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
+                      Current Password (if password sign-in is set)
+                    </label>
+                    <input
+                      type="password"
+                      value={setupPassword}
+                      onChange={(e) => {
+                        setSetupPassword(e.target.value);
+                        if (twoFaError) setTwoFaError(null);
+                      }}
+                      placeholder="Current password"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm outline-none focus:ring-2 focus:ring-[#096B50]"
+                    />
+                  </div>
+                )}
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
-                    Current Password (if password sign-in is set)
-                  </label>
-                  <input
-                    type="password"
-                    value={setupPassword}
-                    onChange={(e) => setSetupPassword(e.target.value)}
-                    placeholder="Current password"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm outline-none focus:ring-2 focus:ring-[#096B50]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
+                  <label htmlFor="mfa-enable-code" className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
                     6-Digit Authenticator Code
                   </label>
                   <input
+                    id="mfa-enable-code"
                     type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                     required
                     maxLength={8}
                     value={setupCode}
-                    onChange={(e) => setSetupCode(e.target.value)}
+                    onChange={(e) => {
+                      setSetupCode(e.target.value);
+                      if (twoFaError) setTwoFaError(null);
+                    }}
                     placeholder="000000"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm font-mono font-bold tracking-widest outline-none focus:ring-2 focus:ring-[#096B50]"
                   />
                 </div>
-                <div className="flex gap-2 pt-1">
+                <div className="flex flex-wrap gap-2 pt-1">
                   <button
                     type="submit"
                     disabled={twoFaLoading || !setupCode.trim()}
-                    className="px-4 py-2.5 rounded-xl bg-[#096B50] hover:bg-[#103D32] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#096B50] hover:bg-[#103D32] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
                   >
-                    {twoFaLoading ? 'Activating...' : 'Verify & Enable 2FA'}
+                    {twoFaLoading && <Loader2 size={14} className="animate-spin" />}
+                    <span>{twoFaLoading ? 'Activating...' : 'Verify & Enable 2FA'}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setTwoFaSetup(null)}
-                    className="px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-600 cursor-pointer"
+                    disabled={twoFaLoading}
+                    onClick={() => {
+                      setTwoFaSetup(null);
+                      setTwoFaError(null);
+                    }}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 text-xs font-bold text-gray-600 dark:text-gray-300 cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -407,6 +718,7 @@ const AccountSecurityCards = ({
                     setMfaActionMode(mfaActionMode === 'regen' ? null : 'regen');
                     setActionCode('');
                     setActionPassword('');
+                    setTwoFaError(null);
                   }}
                   className="px-3.5 py-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-xs font-bold text-gray-700 dark:text-gray-200 cursor-pointer"
                 >
@@ -418,6 +730,7 @@ const AccountSecurityCards = ({
                     setMfaActionMode(mfaActionMode === 'disable' ? null : 'disable');
                     setActionCode('');
                     setActionPassword('');
+                    setTwoFaError(null);
                   }}
                   className="px-3.5 py-2 rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-bold cursor-pointer"
                 >

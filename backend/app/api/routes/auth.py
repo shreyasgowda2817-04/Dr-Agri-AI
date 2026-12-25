@@ -1246,10 +1246,19 @@ class MfaChallengeTokenPayload(BaseModel):
     mfa_token: str
 
 
-def _verify_user_current_password_if_applicable(user_dict: dict, current_password: Optional[str]) -> None:
+def _requires_password_confirmation(user_dict: dict) -> bool:
     stored_hash = user_dict.get("password_hash") or ""
-    if stored_hash and stored_hash not in ("oauth2_managed", "otp_only", "guest_demo"):
-        if not current_password or not verify_password(current_password, stored_hash):
+    return bool(stored_hash and stored_hash not in ("oauth2_managed", "otp_only", "guest_demo"))
+
+
+def _verify_user_current_password_if_applicable(user_dict: dict, current_password: Optional[str]) -> None:
+    if _requires_password_confirmation(user_dict):
+        if not current_password or not str(current_password).strip():
+            raise HTTPException(
+                status_code=401,
+                detail="Current password is required to verify this security change.",
+            )
+        if not verify_password(current_password, str(user_dict.get("password_hash") or "")):
             raise HTTPException(status_code=401, detail="Current password verification failed.")
 
 
@@ -1265,12 +1274,16 @@ async def setup_two_factor(
         raise HTTPException(status_code=404, detail="User not found.")
 
     secret = generate_totp_secret()
-    await db["users"].update_one({"_id": user_dict["_id"]}, {"$set": {"pending_totp_secret": secret}})
+    await db["users"].update_one(
+        _user_db_filter(user_dict, str(current_user.id)),
+        {"$set": {"pending_totp_secret": secret}},
+    )
     account_label = user_dict.get("email") or user_dict.get("phone") or str(current_user.id)
     return {
         "secret": secret,
         "otpauth_uri": build_totp_uri(secret, account_label),
         "issuer": "Dr Agri AI",
+        "requires_current_password": _requires_password_confirmation(user_dict),
     }
 
 
@@ -1319,6 +1332,7 @@ async def enable_two_factor(
         logger.error("Enable 2FA DB failure request_id=%s exc=%s", getattr(request.state, "request_id", None), type(exc).__name__)
         raise HTTPException(status_code=503, detail="Our service is temporarily unavailable. Please try again later.")
     user_dict["two_factor_enabled"] = True
+    user_dict["mfa_enrollment_required"] = False
     user_dict["token_version"] = new_tv
     user_dict["backup_codes_hashes"] = hashed_codes
 
@@ -1331,12 +1345,29 @@ async def enable_two_factor(
                 "Authenticator-based 2FA is now active on your Dr Agri AI account. Keep your 8 recovery backup codes stored offline.",
             )
         )
-    fresh_session = await _issue_session_tokens(request, response, db, user_dict)
+    rem_me = True
+    existing_rt = _extract_refresh_token(request)
+    if existing_rt:
+        try:
+            sess_rec = await db["refresh_tokens"].find_one({"token_hash": hash_token(existing_rt)})
+            if sess_rec is not None and "remember_me" in sess_rec:
+                rem_me = bool(sess_rec.get("remember_me"))
+        except Exception:
+            pass
+    fresh_session = await _issue_session_tokens(
+        request,
+        response,
+        db,
+        user_dict,
+        remember_me=rem_me,
+        mfa_verified=True,
+    )
     return {
         "enabled": True,
         "backup_codes": plain_codes,
         "access_token": fresh_session["access_token"],
         "refresh_token": fresh_session["refresh_token"],
+        "remember_me": fresh_session.get("remember_me", rem_me),
         "user": fresh_session["user"],
     }
 

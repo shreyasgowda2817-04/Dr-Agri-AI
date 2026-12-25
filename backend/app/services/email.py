@@ -50,14 +50,22 @@ def _clean_secret(env_name: str, attr_name: str) -> str:
     return val
 
 
+_FREE_WEBMAIL_DOMAINS = {"gmail.com", "googlemail.com", "yahoo.com", "outlook.com", "hotmail.com", "live.com"}
+
+
 def _is_valid_sender(email: str) -> bool:
     return bool(email and _EMAIL_RE.match(email.strip()))
+
+
+def _email_domain(email: str) -> str:
+    raw = str(email or "").strip().lower()
+    return raw.split("@", 1)[1] if "@" in raw else ""
 
 
 def _resolve_email_config() -> Dict[str, Any]:
     """Read live environment + Settings values cleanly without leaking secrets."""
     provider_pref = (_clean_secret("EMAIL_PROVIDER", "EMAIL_PROVIDER") or "auto").lower()
-    if provider_pref not in ("auto", "sendgrid", "resend", "smtp"):
+    if provider_pref not in ("auto", "sendgrid", "brevo", "resend", "smtp"):
         provider_pref = "auto"
 
     from_name = _clean_secret("EMAIL_FROM_NAME", "EMAIL_FROM_NAME") or "Dr Agri AI"
@@ -73,39 +81,63 @@ def _resolve_email_config() -> Dict[str, Any]:
     sg_key = _clean_secret("SENDGRID_API_KEY", "SENDGRID_API_KEY")
     sg_from = _clean_secret("SENDGRID_FROM_EMAIL", "SENDGRID_FROM_EMAIL") or smtp_user
 
+    brevo_key = _clean_secret("BREVO_API_KEY", "BREVO_API_KEY")
+    brevo_from = _clean_secret("BREVO_FROM_EMAIL", "BREVO_FROM_EMAIL") or sg_from or smtp_user
+
     rs_key = _clean_secret("RESEND_API_KEY", "RESEND_API_KEY")
     rs_from = _clean_secret("RESEND_FROM_EMAIL", "RESEND_FROM_EMAIL") or sg_from or smtp_user
 
     sendgrid_ready = bool(sg_key and _is_valid_sender(sg_from))
+    brevo_ready = bool(brevo_key and _is_valid_sender(brevo_from))
     resend_ready = bool(rs_key and _is_valid_sender(rs_from))
     smtp_ready = bool(_is_valid_sender(smtp_user) and smtp_pass)
+
+    rs_domain = _email_domain(rs_from)
+    resend_sandbox = bool(resend_ready and rs_domain == "resend.dev")
+    resend_unverified_webmail = bool(resend_ready and rs_domain in _FREE_WEBMAIL_DOMAINS)
 
     config_issues: List[str] = []
     if sg_key and not _is_valid_sender(sg_from):
         config_issues.append("SENDGRID_API_KEY is set without a valid SENDGRID_FROM_EMAIL.")
+    if brevo_key and not _is_valid_sender(brevo_from):
+        config_issues.append("BREVO_API_KEY is set without a valid BREVO_FROM_EMAIL.")
     if rs_key and not _is_valid_sender(rs_from):
         config_issues.append("RESEND_API_KEY is set without a valid RESEND_FROM_EMAIL.")
+    if resend_sandbox and not (sendgrid_ready or brevo_ready):
+        config_issues.append(
+            "Resend is using testing sender (onboarding@resend.dev), which only delivers to your Resend account email and blocks other recipients (HTTP 403). Verify a custom domain at resend.com/domains or configure Brevo/SendGrid HTTPS API."
+        )
+    elif resend_unverified_webmail and not (sendgrid_ready or brevo_ready):
+        config_issues.append(
+            f"RESEND_FROM_EMAIL uses unverified webmail domain ({rs_domain}); Resend requires a verified custom domain or configure Brevo/SendGrid HTTPS API."
+        )
     if (smtp_user and not smtp_pass) or (smtp_pass and not smtp_user):
         config_issues.append("SMTP requires both EMAIL_USER and EMAIL_PASS.")
-    if smtp_ready and not (sendgrid_ready or resend_ready):
+    if smtp_ready and not (sendgrid_ready or brevo_ready or resend_ready):
         is_hosted_prod = str(settings.ENVIRONMENT).lower() == "production" or bool(
             os.getenv("RENDER") or os.getenv("RENDER_SERVICE_ID")
         )
         if is_hosted_prod:
             config_issues.append(
-                "Only SMTP is configured in production; Render restricts outbound SMTP ports. Configure SendGrid or Resend HTTPS API."
+                "Only SMTP is configured in production; Render restricts outbound SMTP ports. Configure SendGrid, Brevo, or Resend HTTPS API."
             )
 
     if provider_pref == "auto":
         chain: List[str] = []
         if sendgrid_ready:
             chain.append("sendgrid")
-        if resend_ready:
+        if resend_ready and not (resend_sandbox or resend_unverified_webmail):
+            chain.append("resend")
+        if brevo_ready:
+            chain.append("brevo")
+        if resend_ready and (resend_sandbox or resend_unverified_webmail):
             chain.append("resend")
         if smtp_ready:
             chain.append("smtp")
     elif provider_pref == "sendgrid":
         chain = ["sendgrid"] if sendgrid_ready else []
+    elif provider_pref == "brevo":
+        chain = ["brevo"] if brevo_ready else []
     elif provider_pref == "resend":
         chain = ["resend"] if resend_ready else []
     else:
@@ -117,9 +149,13 @@ def _resolve_email_config() -> Dict[str, Any]:
         "sg_key": sg_key,
         "sg_from": sg_from,
         "sendgrid_ready": sendgrid_ready,
+        "brevo_key": brevo_key,
+        "brevo_from": brevo_from,
+        "brevo_ready": brevo_ready,
         "rs_key": rs_key,
         "rs_from": rs_from,
         "resend_ready": resend_ready,
+        "resend_sandbox": resend_sandbox or resend_unverified_webmail,
         "smtp_user": smtp_user,
         "smtp_pass": smtp_pass,
         "smtp_server": smtp_server,
@@ -211,9 +247,15 @@ class EmailHealthTracker:
                     "from_email": _mask_email(cfg["sg_from"]) if cfg["sg_from"] else None,
                     "transport": "https",
                 },
+                "brevo": {
+                    "configured": cfg["brevo_ready"],
+                    "from_email": _mask_email(cfg["brevo_from"]) if cfg["brevo_from"] else None,
+                    "transport": "https",
+                },
                 "resend": {
                     "configured": cfg["resend_ready"],
                     "from_email": _mask_email(cfg["rs_from"]) if cfg["rs_from"] else None,
+                    "sandbox_only": cfg["resend_sandbox"],
                     "transport": "https",
                 },
                 "smtp": {
@@ -260,8 +302,16 @@ def _extract_provider_error(resp: httpx.Response, provider: str) -> str:
             if provider == "sendgrid" and isinstance(data.get("errors"), list) and data["errors"]:
                 msg = str(data["errors"][0].get("message") or "")
                 return redact_sensitive_text(f"HTTP {status}: {msg}" if msg else f"HTTP {status}")
-            if provider == "resend" and data.get("message"):
+            if provider == "brevo" and data.get("message"):
                 return redact_sensitive_text(f"HTTP {status}: {data['message']}")
+            if provider == "resend" and data.get("message"):
+                msg = str(data["message"])
+                if status == 403 and "testing emails to your own email address" in msg.lower():
+                    return (
+                        "Resend sandbox restriction (HTTP 403): onboarding@resend.dev only sends to your "
+                        "Resend account email. Verify a custom domain at resend.com/domains or configure Brevo/SendGrid."
+                    )
+                return redact_sensitive_text(f"HTTP {status}: {msg}")
     except Exception:
         pass
     return f"HTTP {status}"
@@ -348,6 +398,87 @@ async def _attempt_sendgrid(
                     "permanent": False,
                 }
     return {"sent": False, "provider": "sendgrid", "status_code": None, "reason": "SendGrid failed", "permanent": False}
+
+
+async def _attempt_brevo(
+    cfg: Dict[str, Any],
+    to_email: str,
+    subject: str,
+    text_body: str,
+    html_body: str,
+) -> Dict[str, Any]:
+    payload = {
+        "sender": {"name": cfg["from_name"], "email": cfg["brevo_from"]},
+        "to": [{"email": to_email}],
+        "subject": subject,
+        "textContent": text_body,
+        "htmlContent": html_body,
+    }
+    timeout = httpx.Timeout(_HTTPS_READ_TIMEOUT, connect=_HTTPS_CONNECT_TIMEOUT)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        for attempt in range(2):
+            try:
+                resp = await client.post(
+                    "https://api.brevo.com/v3/smtp/email",
+                    headers={
+                        "api-key": cfg["brevo_key"],
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    },
+                    json=payload,
+                )
+                if 200 <= resp.status_code < 300:
+                    return {
+                        "sent": True,
+                        "provider": "brevo",
+                        "status_code": resp.status_code,
+                        "reason": f"Accepted by Brevo (HTTP {resp.status_code})",
+                        "permanent": False,
+                    }
+                detail = _extract_provider_error(resp, "brevo")
+                is_permanent = resp.status_code in (400, 401, 403, 404, 422)
+                if is_permanent:
+                    if resp.status_code == 401:
+                        detail = "Invalid Brevo API credentials (HTTP 401)"
+                    elif resp.status_code == 403:
+                        detail = "Unverified Brevo sender identity or forbidden API key (HTTP 403)"
+                    return {
+                        "sent": False,
+                        "provider": "brevo",
+                        "status_code": resp.status_code,
+                        "reason": detail,
+                        "permanent": True,
+                    }
+                if attempt == 0:
+                    await asyncio.sleep(0.35)
+                    continue
+                return {
+                    "sent": False,
+                    "provider": "brevo",
+                    "status_code": resp.status_code,
+                    "reason": detail,
+                    "permanent": False,
+                }
+            except (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError) as exc:
+                if attempt == 0:
+                    await asyncio.sleep(0.35)
+                    continue
+                return {
+                    "sent": False,
+                    "provider": "brevo",
+                    "status_code": None,
+                    "reason": f"Brevo connection/timeout error ({type(exc).__name__})",
+                    "permanent": False,
+                }
+            except Exception as exc:
+                return {
+                    "sent": False,
+                    "provider": "brevo",
+                    "status_code": None,
+                    "reason": f"Brevo unexpected error ({type(exc).__name__})",
+                    "permanent": False,
+                }
+    return {"sent": False, "provider": "brevo", "status_code": None, "reason": "Brevo failed", "permanent": False}
 
 
 async def _attempt_resend(
@@ -558,6 +689,8 @@ async def send_transactional_email(
         t0 = time.perf_counter()
         if provider == "sendgrid":
             res = await _attempt_sendgrid(cfg, clean_email, subject, text_body, html_body)
+        elif provider == "brevo":
+            res = await _attempt_brevo(cfg, clean_email, subject, text_body, html_body)
         elif provider == "resend":
             res = await _attempt_resend(cfg, clean_email, subject, text_body, html_body)
         else:

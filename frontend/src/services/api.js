@@ -142,6 +142,14 @@ api.interceptors.response.use(
       }
     }
 
+    if (
+      error.response.status === 403 &&
+      String(error.response.headers?.['x-mfa-required'] || '').toLowerCase() === 'enroll' &&
+      typeof window !== 'undefined'
+    ) {
+      window.dispatchEvent(new CustomEvent('auth:mfa-required'));
+    }
+
     return Promise.reject(error);
   }
 );

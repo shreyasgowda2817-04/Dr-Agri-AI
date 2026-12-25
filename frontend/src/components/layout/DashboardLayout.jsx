@@ -16,6 +16,7 @@ import GlobalSearch from './GlobalSearch';
 import NotificationDropdown from './NotificationDropdown';
 import BottomNav from './BottomNav';
 import WorkspaceSwitcher, { getWorkspaceOptionsForUser } from './WorkspaceSwitcher';
+import { getPortalIdForRoute, hasEffectiveMfaRequirement, requiresAdminMfa } from '../../utils/roleRouting';
 
 const DashboardLayout = () => {
   const { t, i18n } = useTranslation();
@@ -205,26 +206,38 @@ const DashboardLayout = () => {
                       </Link>
                     </div>
 
-                    {getWorkspaceOptionsForUser(user, 'farmer').length > 0 && (
+                    {getWorkspaceOptionsForUser(user, getPortalIdForRoute(location.pathname)).length > 0 && (
                       <div className="px-3.5 py-2 border-t border-gray-100 dark:border-gray-700">
                         <div className="text-[11px] font-bold uppercase text-gray-400 mb-1.5">
                           Switch Portal
                         </div>
                         <div className="grid grid-cols-2 gap-1">
-                          {getWorkspaceOptionsForUser(user, 'farmer').map((ws) => (
-                            <Link
-                              key={ws.id}
-                              to={ws.to}
-                              onClick={() => setIsAccountOpen(false)}
-                              className={`px-2 py-1.5 rounded-lg text-xs font-bold border text-center truncate transition ${
-                                ws.id === 'farmer'
-                                  ? 'bg-emerald-600 text-white border-emerald-600'
-                                  : 'bg-gray-50 dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-600 hover:border-emerald-500'
-                              }`}
-                            >
-                              {ws.shortLabel || ws.label}
-                            </Link>
-                          ))}
+                          {getWorkspaceOptionsForUser(user, getPortalIdForRoute(location.pathname)).map((ws) => {
+                            const activePortal = getPortalIdForRoute(location.pathname);
+                            const needsMfa = hasEffectiveMfaRequirement(user) && requiresAdminMfa(ws.to);
+                            const dest = needsMfa
+                              ? `/settings/security?mfa_setup=1&next=${encodeURIComponent(ws.to)}`
+                              : ws.to;
+                            return (
+                              <Link
+                                key={ws.id}
+                                to={dest}
+                                onClick={() => {
+                                  setIsAccountOpen(false);
+                                  if (needsMfa && location.pathname.startsWith('/settings/security')) {
+                                    window.dispatchEvent(new CustomEvent('auth:mfa-highlight'));
+                                  }
+                                }}
+                                className={`px-2 py-1.5 rounded-lg text-xs font-bold border text-center truncate transition ${
+                                  ws.id === activePortal
+                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    : 'bg-gray-50 dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-600 hover:border-emerald-500'
+                                }`}
+                              >
+                                {ws.shortLabel || ws.label}
+                              </Link>
+                            );
+                          })}
                         </div>
                       </div>
                     )}

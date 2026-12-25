@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
-import { useState, useEffect } from 'react';
-import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { useParams, useNavigate, useSearchParams, useLocation, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { motion, AnimatePresence } from 'framer-motion';
 import NotificationPreferencesPanel from '../components/settings/NotificationPreferencesPanel';
@@ -43,10 +43,18 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 import { toast } from 'react-toastify';
-import { fetchUser, logoutUser, tokenRefreshedFromInterceptor } from '../store/slices/authSlice';
+import { fetchUser, loginSuccess, logoutUser, tokenRefreshedFromInterceptor } from '../store/slices/authSlice';
 import PasswordPolicyChecklist from '../components/PasswordPolicyChecklist';
 import AccountSecurityCards from '../components/settings/AccountSecurityCards';
 import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
+import { normalizeUserRole } from '../config/navigationConfig';
+import {
+  isSafeInternalRoute,
+  isRouteAuthorizedForUser,
+  hasEffectiveMfaRequirement,
+  requiresAdminMfa,
+} from '../utils/roleRouting';
+import { getRememberMePreference } from '../utils/authStorage';
 
 const LANGUAGES = [
   { value: 'en-US', label: 'English', native: 'English', flag: '🇺🇸' },
@@ -170,8 +178,13 @@ const Settings = () => {
   const { user } = useSelector((state) => state.auth);
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
   const { section } = useParams();
   const [searchParams] = useSearchParams();
+  const twoFaSectionRef = useRef(null);
+  const [highlightTwoFa, setHighlightTwoFa] = useState(false);
+  const [profileVerificationState, setProfileVerificationState] = useState('idle');
+  const [autoRedirectSeconds, setAutoRedirectSeconds] = useState(null);
 
   // Normalize section IDs with aliases
   const normalizeSection = (sec) => {
@@ -185,6 +198,155 @@ const Settings = () => {
 
   // Determine current active section from URL path or query params
   const activeSectionId = normalizeSection(section) || normalizeSection(searchParams.get('tab')) || null;
+
+  const normalizedRole = normalizeUserRole(user?.role);
+  const isAdminRole =
+    normalizedRole === 'ADMIN' ||
+    normalizedRole === 'SUPER_ADMIN' ||
+    normalizedRole === 'WAREHOUSE_MANAGER';
+  const canReturnFarmerDashboard = isAdminRole || normalizedRole === 'FARMER';
+  const mfaSetupParam = searchParams.get('mfa_setup') === '1';
+  const requiresAdminMfaNotice = Boolean(
+    (hasEffectiveMfaRequirement(user) || (mfaSetupParam && isAdminRole)) && !user?.two_factor_enabled
+  );
+
+  const resolvePostMfaDestination = useCallback(() => {
+    const nextParam = searchParams.get('next');
+    const stateFrom = location.state?.from?.pathname
+      ? `${location.state.from.pathname}${location.state.from.search || ''}`
+      : null;
+    let storedFrom = null;
+    try {
+      storedFrom = sessionStorage.getItem('post_auth_redirect');
+    } catch {}
+    const candidates = [nextParam, stateFrom, storedFrom];
+    const authorized = candidates.find(
+      (cand) =>
+        isSafeInternalRoute(cand) &&
+        !cand.startsWith('/settings') &&
+        isRouteAuthorizedForUser(cand, user)
+    );
+    if (authorized) return authorized;
+    if (isAdminRole && (mfaSetupParam || requiresAdminMfaNotice || hasEffectiveMfaRequirement(user))) {
+      return normalizedRole === 'WAREHOUSE_MANAGER' ? '/admin/delivery-dashboard' : '/admin/overview';
+    }
+    return null;
+  }, [searchParams, location.state, user, isAdminRole, mfaSetupParam, requiresAdminMfaNotice, normalizedRole]);
+
+  const postMfaDestination = resolvePostMfaDestination();
+
+  // Auto-scroll and highlight 2FA setup card when arriving via Admin redirect (?mfa_setup=1)
+  useEffect(() => {
+    if (activeSectionId !== 'security') return undefined;
+    const triggerScrollHighlight = () => {
+      setHighlightTwoFa(true);
+      const timerScroll = setTimeout(() => {
+        const cards =
+          typeof document !== 'undefined'
+            ? Array.from(document.querySelectorAll('[data-testid="two-factor-auth-card"]'))
+            : [];
+        const visibleCard = cards.find((el) => el.offsetParent !== null) || twoFaSectionRef.current;
+        if (visibleCard && typeof visibleCard.scrollIntoView === 'function') {
+          visibleCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 120);
+      const timerBlur = setTimeout(() => setHighlightTwoFa(false), 3000);
+      return () => {
+        clearTimeout(timerScroll);
+        clearTimeout(timerBlur);
+      };
+    };
+
+    let cleanupHighlight = null;
+    if (mfaSetupParam || hasEffectiveMfaRequirement(user)) {
+      cleanupHighlight = triggerScrollHighlight();
+    }
+
+    const onMfaHighlight = () => {
+      if (cleanupHighlight) cleanupHighlight();
+      cleanupHighlight = triggerScrollHighlight();
+    };
+    window.addEventListener('auth:mfa-highlight', onMfaHighlight);
+    return () => {
+      if (cleanupHighlight) cleanupHighlight();
+      window.removeEventListener('auth:mfa-highlight', onMfaHighlight);
+    };
+  }, [activeSectionId, mfaSetupParam, user]);
+
+  // Countdown redirect to Admin Dashboard after verified 2FA enrollment
+  useEffect(() => {
+    if (autoRedirectSeconds === null) return undefined;
+    if (autoRedirectSeconds <= 0) {
+      if (postMfaDestination) {
+        try {
+          sessionStorage.removeItem('post_auth_redirect');
+        } catch {}
+        navigate(postMfaDestination, { replace: true });
+      }
+      return undefined;
+    }
+    const tick = setTimeout(() => {
+      setAutoRedirectSeconds((prev) => (prev === null ? null : prev - 1));
+    }, 1000);
+    return () => clearTimeout(tick);
+  }, [autoRedirectSeconds, postMfaDestination, navigate]);
+
+  const confirmServerAuthAfterMfa = async (fallbackUser = null) => {
+    setProfileVerificationState('verifying');
+    try {
+      const verifiedUser = await dispatch(fetchUser()).unwrap();
+      const targetUser = verifiedUser || fallbackUser;
+      if (targetUser && targetUser.two_factor_enabled && !hasEffectiveMfaRequirement(targetUser)) {
+        setProfileVerificationState('verified');
+        try {
+          sessionStorage.removeItem('post_auth_redirect');
+        } catch {}
+        if (postMfaDestination && (mfaSetupParam || requiresAdminMfa(postMfaDestination))) {
+          setAutoRedirectSeconds(3);
+        }
+        return;
+      }
+      setProfileVerificationState('error');
+    } catch {
+      setProfileVerificationState('error');
+    }
+  };
+
+  const handleTwoFaSessionRotated = async (data) => {
+    if (data?.access_token) {
+      const enabledNow =
+        data.enabled !== undefined
+          ? Boolean(data.enabled)
+          : Boolean(data.user?.two_factor_enabled);
+      const rotatedUser = data.user
+        ? {
+            ...data.user,
+            mfa_enrollment_required: enabledNow ? false : Boolean(data.user.mfa_enrollment_required),
+          }
+        : user
+          ? {
+              ...user,
+              two_factor_enabled: enabledNow,
+              mfa_enrollment_required: enabledNow ? false : Boolean(user.mfa_enrollment_required),
+            }
+          : null;
+      api.defaults.headers.common.Authorization = `Bearer ${data.access_token}`;
+      dispatch(
+        loginSuccess({
+          access_token: data.access_token,
+          refresh_token: data.refresh_token,
+          user: rotatedUser,
+          remember_me: data.remember_me ?? getRememberMePreference(),
+        })
+      );
+      if (data.enabled) {
+        await confirmServerAuthAfterMfa(rotatedUser);
+      } else {
+        setProfileVerificationState('idle');
+        setAutoRedirectSeconds(null);
+      }
+    }
+  };
 
   // Navigation handler
   const handleSelectSection = (sectionId) => {
@@ -1067,16 +1229,27 @@ const Settings = () => {
                 securityEvents={securityEvents}
                 eventsLoading={eventsLoading}
                 onRefreshEvents={fetchSecurityEvents}
-                onSessionRotated={(data) => {
-                  if (data?.access_token) {
-                    dispatch(tokenRefreshedFromInterceptor({
-                      token: data.access_token,
-                      refreshToken: data.refresh_token,
-                      user: data.user,
-                    }));
+                onSessionRotated={handleTwoFaSessionRotated}
+                onUserRefresh={() => dispatch(fetchUser())}
+                requireMfaNotice={requiresAdminMfaNotice}
+                highlightTwoFa={highlightTwoFa}
+                twoFaSectionRef={twoFaSectionRef}
+                intendedDestination={postMfaDestination}
+                canReturnFarmerDashboard={canReturnFarmerDashboard}
+                onReturnFarmerDashboard={() => navigate('/dashboard')}
+                onContinueToDestination={() => {
+                  setAutoRedirectSeconds(null);
+                  if (postMfaDestination) {
+                    try {
+                      sessionStorage.removeItem('post_auth_redirect');
+                    } catch {}
+                    navigate(postMfaDestination, { replace: true });
                   }
                 }}
-                onUserRefresh={() => dispatch(fetchUser())}
+                autoRedirectSeconds={autoRedirectSeconds}
+                onCancelAutoRedirect={() => setAutoRedirectSeconds(null)}
+                profileVerificationState={profileVerificationState}
+                onRetryProfileVerification={() => confirmServerAuthAfterMfa(user)}
               />
 
               <div className="bg-white dark:bg-gray-800 rounded-2xl p-5 sm:p-7 border border-gray-100 dark:border-gray-700 shadow-sm space-y-4">

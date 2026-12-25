@@ -1,19 +1,28 @@
 import { useSelector } from 'react-redux';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { normalizeUserRole } from '../../config/navigationConfig';
-import { getRoleHomeRoute } from '../../utils/roleRouting';
+import {
+  buildMfaSetupRedirect,
+  getRoleHomeRoute,
+  hasEffectiveMfaRequirement,
+} from '../../utils/roleRouting';
 import { readAuthStorage } from '../../utils/authStorage';
 
 const RoleRoute = ({ allowedRoles, children }) => {
-  const { user, isRestoring, isInitializing, authLoading, hasResolvedInitialAuth } = useSelector((state) => state.auth);
+  const location = useLocation();
+  const { user, isAuthenticated, isRestoring, isInitializing, authLoading, hasResolvedInitialAuth } =
+    useSelector((state) => state.auth);
 
-  // Attempt fallback to cached user (localStorage or sessionStorage) if state hasn't populated yet
+  // Only fall back to cached user while initial session resolution has not completed AND a token exists
   let effectiveUser = user;
   if (!effectiveUser) {
-    try {
-      const stored = readAuthStorage('user');
-      if (stored) effectiveUser = JSON.parse(stored);
-    } catch {}
+    const hasToken = Boolean(readAuthStorage('token') || readAuthStorage('refreshToken'));
+    if (hasToken || isAuthenticated) {
+      try {
+        const stored = readAuthStorage('user');
+        if (stored) effectiveUser = JSON.parse(stored);
+      } catch {}
+    }
   }
 
   if (!effectiveUser && !hasResolvedInitialAuth && (isRestoring || isInitializing || authLoading)) {
@@ -28,13 +37,25 @@ const RoleRoute = ({ allowedRoles, children }) => {
   }
 
   if (!effectiveUser) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
   const userRole = normalizeUserRole(effectiveUser.role);
+  const intendedTarget = `${location.pathname}${location.search || ''}`;
 
-  if (effectiveUser.mfa_enrollment_required) {
-    return <Navigate to="/settings/security?mfa_setup=1" replace />;
+  if (hasEffectiveMfaRequirement(effectiveUser)) {
+    try {
+      if (intendedTarget && !intendedTarget.startsWith('/settings/security')) {
+        sessionStorage.setItem('post_auth_redirect', intendedTarget);
+      }
+    } catch {}
+    return (
+      <Navigate
+        to={buildMfaSetupRedirect(intendedTarget)}
+        state={{ from: location, mfaRequired: true }}
+        replace
+      />
+    );
   }
 
   // SUPER_ADMIN has access to everything once MFA rules are satisfied
