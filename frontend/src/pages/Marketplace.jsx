@@ -109,6 +109,7 @@ const Marketplace = () => {
   const [downloadingInvoiceRef, setDownloadingInvoiceRef] = useState(null);
 
   const [wishlist, setWishlist] = useState(() => JSON.parse(localStorage.getItem('agrivision_wishlist') || '[]'));
+  const [compareMode, setCompareMode] = useState(false);
   const [compareIds, setCompareIds] = useState([]);
   const [showCompareModal, setShowCompareModal] = useState(false);
   const [deliveryAddress, setDeliveryAddress] = useState(() => localStorage.getItem('dr_agri_delivery_address') || '');
@@ -752,6 +753,20 @@ const Marketplace = () => {
                   <option key={c} value={c}>{c}</option>
                 ))}
               </select>
+              <button
+                type="button"
+                onClick={() => {
+                  setCompareMode((m) => !m);
+                  if (compareMode) setCompareIds([]);
+                }}
+                className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border transition cursor-pointer ${
+                  compareMode
+                    ? 'bg-[#096B50] text-white border-[#096B50]'
+                    : 'bg-white text-gray-700 border-gray-200 hover:border-[#096B50]'
+                }`}
+              >
+                <Scale size={14} /> {compareMode ? 'Exit Compare' : 'Compare Products'}
+              </button>
               {compareIds.length >= 2 && (
                 <button
                   type="button"
@@ -843,7 +858,7 @@ const Marketplace = () => {
                     inWishlist={wishlist.includes(item.id)}
                     isCompared={compareIds.includes(item.id)}
                     onToggleWishlist={toggleWishlist}
-                    onToggleCompare={toggleCompare}
+                    onToggleCompare={compareMode || compareIds.length > 0 ? toggleCompare : undefined}
                     onAddToCart={(it) => handleAddToCart(it, 1)}
                     onQuickView={handleOpenProduct}
                   />
@@ -894,7 +909,7 @@ const Marketplace = () => {
                     inWishlist={wishlist.includes(item.id)}
                     isCompared={compareIds.includes(item.id)}
                     onToggleWishlist={toggleWishlist}
-                    onToggleCompare={toggleCompare}
+                    onToggleCompare={compareMode || compareIds.length > 0 ? toggleCompare : undefined}
                     onAddToCart={(it) => handleAddToCart(it, 1)}
                     onQuickView={handleOpenProduct}
                   />
@@ -941,7 +956,7 @@ const Marketplace = () => {
                     inWishlist={wishlist.includes(rv.id)}
                     isCompared={compareIds.includes(rv.id)}
                     onToggleWishlist={toggleWishlist}
-                    onToggleCompare={toggleCompare}
+                    onToggleCompare={compareMode || compareIds.length > 0 ? toggleCompare : undefined}
                     onAddToCart={(it) => handleAddToCart(it, 1)}
                     onQuickView={handleOpenProduct}
                   />

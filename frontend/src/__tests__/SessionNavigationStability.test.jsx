@@ -172,8 +172,12 @@ describe('Session Initialization & Navigation Stability (No Repeated Verifying S
     await clickNavAndAssertNoSessionReset('a[href="/crops"]');
     await clickNavAndAssertNoSessionReset('a[href="/dashboard"]'); // Weather view
     await clickNavAndAssertNoSessionReset('a[href="/marketplace"]');
-    await clickNavAndAssertNoSessionReset('a[href="/finance"]');
-    await clickNavAndAssertNoSessionReset('a[href="/settings"]'); // Profile/Settings
+    await clickNavAndAssertNoSessionReset('a[href="/consult"]');
+    // Open Header Account Menu to navigate to Profile / Settings
+    const accountBtn = container.querySelector('button[aria-label="Account menu"]');
+    expect(accountBtn).toBeTruthy();
+    fireEvent.click(accountBtn);
+    await clickNavAndAssertNoSessionReset('a[href="/settings"]');
     await clickNavAndAssertNoSessionReset('a[href="/dashboard"]');
 
     // Critical check: Navigating through 7 screens triggered ZERO additional /auth/me calls!

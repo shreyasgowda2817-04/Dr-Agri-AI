@@ -3,7 +3,7 @@ import { useState, useEffect, lazy, Suspense } from 'react';
 import ConfirmModal from '../components/ui/ConfirmModal';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import {Leaf, Plus, Trash2, Edit3, CalendarDays, X, Sprout, Camera, TrendingUp, QrCode, Printer, MapPin, CheckSquare} from 'lucide-react';
+import {Leaf, Plus, Trash2, Edit3, CalendarDays, X, Sprout, Camera, TrendingUp, QrCode, Printer, MapPin, CheckSquare, PieChart} from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import api from '../services/api';
 import { toast } from 'react-toastify';
@@ -12,6 +12,7 @@ import PageTabBar from '../components/ui/PageTabBar';
 import Calendar from './Calendar';
 
 const FarmManager = lazy(() => import('./FarmManager'));
+const Finance = lazy(() => import('./Finance'));
 
 const CROP_STAGES = ['Seedling', 'Vegetative', 'Flowering', 'Fruiting', 'Ripening', 'Harvest', 'Post-Harvest'];
 
@@ -42,7 +43,7 @@ const CropManager = () => {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const farmIdFilter = searchParams.get('farm_id');
-  const validCropTabs = ['crops', 'plots', 'tasks'];
+  const validCropTabs = ['crops', 'plots', 'tasks', 'finance'];
   const requestedTab = searchParams.get('tab');
   const normalizedRequested = requestedTab === 'calendar' ? 'tasks' : requestedTab;
   const activeTab = validCropTabs.includes(normalizedRequested) ? normalizedRequested : 'crops';
@@ -273,6 +274,7 @@ const CropManager = () => {
           { id: 'crops', label: t('my_crops', 'Registered Crops'), icon: Sprout, count: crops.length },
           { id: 'plots', label: t('farm_plots', 'Farm Plots'), icon: MapPin, count: farms.length },
           { id: 'tasks', label: t('daily_tasks', 'Daily Tasks'), icon: CheckSquare },
+          { id: 'finance', label: t('farm_finance', 'Farm Finance'), icon: PieChart },
         ]}
         activeTab={activeTab}
         onChange={setActiveTab}
@@ -284,6 +286,10 @@ const CropManager = () => {
         </Suspense>
       ) : activeTab === 'tasks' ? (
         <Calendar farmIdFilter={filterFarm} embedded viewMode="tasks" />
+      ) : activeTab === 'finance' ? (
+        <Suspense fallback={<div className="py-12 text-center text-sm font-medium text-gray-500">Loading farm finance ledger...</div>}>
+          <Finance embedded />
+        </Suspense>
       ) : (
         <>
           {/* Filter Bar */}

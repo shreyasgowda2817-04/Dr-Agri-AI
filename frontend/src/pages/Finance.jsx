@@ -9,11 +9,13 @@ import { toast } from 'react-toastify';
 import useQueryTab from '../hooks/useQueryTab';
 import PageTabBar from '../components/ui/PageTabBar';
 
-const Finance = () => {
+const Finance = ({ embedded = false }) => {
   const { t } = useTranslation();
 
   const [activeTab, setActiveTab] = useQueryTab(['overview', 'income', 'expenses', 'reports'], 'overview');
   const [summary, setSummary] = useState(null);
+  const [duplicates, setDuplicates] = useState([]);
+  const [resolvingDupId, setResolvingDupId] = useState(null);
   const [farms, setFarms] = useState([]);
   const [crops, setCrops] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -51,20 +53,40 @@ const Finance = () => {
       if (filterFarmId) params.farm_id = filterFarmId;
       if (filterSeason) params.season = filterSeason;
       if (filterFy) params.fy = filterFy;
-      const [sumRes, farmsRes, cropsRes] = await Promise.all([
+      const [sumRes, farmsRes, cropsRes, dupRes] = await Promise.all([
         api.get('/finance/summary', { params }),
         api.get('/farms').catch(() => ({ data: [] })),
         api.get('/crops').catch(() => ({ data: [] })),
+        api.get('/finance/duplicates').catch(() => ({ data: { duplicate_groups: [] } })),
       ]);
       setSummary(sumRes.data);
       if (Array.isArray(farmsRes.data)) setFarms(farmsRes.data);
       if (Array.isArray(cropsRes.data)) setCrops(cropsRes.data);
+      setDuplicates(Array.isArray(dupRes?.data?.duplicate_groups) ? dupRes.data.duplicate_groups : []);
     } catch (error) {
       console.error('Error fetching finance summary', error);
     } finally {
       setLoading(false);
     }
   }, [filterFarmId, filterSeason, filterFy]);
+
+  const handleResolveDuplicate = async (group, action, targetEntryId) => {
+    setResolvingDupId(group.group_key);
+    try {
+      await api.post('/finance/duplicates/resolve', {
+        entry_type: group.entry_type,
+        action,
+        entry_id: targetEntryId,
+        entry_ids: group.entries.map((e) => e.id),
+      });
+      toast.success(action === 'delete_duplicate' ? 'Duplicate entry removed.' : 'Entries marked as confirmed.');
+      fetchSummary();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Could not resolve duplicate entry.');
+    } finally {
+      setResolvingDupId(null);
+    }
+  };
 
   useEffect(() => {
     fetchSummary();
@@ -455,17 +477,60 @@ const Finance = () => {
     );
   });
 
-  // Transform data for beautiful area chart
-  const profitData = [
-    { name: 'Jan', Profit: 0 },
-    { name: 'Feb', Profit: summary?.net_profit > 1000 ? summary.net_profit * 0.2 : 0 },
-    { name: 'Mar', Profit: summary?.net_profit > 1000 ? summary.net_profit * 0.5 : 0 },
-    { name: 'Apr', Profit: summary?.net_profit > 1000 ? summary.net_profit * 0.8 : summary?.net_profit || 0 },
-    { name: 'May', Profit: summary?.net_profit || 0 }
-  ];
+  const profitData = Array.isArray(summary?.monthly_breakdown)
+    ? summary.monthly_breakdown.map((m) => ({
+        name: m.month || 'N/A',
+        Profit: Number(m.net_profit ?? 0),
+      }))
+    : [];
 
   return (
-    <div className="w-full max-w-7xl mx-auto pb-8 sm:pb-12 overflow-hidden">
+    <div className={embedded ? 'w-full pb-6 overflow-hidden' : 'w-full max-w-7xl mx-auto pb-8 sm:pb-12 overflow-hidden'}>
+
+      {/* Duplicate Entry Review Banner (Farmer-Confirmed Resolution Only) */}
+      {duplicates.length > 0 && (
+        <div className="mb-5 p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-bold text-amber-900 dark:text-amber-200">
+              {duplicates.length} Possible Duplicate Ledger Group(s) Found
+            </p>
+            <span className="text-xs text-amber-800 dark:text-amber-300">Review before removing — nothing is deleted automatically.</span>
+          </div>
+          <div className="space-y-2">
+            {duplicates.slice(0, 3).map((grp) => {
+              const duplicateCandidate = grp.entries[grp.entries.length - 1];
+              return (
+                <div key={grp.group_key} className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white dark:bg-gray-900 border border-amber-200/70 dark:border-amber-800/50 text-xs">
+                  <div>
+                    <span className="font-bold text-gray-900 dark:text-white">
+                      {grp.entries.length}x {grp.entry_type} · {grp.entries[0]?.category} · ₹{grp.amount}
+                    </span>
+                    <span className="text-gray-500 ml-2">Date: {grp.date}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={resolvingDupId === grp.group_key}
+                      onClick={() => handleResolveDuplicate(grp, 'keep_both', duplicateCandidate?.id)}
+                      className="px-2.5 py-1 rounded-lg border border-gray-200 dark:border-gray-700 font-bold text-gray-700 dark:text-gray-200 cursor-pointer"
+                    >
+                      Keep Both
+                    </button>
+                    <button
+                      type="button"
+                      disabled={resolvingDupId === grp.group_key}
+                      onClick={() => handleResolveDuplicate(grp, 'delete_duplicate', duplicateCandidate?.id)}
+                      className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold cursor-pointer"
+                    >
+                      Remove Duplicate
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-6 gap-4">
@@ -613,6 +678,11 @@ const Finance = () => {
       {activeTab === 'overview' && (
       <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 md:p-8 shadow-sm border border-gray-100 dark:border-gray-800 mb-8">
         <h2 className="text-xl font-black text-gray-900 dark:text-white mb-6">{t("profitability_trend")}</h2>
+        {profitData.length === 0 ? (
+          <div className="h-48 flex items-center justify-center text-sm text-gray-500 dark:text-gray-400 border border-dashed border-gray-200 dark:border-gray-800 rounded-2xl">
+            Add income and expense entries to build your monthly profitability timeline.
+          </div>
+        ) : (
         <div className="h-72 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={profitData}>
@@ -633,6 +703,7 @@ const Finance = () => {
             </AreaChart>
           </ResponsiveContainer>
         </div>
+        )}
       </div>
       )}
 

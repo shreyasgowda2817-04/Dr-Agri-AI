@@ -146,7 +146,7 @@ const SETTINGS_SECTIONS = [
 const FAQS = [
   {
     q: 'How accurate is the Dr Agri AI crop disease diagnosis?',
-    a: 'Dr Agri AI utilizes computer vision models trained on over 500,000 certified agricultural pathology images, achieving 98.4% diagnostic accuracy across 45+ crop species.'
+    a: 'Dr Agri AI combines leaf classification with structured vision diagnostics to identify likely crop issues and clearly flags low-confidence or blurry images so you can retake a photo or consult a verified agronomist.'
   },
   {
     q: 'What do I get with the Ad-Free Pro plan?',
@@ -264,9 +264,25 @@ const Settings = () => {
         api.get('/payments/orders').catch(() => ({ data: [] }))
       ]);
       if (subRes?.data) setSub(subRes.data);
-      if (plansRes?.data) setSubPlans(plansRes.data);
-      if (histRes?.data) setSubHistory(histRes.data);
-      if (ordersRes?.data) setOrders(ordersRes.data);
+      if (plansRes?.data) setSubPlans(Array.isArray(plansRes.data) ? plansRes.data : []);
+      if (histRes?.data) {
+        setSubHistory(
+          Array.isArray(histRes.data)
+            ? histRes.data
+            : Array.isArray(histRes.data?.history)
+              ? histRes.data.history
+              : []
+        );
+      }
+      if (ordersRes?.data) {
+        setOrders(
+          Array.isArray(ordersRes.data)
+            ? ordersRes.data
+            : Array.isArray(ordersRes.data?.orders)
+              ? ordersRes.data.orders
+              : []
+        );
+      }
     } catch (err) {
       console.error('Failed to load subscription details:', err);
     } finally {
@@ -1177,17 +1193,21 @@ const Settings = () => {
                       </div>
                     </div>
 
-                    {/* Cancellation option if active */}
-                    {isPremiumUser && sub?.status !== 'cancelled' && (
-                      <div className="mt-5 pt-4 border-t border-gray-100 dark:border-gray-700/60 flex justify-end">
-                        <button
-                          onClick={() => setShowCancelModal(true)}
-                          className="text-xs text-rose-600 hover:text-rose-700 font-semibold underline transition"
-                        >
-                          Cancel Auto-Renewal
-                        </button>
-                      </div>
-                    )}
+                    {/* Cancellation option strictly for active recurring auto-renew plans */}
+                    {isPremiumUser &&
+                      !sub?.is_lifetime &&
+                      Boolean(sub?.end_date) &&
+                      Boolean(sub?.auto_renew) &&
+                      sub?.status !== 'cancelled' && (
+                        <div className="mt-5 pt-4 border-t border-gray-100 dark:border-gray-700/60 flex justify-end">
+                          <button
+                            onClick={() => setShowCancelModal(true)}
+                            className="text-xs text-rose-600 hover:text-rose-700 font-semibold underline transition cursor-pointer"
+                          >
+                            Cancel Auto-Renewal
+                          </button>
+                        </div>
+                      )}
                   </div>
 
                   {/* Upgrade Plans (Shown when not premium) */}
@@ -1301,70 +1321,93 @@ const Settings = () => {
                     </div>
                   )}
 
-                  {/* Payment History & Invoices */}
-                  <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-sm overflow-hidden">
-                    <div className="p-5 sm:p-6 border-b border-gray-100 dark:border-gray-700 flex justify-between items-center bg-gray-50/50 dark:bg-gray-800/50">
-                      <h3 className="font-bold text-gray-900 dark:text-white">Payment & Billing History</h3>
-                    </div>
-                    <div className="divide-y divide-gray-100 dark:divide-gray-700">
-                      {subHistory.length === 0 && orders.length === 0 ? (
-                        <div className="p-8 text-center text-gray-500 dark:text-gray-400 font-medium text-sm">
-                          No transactions recorded yet.
+                  {/* Subscription Payment History (separated from physical Marketplace orders) */}
+                  {(() => {
+                    const subscriptionOrders = orders.filter(
+                      (o) =>
+                        String(o?.order_type || '').toLowerCase() === 'subscription' ||
+                        (Array.isArray(o?.items) &&
+                          o.items.length > 0 &&
+                          o.items.every((it) => String(it?.id || '').startsWith('sub_')))
+                    );
+                    const shopOrdersCount = Math.max(0, orders.length - subscriptionOrders.length);
+                    return (
+                      <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-sm overflow-hidden">
+                        <div className="p-5 sm:p-6 border-b border-gray-100 dark:border-gray-700 flex flex-wrap justify-between items-center gap-2 bg-gray-50/50 dark:bg-gray-800/50">
+                          <div>
+                            <h3 className="font-bold text-gray-900 dark:text-white">Subscription Billing History</h3>
+                            <p className="text-xs text-gray-500 dark:text-gray-400">
+                              Membership renewals & plan invoices only
+                            </p>
+                          </div>
+                          <Link
+                            to="/marketplace/orders"
+                            className="text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline"
+                          >
+                            Marketplace Orders{shopOrdersCount > 0 ? ` (${shopOrdersCount})` : ''} →
+                          </Link>
                         </div>
-                      ) : (
-                        <>
-                          {subHistory.map((item) => (
-                            <div key={item.id || item.payment_id} className="p-4 sm:p-6 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700/50 transition">
-                              <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-                                <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                                  <Crown size={18} />
-                                </div>
-                                <div className="min-w-0">
-                                  <p className="font-bold text-gray-900 dark:text-white text-sm truncate">
-                                    ₹{item.amount?.toFixed(2)}
-                                    <span className="text-xs ml-2 bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-full font-bold">
-                                      {item.status || 'Verified'}
-                                    </span>
-                                  </p>
-                                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate">
-                                    {item.plan_name || 'Dr Agri Premium'} · {item.created_at ? new Date(item.created_at).toLocaleDateString() : 'Recent'}
-                                  </p>
-                                </div>
-                              </div>
+                        <div className="divide-y divide-gray-100 dark:divide-gray-700">
+                          {subHistory.length === 0 && subscriptionOrders.length === 0 ? (
+                            <div className="p-8 text-center text-gray-500 dark:text-gray-400 font-medium text-sm">
+                              No subscription payments recorded yet.
                             </div>
-                          ))}
+                          ) : (
+                            <>
+                              {subHistory.map((item) => (
+                                <div key={item.id || item.payment_id} className="p-4 sm:p-6 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700/50 transition">
+                                  <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                                    <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                                      <Crown size={18} />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p className="font-bold text-gray-900 dark:text-white text-sm truncate">
+                                        ₹{item.amount?.toFixed(2)}
+                                        <span className="text-xs ml-2 bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-full font-bold">
+                                          {item.status || 'Verified'}
+                                        </span>
+                                      </p>
+                                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate">
+                                        {item.plan_name || 'Dr Agri Premium'} · {item.created_at ? new Date(item.created_at).toLocaleDateString() : 'Recent'}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
 
-                          {orders.map((inv) => (
-                            <div key={inv.id} className="p-4 sm:p-6 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700/50 transition">
-                              <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-                                <div className="w-10 h-10 rounded-xl bg-gray-100 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 shrink-0">
-                                  <FileText size={18} />
+                              {subscriptionOrders.map((inv) => (
+                                <div key={inv.id} className="p-4 sm:p-6 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700/50 transition">
+                                  <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                                    <div className="w-10 h-10 rounded-xl bg-gray-100 dark:bg-gray-700 flex items-center justify-center text-gray-500 dark:text-gray-400 shrink-0">
+                                      <FileText size={18} />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p className="font-bold text-gray-900 dark:text-white text-sm truncate">
+                                        ₹{inv.total_amount?.toFixed(2)}
+                                        <span className="text-xs ml-2 bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 px-2 py-0.5 rounded-full font-bold">
+                                          {inv.status}
+                                        </span>
+                                      </p>
+                                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate">
+                                        Subscription Invoice · {new Date(inv.created_at).toLocaleDateString()} · {inv.order_ref}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <button
+                                    onClick={() => handleDownloadInvoice(inv.order_ref)}
+                                    className="p-2 text-gray-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 rounded-lg transition shrink-0 ml-2"
+                                    title="Download PDF Invoice"
+                                  >
+                                    <Download size={18} />
+                                  </button>
                                 </div>
-                                <div className="min-w-0">
-                                  <p className="font-bold text-gray-900 dark:text-white text-sm truncate">
-                                    ₹{inv.total_amount?.toFixed(2)}
-                                    <span className="text-xs ml-2 bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 px-2 py-0.5 rounded-full font-bold">
-                                      {inv.status}
-                                    </span>
-                                  </p>
-                                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate">
-                                    Order · {new Date(inv.created_at).toLocaleDateString()} · {inv.order_ref}
-                                  </p>
-                                </div>
-                              </div>
-                              <button
-                                onClick={() => handleDownloadInvoice(inv.order_ref)}
-                                className="p-2 text-gray-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 rounded-lg transition shrink-0 ml-2"
-                                title="Download PDF Invoice"
-                              >
-                                <Download size={18} />
-                              </button>
-                            </div>
-                          ))}
-                        </>
-                      )}
-                    </div>
-                  </div>
+                              ))}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </>
               )}
 
@@ -1468,6 +1511,13 @@ const Settings = () => {
                     <span className={`font-bold text-sm ${appearance === 'system' ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-700 dark:text-gray-300'}`}>System Default</span>
                   </button>
                 </div>
+              </div>
+
+              {/* Dashboard Widgets Visibility */}
+              <div className="bg-white dark:bg-gray-800 rounded-2xl p-5 sm:p-7 border border-gray-100 dark:border-gray-700 shadow-sm">
+                <h2 className="text-lg sm:text-xl font-bold text-gray-900 dark:text-white mb-2">Home Dashboard Widgets</h2>
+                <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">Choose which telemetry cards appear on your Home screen.</p>
+                <DashboardWidgetPrefsEditor />
               </div>
 
               {/* Language Selector */}
@@ -1703,5 +1753,59 @@ const ToggleRow = ({ icon, title, desc, checked, onChange }) => (
     </label>
   </div>
 );
+
+const DASHBOARD_WIDGET_LABELS = [
+  { key: 'intelligence', label: "Today's Farm Advice" },
+  { key: 'kpis', label: 'KPI Summary Cards' },
+  { key: 'health_chart', label: 'Crop Health & Trend Chart' },
+  { key: 'tasks_crops', label: 'Upcoming Tasks & My Crops' },
+  { key: 'reports_experts', label: 'Recent Scans & Experts' },
+  { key: 'weather', label: 'Weather & Spray Advisory' },
+  { key: 'alerts_schemes', label: 'Smart Alerts & Govt Schemes' },
+];
+
+const DashboardWidgetPrefsEditor = () => {
+  const [prefs, setPrefs] = useState(() => {
+    try {
+      const saved = localStorage.getItem('dr_agri_dashboard_widgets');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const handleToggle = (key) => {
+    const isEnabled = prefs[key] !== false;
+    const next = { ...prefs, [key]: !isEnabled };
+    setPrefs(next);
+    try {
+      localStorage.setItem('dr_agri_dashboard_widgets', JSON.stringify(next));
+    } catch {}
+    toast.success('Dashboard widget preference saved');
+  };
+
+  return (
+    <div className="flex flex-wrap gap-2">
+      {DASHBOARD_WIDGET_LABELS.map((w) => {
+        const active = prefs[w.key] !== false;
+        return (
+          <button
+            key={w.key}
+            type="button"
+            onClick={() => handleToggle(w.key)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+              active
+                ? 'bg-emerald-600 text-white border-emerald-600'
+                : 'bg-gray-50 dark:bg-gray-700 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-600'
+            }`}
+          >
+            {active ? '✓ ' : '+ '}
+            {w.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+};
 
 export default Settings;

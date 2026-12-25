@@ -1193,10 +1193,16 @@ async def act_on_return(
             ret_updates["replacement_order_ref"] = rep_ref
             await db["delivery_returns"].update_one({"id": return_id}, {"$set": ret_updates})
     if act == "refund":
+        if str((order or {}).get("status") or "").lower() == "refunded" or str((order or {}).get("payment_status") or "").lower() == "refunded":
+            raise HTTPException(status_code=400, detail="Order has already been refunded.")
+        total_paid = round(float((order or {}).get("total_amount") or 0.0), 2)
+        already_refunded = round(float((order or {}).get("refunded_amount") or 0.0), 2)
+        refund_amt = round(max(0.0, total_paid - already_refunded), 2)
+        if refund_amt <= 0:
+            raise HTTPException(status_code=400, detail="Refundable balance is zero; duplicate refund blocked.")
         ord_updates["payment_status"] = "refund_pending"
         ord_updates["status"] = "refund_pending"
         rzp_pay_id = (order or {}).get("razorpay_payment_id")
-        refund_amt = round(float((order or {}).get("total_amount") or 0.0), 2)
         if rzp_pay_id and str((order or {}).get("payment_method") or "").lower() != "cod" and refund_amt > 0:
             from app.core.config import settings as app_settings
             if app_settings.RAZORPAY_KEY_ID and app_settings.RAZORPAY_KEY_SECRET:
@@ -1207,6 +1213,7 @@ async def act_on_return(
                     ord_updates["razorpay_refund_id"] = rzp_refund.get("id")
                     ord_updates["payment_status"] = "refunded"
                     ord_updates["status"] = "refunded"
+                    ord_updates["refunded_amount"] = round(already_refunded + refund_amt, 2)
                 except Exception as exc:
                     ord_updates["refund_error"] = str(exc)
     if act == "mark_received" and (ret_updates.get("restocked_at") or ret_updates.get("replacement_order_ref")):

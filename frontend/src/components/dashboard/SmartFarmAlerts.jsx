@@ -20,16 +20,33 @@ const SmartFarmAlerts = () => {
           api.get('/calendar/tasks').catch(() => ({ data: [] })),
         ]);
         const list = Array.isArray(notifRes?.data) ? notifRes.data : [];
-        const actionable = list.filter((n) => !n.is_resolved && !n.is_read);
-        setAlerts(actionable);
-
-        const todayStart = new Date();
-        todayStart.setHours(0, 0, 0, 0);
         const rawTasks = Array.isArray(tasksRes?.data) ? tasksRes.data : [];
-        const overdue = rawTasks.filter(
-          (tk) => !tk.is_completed && tk.scheduled_date && new Date(tk.scheduled_date) < todayStart
-        );
+
+        const istKey = (d) =>
+          new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
+        const todayIst = istKey(new Date());
+        const overdue = rawTasks.filter((tk) => {
+          if (tk.is_completed) return false;
+          if (tk.due_bucket) return tk.due_bucket === 'overdue';
+          if (!tk.scheduled_date) return false;
+          const dt = new Date(tk.scheduled_date);
+          return !Number.isNaN(dt.getTime()) && istKey(dt) < todayIst;
+        });
         setOverdueTasks(overdue);
+
+        const overdueIds = new Set(overdue.map((tk) => String(tk.id || tk._id)));
+        const actionable = list.filter((n) => {
+          if (n.is_resolved || n.is_read) return false;
+          if (
+            n.entity_type === 'crop_task' &&
+            n.title_key === 'task.due.title' &&
+            overdueIds.has(String(n.entity_id))
+          ) {
+            return false;
+          }
+          return true;
+        });
+        setAlerts(actionable);
       } catch (err) {
         console.error("Failed to fetch smart alerts:", err);
       } finally {

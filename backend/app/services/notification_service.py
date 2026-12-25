@@ -129,6 +129,16 @@ NOTIFICATION_TEMPLATES: Dict[str, Dict[str, str]] = {
         "kn": "{title} ಇಂದು ಪೂರ್ಣಗೊಳಿಸಬೇಕಿದೆ. ನನ್ನ ಬೆಳೆಗಳು ವಿಭಾಗದಲ್ಲಿ ಗುರುತಿಸಿ.",
         "hi": "{title} आज पूरा करना है। मेरी फसलें में जाकर इसे पूर्ण चिह्नित करें।",
     },
+    "task.overdue.title": {
+        "en": "Overdue Task: {task_type}",
+        "kn": "ಬಾಕಿ ಇರುವ ಕಾರ್ಯ: {task_type}",
+        "hi": "विलंबित कार्य: {task_type}",
+    },
+    "task.overdue.body": {
+        "en": "{title} is overdue. Open My Crops to reschedule or complete it.",
+        "kn": "{title} ಬಾಕಿ ಉಳಿದಿದೆ. ನನ್ನ ಬೆಳೆಗಳು ವಿಭಾಗದಲ್ಲಿ ನವೀಕರಿಸಿ.",
+        "hi": "{title} समय से पीछे है। मेरी फसलें में जाकर इसे अपडेट करें।",
+    },
     # AI Scan
     "scan.completed.title": {
         "en": "AI Scan Complete: {disease}",
@@ -963,27 +973,57 @@ async def run_scheduled_notifications(db, now_utc: Optional[datetime] = None) ->
         "summaries": 0,
     }
 
-    # 1. Daily crop task reminders (due today/overdue in user timezone)
+    # 1. Daily crop task reminders (IST-aligned overdue vs due-today without conflicting alerts)
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    now_ist = now_dt.astimezone(ist_tz)
+    today_start_utc = now_ist.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    today_end_utc = today_start_utc + timedelta(days=1)
+
     tasks = await db["crop_tasks"].find({"is_completed": False}).to_list(length=300)
     for task in tasks:
         uid = str(task.get("user_id") or "")
         if not uid:
             continue
         sched = _ensure_utc(task.get("scheduled_date"))
-        if not sched or sched > now_dt + timedelta(hours=2):
+        if not sched or sched >= today_end_utc:
             continue
         tid = str(task.get("id") or task.get("_id"))
-        dedup = f"task_due:{tid}"
+        is_overdue = sched < today_start_utc
+        if is_overdue:
+            # Resolve any stale "due today" alert once a task enters overdue status
+            try:
+                await db["notifications"].update_many(
+                    {
+                        "user_id": uid,
+                        "entity_id": tid,
+                        "entity_type": "crop_task",
+                        "title_key": "task.due.title",
+                        "is_resolved": {"$ne": True},
+                    },
+                    {"$set": {"is_read": True, "is_resolved": True, "resolved_at": now_dt}},
+                )
+            except Exception:
+                pass
+            dedup = f"task_overdue:{tid}"
+            t_key = "task.overdue.title"
+            b_key = "task.overdue.body"
+            prio = "high"
+        else:
+            dedup = f"task_due:{tid}"
+            t_key = "task.due.title"
+            b_key = "task.due.body"
+            prio = "normal"
+
         if not await _claim_scheduled_job(db, f"{uid}:{dedup}"):
             continue
         res = await send_notification(
             db,
             uid,
             category="crop",
-            title_key="task.due.title",
-            body_key="task.due.body",
+            title_key=t_key,
+            body_key=b_key,
             params={"task_type": task.get("task_type") or "Farm Task", "title": task.get("title") or "Pending Task"},
-            priority="normal",
+            priority=prio,
             entity_id=tid,
             entity_type="crop_task",
             action_url="/crops?tab=tasks",

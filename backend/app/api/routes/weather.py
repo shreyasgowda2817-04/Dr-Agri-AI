@@ -349,14 +349,28 @@ def compute_agricultural_summary(weather_data: Dict[str, Any]) -> Dict[str, Any]
     else:
         fungal_risk = "low"
 
+    computed_at = datetime.now(timezone.utc).isoformat()
+    if best_spray_window:
+        spray_advisory = (
+            f"Best spray window today: {best_spray_window} (low wind & dry foliage). "
+            "Verify pesticide/fertilizer label instructions before spraying."
+        )
+    else:
+        spray_advisory = (
+            "Spray conditions are unfavorable in the current forecast window due to rain, high wind, or heat stress."
+        )
+
     return {
         "spray_safe_now": spray_safe_now,
         "best_spray_window": best_spray_window,
+        "spray_advisory": spray_advisory,
         "irrigation_need": irrigation_need,
         "fungal_risk": fungal_risk,
         "heat_stress": temp >= 35,
         "high_wind": wind > 15,
         "uv_max": uv_max,
+        "computed_at": computed_at,
+        "product_label_limitation": "Weather window guidance only; confirm drift, nozzle, and pre-harvest interval rules on the product label.",
     }
 
 

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from app.api.dependencies import get_current_user
 from app.core.config import settings
 from app.core.database import get_mongo_db
+from app.services.health_score import compute_farm_health_score, compute_group_health_score
 
 router = APIRouter()
 
@@ -52,62 +53,18 @@ async def get_farmer_health_score(
     B2B Endpoint: Returns the calculated Farm Health Score for a given farmer.
     Used by banks for loan approvals and insurance companies for underwriting.
     """
-    # 1. Base Score
-    base_score = 700
-    score = base_score
-    details = []
-
-    # 2. Check Farm Registration
     farms = await db["farm_plots"].find({"user_id": farmer_id}).to_list(length=100)
-    if not farms:
-        score -= 100
-        details.append("No farm plots registered (-100)")
-    else:
-        score += 50
-        details.append("Farm plots registered (+50)")
-        
-        # Check if they logged soil type and water source
-        good_data = any(f.get("soil_type") and f.get("water_source") for f in farms)
-        if good_data:
-            score += 30
-            details.append("Detailed farm telemetry (+30)")
-
-    # 3. Check Crop Logs
     crops = await db["crops"].find({"user_id": farmer_id}).to_list(length=100)
-    if crops:
-        score += 50
-        details.append("Active crop cycle tracking (+50)")
-    else:
-        score -= 50
-        details.append("No active crops logged (-50)")
-
-    # 4. Check Disease Reports (MongoDB)
-    disease_count = await db["disease_reports"].count_documents({"user_id": farmer_id})
-    if disease_count > 5:
-        penalty = min((disease_count - 5) * 10, 150) # Max 150 point penalty
-        score -= penalty
-        details.append(f"High frequency of disease scans: {disease_count} scans (-{penalty})")
-    elif disease_count > 0:
-        score += 20
-        details.append("Proactive disease monitoring (+20)")
-
-    # Ensure score stays within 0-1000
-    score = max(0, min(1000, score))
-    
-    # Determine risk tier
-    if score >= 750:
-        risk_tier = "Low Risk (Prime)"
-    elif score >= 600:
-        risk_tier = "Medium Risk (Standard)"
-    else:
-        risk_tier = "High Risk (Subprime)"
+    hs = await compute_farm_health_score(db, farmer_id, farms=farms, crops=crops, include_telemetry_bonus=True)
 
     return {
         "farmer_id": farmer_id,
         "requested_by": partner_name,
-        "health_score": score,
-        "risk_tier": risk_tier,
-        "factors": details
+        "health_score": hs["score"],
+        "risk_tier": hs["risk_tier"],
+        "factors": hs["factors"],
+        "cohort_scope": hs["cohort_scope"],
+        "sample_count": hs["sample_count"],
     }
 
 class B2BInquiryRequest(BaseModel):
@@ -142,12 +99,13 @@ async def get_b2b_partners(db=Depends(get_mongo_db)):
             farm_count = await db["farm_plots"].count_documents({"user_id": {"$in": farmer_ids}})
             reports = await db["disease_reports"].find({"user_id": {"$in": farmer_ids}}).to_list(length=500)
 
-            score = 700 + (50 if farm_count > 0 else -100) + (50 if crops else -50)
-            if len(reports) > 5:
-                score -= min((len(reports) - 5) * 10, 150)
-            elif len(reports) > 0:
-                score += 20
-            avg_score = round(max(0, min(1000, score)) / 10)
+            hs = compute_group_health_score(
+                farm_count=farm_count,
+                crops=crops,
+                reports=reports,
+                include_telemetry_bonus=False,
+            )
+            avg_score = round(hs["score"] / 10)
 
             crop_names = sorted({str(c.get("crop_name") or "Unknown") for c in crops if c.get("crop_name")})
             for c_name in crop_names[:6]:

@@ -56,7 +56,7 @@ If crop identification is uncertain: "status": "uncertain_crop".
 ============================================================
 Only diagnose a disease when sufficient visual evidence exists.
 Return: Disease name, Disease type, Confidence, Diagnosis status, Visible symptoms, Possible alternative diagnoses, Causal organism when reliably known.
-Use: "Confirmed", "Likely", "Possible", "Uncertain".
+Use: "Confirmed", "Probable", "Possible", "Uncertain".
 Do NOT show a disease as confirmed when the evidence is uncertain.
 
 ============================================================
@@ -157,7 +157,7 @@ You MUST return ONLY valid JSON matching this exact structure. ALWAYS identify t
     "disease_type": "Bacterial / Fungal / Viral / Pest / Nutritional",
     "disease_category": "bacterial",
     "confidence": 88.0,
-    "status": "Likely",
+    "status": "Confirmed",
     "severity": "High",
     "affected_area_percentage": 18.0,
     "causal_organism": "Pathogen scientific name if known",

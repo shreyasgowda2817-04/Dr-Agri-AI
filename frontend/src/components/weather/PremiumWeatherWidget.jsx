@@ -116,9 +116,23 @@ const PremiumWeatherWidget = ({
   const windSpeed = Number(current.wind_speed_10m || 0);
   const uvMax = daily.uv_index_max?.[0] ?? weather.agricultural_summary?.uv_max;
 
+  const hasHourlyForecast = Array.isArray(hourly?.time) && hourly.time.length > 0;
+  const computedSprayWindow = weather.is_stale
+    ? null
+    : computeSprayWindowFromHourly(hourly, temp, windSpeed) ||
+      (!rainExpected && windSpeed <= 15 && temp <= 35 ? weather.agricultural_summary?.best_spray_window : null) ||
+      null;
+
   let irrigationNeed = t('adv_irrig_moderate', 'Moderate');
-  let farmAdvisory = t('adv_spray_clear', 'Spray window is clear in early morning or late afternoon.');
   let riskLevel = t('adv_risk_low', 'Low');
+  let farmAdvisory = computedSprayWindow
+    ? t('adv_spray_window_match', {
+        defaultValue: 'Best spray window today: {{window}} (low wind and dry foliage). Confirm product label directions.',
+        window: computedSprayWindow,
+      })
+    : weather.is_stale
+      ? t('adv_spray_stale', 'Forecast cache is stale — refresh weather data before planning foliar sprays.')
+      : t('adv_spray_caution', 'Conditions are unfavorable or hourly forecast is unavailable — avoid spraying right now.');
 
   if (rainExpected) {
     irrigationNeed = t('adv_irrig_low', 'Low (Pause Irrigation)');
@@ -140,13 +154,20 @@ const PremiumWeatherWidget = ({
     }
   }
 
-  const sprayWindowLabel =
-    computeSprayWindowFromHourly(hourly, temp, windSpeed) ||
-    weather.agricultural_summary?.best_spray_window ||
-    (rainExpected || windSpeed > 15 ? null : '6 AM – 9 AM');
+  const sprayWindowLabel = rainExpected || windSpeed > 15 ? null : computedSprayWindow;
+  const sprayUnavailableReason = !sprayWindowLabel
+    ? weather.is_stale
+      ? t('weather_spray_unavailable_stale', 'Unavailable (stale cache)')
+      : !hasHourlyForecast && !weather.agricultural_summary?.best_spray_window
+        ? t('weather_spray_unavailable_forecast', 'Forecast unavailable')
+        : t('weather_avoid_spray', 'Avoid spraying today')
+    : null;
 
-  if (weather.agricultural_summary?.spray_safe_now === false && farmAdvisory === t('adv_spray_clear', 'Spray window is clear in early morning or late afternoon.')) {
-    farmAdvisory = t('adv_spray_caution', 'Conditions are suboptimal for foliar spraying — check wind & rain before applying inputs.');
+  if (weather.agricultural_summary?.spray_safe_now === false && sprayWindowLabel) {
+    farmAdvisory = t('adv_spray_window_caution', {
+      defaultValue: 'Current conditions require caution; use {{window}} only if wind/rain remain calm and confirm label.',
+      window: sprayWindowLabel,
+    });
   }
 
   // Next 10 hourly slots
@@ -402,7 +423,7 @@ const PremiumWeatherWidget = ({
             <div className="text-xs font-bold text-[#096B50] dark:text-emerald-400 uppercase tracking-wider mb-1">{t("weather_spray_window", "Spray Window")}</div>
             <div className="flex items-center gap-1.5 font-semibold text-gray-900 dark:text-white text-sm sm:text-base">
               <Wind size={14} className="text-[#096B50] dark:text-[#D3F881] shrink-0" />
-              <span>{sprayWindowLabel || t('weather_avoid_spray', 'Avoid spraying today')}</span>
+              <span>{sprayWindowLabel || sprayUnavailableReason}</span>
             </div>
           </div>
           <div>
@@ -422,6 +443,10 @@ const PremiumWeatherWidget = ({
             <div className="font-medium text-gray-800 dark:text-gray-200 text-sm sm:text-base">{farmAdvisory}</div>
           </div>
         </div>
+        <p className="relative z-10 mt-3 text-[11px] text-gray-600 dark:text-gray-400">
+          {weather.agricultural_summary?.product_label_limitation ||
+            t('weather_spray_limitation', 'Weather guidance only — verify wind speed, nozzle drift, and pre-harvest interval on the product label.')}
+        </p>
       </div>
     </div>
   );

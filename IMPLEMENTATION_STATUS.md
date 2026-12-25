@@ -48,3 +48,21 @@ Audit Date: Audited and updated continuously across Phases 01–13
 - **Phase 3 — 5-Step Checkout, My Orders, Reviews & Tracking**: Complete. Added multi-step `/marketplace/checkout` (Address CRUD/GPS, Shipping method, Razorpay/COD with failure recovery, Review, Idempotent Place Order), upgraded `OrderSuccess`, and added `/marketplace/orders` with search, status tabs, authenticated GST PDF downloads, Buy Again, Cancel, Return/Replacement requests, and review helpful/abuse actions.
 - **Phase 4 — Multi-Vendor Seller Portal & Admin Marketplace Governance**: Complete. Created `/api/v1/seller/*` router, `SELLER` role across backend/frontend RBAC, `SellerLayout` + `SellerPortal` (KYC onboarding, pending moderation catalog, stock sync, packing transitions, return QC, payouts ledger, review replies), Admin return restocking/replacement/Razorpay refund support, and `AdminMarketplaceGovModule` (Sellers KYC, Product Moderation, Coupons CRUD, Review Moderation, Seller Payouts).
 - **Phase 5 — Multilingual EN/KN/HI Polish, Build & Final Verification**: Complete. Replaced `"Use Code Agri10"` marketing placeholder with factual `"Verified Agri Suppliers"` + `/seller` CTA, added EN/KN/HI translations in `i18n.js` and `notification_service.py`, verified full pytest/vitest suites, lint, and production Vite bundle.
+
+
+---
+
+## Requirements V2 Production Readiness & UX Overhaul (25 December 2026)
+
+- **Backend Data Accuracy & Safety (`P0`)**:
+  - Replaced legacy `-150` disease scan-frequency penalty across `/health-score`, `/finance/dossier`, and `/b2b/*` with `health_score.py` bounded 20-scan active disease evaluation (zero penalty for healthy monitoring scans).
+  - Normalized legacy `"Likely"` labels on historical reports (`_normalize_report_for_display`) + updated `dr_agri_prompt.txt`; added share-consent burst rate limit (429 after 10/min) and `DELETE /reports/{id}/share` revocation endpoint.
+  - Unified `calendar.py` and `notification_service.py` on `Asia/Kolkata` day boundaries for mutually exclusive `overdue` / `today` / `upcoming` task buckets, automatically resolving stale `"Due Today"` alerts when overdue.
+  - Added cohesive `spray_advisory`, `computed_at`, and `product_label_limitation` in `weather.py`; enforced strict same-day IST check (`dt_date >= today_ist`) for `"live"` mandi status in `forecasting.py`.
+  - Converted `finance.py` totals to exact integer minor-unit paise math, added `GET /finance/duplicates` & `POST /finance/duplicates/resolve`, and capped cumulative refunds in `admin.py` & `delivery_admin.py`.
+- **Farmer-First UX, Billing & Navigation Consolidation (`P0/P1`)**:
+  - Fixed `Settings.jsx` Lifetime Pro `"Cancel Auto-Renewal"` display bug, guarded non-array billing payloads, and separated Marketplace Orders into a dedicated link out of Subscription Billing History.
+  - Scaled `CommodityPrices.jsx` top KPI summary cards (`highest_price`, `average_modal_price`, `lowest_price`) & CSV exports cleanly when toggling `₹ / kg`, and removed stale fallback spray windows in `PremiumWeatherWidget.jsx`.
+  - Consolidated Farmer navigation (`navigationConfig.js`, `Sidebar.jsx`, `DashboardLayout.jsx`) to 7 destinations (`Home`, `Scan Crop`, `My Farm`, `Market Prices`, `Shop`, `Help`, `More`), embedded `Finance` under `My Farm` (`/crops?tab=finance`) and `Agronomy` under `Help` (`/consult?tab=ai`), unified `Account Menu` in the top navbar, removed authenticated marketing footer, moved widget customization into `Settings -> Preferences`, made catalog Compare opt-in, isolated Buy Now checkout, hid Chatbot on `/marketplace/checkout`, and added `ActionPrimitives.jsx`.
+- **Operational / External Backlog**:
+  - Mandatory Admin credential rotation, TOTP/MFA enrollment, live Razorpay webhook staging smoke test, and human farmer field usability pilot remain external operational milestones outside code repository scope.

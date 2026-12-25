@@ -692,8 +692,13 @@ const CommodityPrices = () => {
 
   const handleExportCsv = () => {
     if (!filteredRates.length) return;
+    const isKg = priceUnit === 'kg';
+    const factor = isKg ? 0.01 : 1;
+    const unitLabel = isKg ? 'kg' : 'Quintal';
     const headers = ['State', 'District', 'Market', 'Commodity', 'Variety', 'Grade', 'Min Price', 'Max Price', 'Modal Price', 'Net Return', 'Change %', 'Unit', 'Date', 'Status'];
-    const costVal = Math.max(0, Number(transportCost) || 0);
+    const rawCost = Math.max(0, Number(transportCost) || 0);
+    const unitCost = isKg ? rawCost / 100 : rawCost;
+    const fmt = (val) => (isKg ? Number(val * factor).toFixed(2) : Math.round(Number(val || 0)));
     const lines = [
       headers.join(','),
       ...filteredRates.map((r) =>
@@ -704,12 +709,12 @@ const CommodityPrices = () => {
           r.commodity,
           r.variety || 'FAQ',
           r.grade || 'FAQ',
-          r.min_price,
-          r.max_price,
-          r.modal_price,
-          Math.max(0, (r.modal_price || 0) - costVal),
+          fmt(r.min_price),
+          fmt(r.max_price),
+          fmt(r.modal_price),
+          isKg ? Math.max(0, Number(r.modal_price || 0) * factor - unitCost).toFixed(2) : Math.max(0, Math.round((r.modal_price || 0) - unitCost)),
           r.change_pct ?? '',
-          r.unit,
+          unitLabel,
           r.date,
           r.price_status === 'live' ? 'Live Today' : 'Recorded',
         ]
@@ -761,7 +766,7 @@ const CommodityPrices = () => {
               <span>
                 {isLiveFeedActive
                   ? t('market_status_live', 'Live Today')
-                  : t('market_status_recorded', 'Recorded')}
+                  : `${t('market_status_recorded', 'Recorded')}${ratesSummary.latest_date ? ` • ${ratesSummary.latest_date}` : ''}`}
               </span>
             </div>
           )}
@@ -1082,27 +1087,43 @@ const CommodityPrices = () => {
               <div className="bg-white dark:bg-[#13261F] p-4 rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F]">
                 <p className="text-xs font-bold text-gray-500 dark:text-gray-400">{t('market_highest_kpi', 'Highest Price Mandi')}</p>
                 <p className="text-2xl font-black text-[#047857] dark:text-[#D3F881] mt-1">
-                  {ratesSummary.highest_price ? `₹${ratesSummary.highest_price}` : '—'}
+                  {ratesSummary.highest_price
+                    ? priceUnit === 'kg'
+                      ? `₹${(Number(ratesSummary.highest_price) / 100).toFixed(2)}/kg`
+                      : `₹${ratesSummary.highest_price}`
+                    : '—'}
                 </p>
-                <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5 truncate">{ratesSummary.highest_market || '—'}</p>
+                <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5 truncate">
+                  {ratesSummary.highest_market || '—'} • {priceUnit === 'kg' ? 'per kg' : 'per Quintal'}
+                </p>
               </div>
 
               <div className="bg-white dark:bg-[#13261F] p-4 rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F]">
                 <p className="text-xs font-bold text-gray-500 dark:text-gray-400">{t('market_average_kpi', 'State Average Rate')}</p>
                 <p className="text-2xl font-black text-gray-900 dark:text-white mt-1">
-                  {ratesSummary.average_modal_price ? `₹${ratesSummary.average_modal_price}` : '—'}
+                  {ratesSummary.average_modal_price
+                    ? priceUnit === 'kg'
+                      ? `₹${(Number(ratesSummary.average_modal_price) / 100).toFixed(2)}/kg`
+                      : `₹${ratesSummary.average_modal_price}`
+                    : '—'}
                 </p>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                  {crop || t('market_all_option', 'All Commodities')} • {state || 'India'}
+                  {crop || t('market_all_option', 'All Commodities')} • {state || 'India'} ({priceUnit === 'kg' ? 'per kg' : 'per Qtl'})
                 </p>
               </div>
 
               <div className="bg-white dark:bg-[#13261F] p-4 rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F]">
                 <p className="text-xs font-bold text-gray-500 dark:text-gray-400">{t('market_lowest_kpi', 'Lowest Price Mandi')}</p>
                 <p className="text-2xl font-black text-gray-900 dark:text-white mt-1">
-                  {ratesSummary.lowest_price ? `₹${ratesSummary.lowest_price}` : '—'}
+                  {ratesSummary.lowest_price
+                    ? priceUnit === 'kg'
+                      ? `₹${(Number(ratesSummary.lowest_price) / 100).toFixed(2)}/kg`
+                      : `₹${ratesSummary.lowest_price}`
+                    : '—'}
                 </p>
-                <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5 truncate">{ratesSummary.lowest_market || '—'}</p>
+                <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5 truncate">
+                  {ratesSummary.lowest_market || '—'} • {priceUnit === 'kg' ? 'per kg' : 'per Quintal'}
+                </p>
               </div>
 
               <div className="bg-white dark:bg-[#13261F] p-4 rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F]">

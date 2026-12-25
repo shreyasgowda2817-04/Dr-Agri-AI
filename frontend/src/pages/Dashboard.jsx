@@ -7,7 +7,7 @@ import {
   Activity, IndianRupee, Target, Bell, ArrowRight,
   Zap, AlertTriangle, ShieldCheck, HeartPulse, CheckCircle,
   Sun, CloudSun, Cloud, CloudLightning, Snowflake, CloudFog, CloudDrizzle, CloudRain,
-  MapPin, CloudOff, Sparkles, SlidersHorizontal, Sprout, CalendarDays, Video, TrendingUp, History,
+  MapPin, CloudOff, Sparkles, Sprout, CalendarDays, Video, TrendingUp, History,
   Search, RefreshCw
 } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -27,16 +27,6 @@ const DEFAULT_WIDGET_PREFS = {
   alerts_schemes: true,
 };
 
-const WIDGET_LABELS = [
-  { key: 'intelligence', label: "Today's Farm Advice" },
-  { key: 'kpis', label: 'KPI Summary Cards' },
-  { key: 'health_chart', label: 'Crop Health & Trend Chart' },
-  { key: 'tasks_crops', label: 'Upcoming Tasks & My Crops' },
-  { key: 'reports_experts', label: 'Recent Scans & Experts' },
-  { key: 'weather', label: 'Weather & Spray Advisory' },
-  { key: 'alerts_schemes', label: 'Smart Alerts & Govt Schemes' },
-];
-
 const Dashboard = () => {
   const { t } = useTranslation();
   const { user } = useSelector((state) => state.auth);
@@ -54,9 +44,8 @@ const Dashboard = () => {
   const farms = Array.isArray(farmsData) ? farmsData : [];
   const crops = Array.isArray(cropsData) ? cropsData : [];
 
-  // Widget customization
-  const [showCustomize, setShowCustomize] = useState(false);
-  const [widgetPrefs, setWidgetPrefs] = useState(() => {
+  // Widget preferences (configured in Settings -> Preferences)
+  const [widgetPrefs] = useState(() => {
     try {
       const saved = localStorage.getItem('dr_agri_dashboard_widgets');
       return saved ? { ...DEFAULT_WIDGET_PREFS, ...JSON.parse(saved) } : DEFAULT_WIDGET_PREFS;
@@ -64,18 +53,6 @@ const Dashboard = () => {
       return DEFAULT_WIDGET_PREFS;
     }
   });
-
-  const toggleWidgetPref = (key) => {
-    setWidgetPrefs((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
-      try {
-        localStorage.setItem('dr_agri_dashboard_widgets', JSON.stringify(next));
-      } catch {
-        // ignore storage failure
-      }
-      return next;
-    });
-  };
 
   // Weather & Telemetry State
   const [searchParams] = useSearchParams();
@@ -323,12 +300,22 @@ const Dashboard = () => {
     };
   }, [history, chartRange, healthScore?.score]);
 
+  const istDayKey = (d) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
+  const todayIstKey = istDayKey(new Date());
+
   const pendingTasks = tasks.filter((tk) => !tk.is_completed).slice(0, 4);
-  const overdueTasksCount = useMemo(() => {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    return tasks.filter((tk) => !tk.is_completed && tk.scheduled_date && new Date(tk.scheduled_date) < todayStart).length;
-  }, [tasks]);
+  const overdueTasksCount = useMemo(
+    () =>
+      tasks.filter((tk) => {
+        if (tk.is_completed) return false;
+        if (tk.due_bucket) return tk.due_bucket === 'overdue';
+        if (!tk.scheduled_date) return false;
+        const dt = new Date(tk.scheduled_date);
+        return !Number.isNaN(dt.getTime()) && istDayKey(dt) < todayIstKey;
+      }).length,
+    [tasks, todayIstKey]
+  );
   const totalOpenTasksCount = useMemo(() => tasks.filter((tk) => !tk.is_completed).length, [tasks]);
   const actionableAttentionCount = diseasesFound + overdueTasksCount + unreadNotifications;
 
@@ -451,13 +438,6 @@ const Dashboard = () => {
           </div>
 
           <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setShowCustomize((s) => !s)}
-              className="bg-black/40 hover:bg-black/60 text-white px-4 py-2.5 rounded-xl text-sm font-semibold border border-white/20 backdrop-blur-sm flex items-center gap-2 transition"
-            >
-              <SlidersHorizontal size={15} /> Customize
-            </button>
             <Link to="/scan" className="bg-[#096B50] hover:bg-[#103D32] text-white px-5 py-2.5 rounded-xl text-sm font-bold transition flex items-center gap-2 shadow-lg border border-[#D3F881]/40">
               <Zap size={16} />{t("new_ai_scan")}
             </Link>
@@ -471,50 +451,6 @@ const Dashboard = () => {
           </div>
         </div>
       </div>
-
-      {/* Mobile Customize Trigger */}
-      <div className="flex md:hidden justify-end">
-        <button
-          type="button"
-          onClick={() => setShowCustomize((s) => !s)}
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#096B50] dark:text-[#D3F881] bg-white dark:bg-[#13261F] border border-gray-200 dark:border-[#1E3B2F] px-3 py-1.5 rounded-xl shadow-xs"
-        >
-          <SlidersHorizontal size={13} /> Customize Widgets
-        </button>
-      </div>
-
-      {/* Widget Customizer Drawer */}
-      {showCustomize && (
-        <div className="bg-white dark:bg-[#13261F] border border-[#096B50]/30 rounded-2xl p-4 shadow-sm">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-extrabold text-[#103D32] dark:text-white">Show or Hide Dashboard Widgets</h3>
-            <button
-              type="button"
-              onClick={() => setShowCustomize(false)}
-              className="text-xs font-bold text-[#096B50] dark:text-[#D3F881]"
-            >
-              Done
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {WIDGET_LABELS.map((w) => (
-              <button
-                key={w.key}
-                type="button"
-                onClick={() => toggleWidgetPref(w.key)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
-                  widgetPrefs[w.key]
-                    ? 'bg-[#096B50] text-white border-[#096B50]'
-                    : 'bg-[#F7F9F4] dark:bg-[#0D1A15] text-gray-600 dark:text-gray-300 border-gray-200 dark:border-[#1E3B2F]'
-                }`}
-              >
-                {widgetPrefs[w.key] ? '✓ ' : '+ '}
-                {w.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Proactive Copilot Insight */}
       {widgetPrefs.intelligence && (
@@ -717,12 +653,11 @@ const Dashboard = () => {
               <div className="space-y-2.5">
                 {pendingTasks.map((task) => {
                   const schedDt = task.scheduled_date ? new Date(task.scheduled_date) : null;
-                  const todayStart = new Date();
-                  todayStart.setHours(0, 0, 0, 0);
-                  const todayEnd = new Date(todayStart);
-                  todayEnd.setDate(todayEnd.getDate() + 1);
-                  const isOverdue = schedDt && schedDt < todayStart;
-                  const isToday = schedDt && schedDt >= todayStart && schedDt < todayEnd;
+                  const schedKey = schedDt && !Number.isNaN(schedDt.getTime()) ? istDayKey(schedDt) : null;
+                  const isOverdue = task.due_bucket
+                    ? task.due_bucket === 'overdue'
+                    : Boolean(schedKey && schedKey < todayIstKey);
+                  const isToday = !isOverdue && (task.due_bucket ? task.due_bucket === 'today' : schedKey === todayIstKey);
                   return (
                     <div key={task.id} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#F7F9F4] dark:bg-[#0D1A15] border border-gray-200/70 dark:border-[#1E3B2F]">
                       <div className="min-w-0">

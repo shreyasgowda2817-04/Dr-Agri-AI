@@ -70,6 +70,17 @@ def _normalize_report_for_display(report: dict) -> dict:
             out["confidence_score"] = None
             out["is_uncertain"] = True
 
+    # Normalize legacy vague "Likely" severity/status labels on historical scans (AI-01)
+    raw_sev = str(out.get("severity") or "").strip()
+    if raw_sev.lower() in {"likely", "likely infected", "likely_infected"}:
+        out["severity"] = "Indeterminate" if out.get("is_uncertain") else "Medium"
+
+    for status_field in ("diagnostic_status", "diagnosis_status"):
+        st_val = str(out.get(status_field) or "").strip()
+        if st_val.lower() in {"likely", "likely infected"}:
+            conf_val = out.get("confidence_score")
+            out[status_field] = "preliminary" if (isinstance(conf_val, (int, float)) and conf_val >= 60 and not out.get("is_uncertain")) else "uncertain"
+
     return out
 
 
@@ -282,6 +293,9 @@ async def get_report_by_id(
     return DiseaseReportResponse(**_normalize_report_for_display(report))
 
 
+_SHARE_RATE_WINDOW: dict[str, list[float]] = {}
+
+
 @router.post("/{report_id}/share")
 async def update_report_share_consent(
     report_id: str,
@@ -290,11 +304,20 @@ async def update_report_share_consent(
     db = Depends(get_mongo_db)
 ):
     """Explicit farmer consent toggle for creating or revoking a public report share link."""
+    import time
+    uid = str(current_user.id)
+    now_ts = time.time()
+    recent = [ts for ts in _SHARE_RATE_WINDOW.get(uid, []) if now_ts - ts < 60.0]
+    if len(recent) >= 10:
+        raise HTTPException(status_code=429, detail="Too many share updates. Please wait a minute and retry.")
+    recent.append(now_ts)
+    _SHARE_RATE_WINDOW[uid] = recent
+
     try:
         obj_id = ObjectId(report_id)
-        filter_query = {"_id": obj_id, "user_id": str(current_user.id)}
+        filter_query = {"_id": obj_id, "user_id": uid}
     except InvalidId:
-        filter_query = {"id": report_id, "user_id": str(current_user.id)}
+        filter_query = {"id": report_id, "user_id": uid}
 
     report = await db["disease_reports"].find_one(filter_query)
     if not report:
@@ -308,7 +331,7 @@ async def update_report_share_consent(
 
     audit_entry = {
         "action": "share_enabled" if payload.is_public else "share_revoked",
-        "actor_id": str(current_user.id),
+        "actor_id": uid,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "include_location": bool(payload.include_location),
         "expires_at": expires_at.isoformat() if expires_at else None,
@@ -324,6 +347,7 @@ async def update_report_share_consent(
                 "share_token": share_token,
                 "shared_at": datetime.now(timezone.utc) if payload.is_public else None,
                 "share_expires_at": expires_at,
+                "revoked_at": None if payload.is_public else datetime.now(timezone.utc),
             },
             "$push": {"access_audit_log": audit_entry},
         }
@@ -334,6 +358,45 @@ async def update_report_share_consent(
         "include_location": bool(payload.include_location),
         "share_expires_at": expires_at.isoformat() if expires_at else None,
     }
+
+
+@router.delete("/{report_id}/share")
+async def revoke_report_share_consent(
+    report_id: str,
+    current_user: UserResponse = Depends(get_current_user),
+    db = Depends(get_mongo_db),
+):
+    """Immediately revoke a shared public report link."""
+    uid = str(current_user.id)
+    try:
+        filter_query = {"_id": ObjectId(report_id), "user_id": uid}
+    except InvalidId:
+        filter_query = {"id": report_id, "user_id": uid}
+
+    report = await db["disease_reports"].find_one(filter_query)
+    if not report:
+        raise HTTPException(status_code=404, detail="Report not found or access denied.")
+
+    now_dt = datetime.now(timezone.utc)
+    await db["disease_reports"].update_one(
+        filter_query,
+        {
+            "$set": {
+                "is_public": False,
+                "share_consent": False,
+                "share_expires_at": now_dt,
+                "revoked_at": now_dt,
+            },
+            "$push": {
+                "access_audit_log": {
+                    "action": "share_revoked",
+                    "actor_id": uid,
+                    "timestamp": now_dt.isoformat(),
+                }
+            },
+        },
+    )
+    return {"is_public": False, "revoked": True, "revoked_at": now_dt.isoformat()}
 
 
 @router.get("/{report_id}/previous", response_model=Optional[DiseaseReportResponse])

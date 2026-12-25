@@ -60,3 +60,15 @@
    - `admin.py` initially targeted `product_reviews` instead of `reviews` / `review_reports` used by `marketplace.py`. Aligned `admin.py` to query and update `db["reviews"]` with `moderation_status` and recalculate product ratings.
    - `seller.py` excluded only order `status` (`cancelled`/`refunded`) when computing `gross_sales`, omitting `delivery_status == "Returned"`. Aligned both `seller.py` and `admin.py` to exclude returned orders and unify `amount` / `amount_inr` fields.
 6. **Hardcoded `"Use Code Agri10"` Banner Copy**: Replaced with factual `"Verified Agri Suppliers"` copy and `/seller` link in `Marketplace.jsx`.
+
+
+---
+
+## Requirements V2 P0/P1 Defects Resolved (25 December 2026)
+
+1. **`AI-03` (-150 Scan Frequency Penalty)**: `farms.py`, `finance.py`, and `b2b.py` deducted up to 150 points once `disease_reports` count exceeded 5 regardless of healthy results. Replaced with centralized `compute_farm_health_score` evaluating bounded last-20 active confirmed disease findings only.
+2. **`DATA-01` (Spray Window Contradiction & Stale Fallback)**: `PremiumWeatherWidget.jsx` rendered `'early morning or late afternoon'` alongside `'6 AM – 9 AM'` and fell back to `'6 AM – 9 AM'` on stale/missing forecasts. Synchronized both strings to computed windows and suppressed unverified fallback windows when stale/unavailable.
+3. **`DATA-02` (₹/kg Top KPI Scaling & `'Live Today'` Date Drift)**: `CommodityPrices.jsx` divided row cards by 100 in `kg` mode while keeping unscaled quintal figures (`₹74000`) on top KPI cards, and `forecasting.py` allowed `today_ist - 1 day` to report `"live"`. Applied scaling uniformly across KPI cards + CSV export and restricted `"live"` strictly to `dt_date >= today_ist`.
+4. **`BILL-01` (Lifetime Cancel Auto-Renewal & Runtime Array Crash)**: `Settings.jsx` showed `"Cancel Auto-Renewal"` on Lifetime Pro plans (`!sub?.end_date`), mixed physical marketplace orders into Subscription Billing History, and crashed (`subHistory.map is not a function`) when API returned `{ history: [] }`. Restricted cancellation button to active recurring auto-renew plans, separated shop orders link, and normalized response arrays safely.
+5. **`FARM-01` & `FIN-01` (IST Task Boundaries & Float Math)**: Unified `calendar.py` & `notification_service.py` on `Asia/Kolkata` midnights, resolved superseded `"Due Today"` alerts when overdue, converted `finance.py` aggregation to integer paise math, replaced synthetic `profitData` curve with `monthly_breakdown`, and added duplicate review endpoints (`GET /finance/duplicates`, `POST /finance/duplicates/resolve`).
+6. **`UX-01`–`UX-06` & `OPS-01`/`OPS-04` (Navigation Bloat, Unscoped Orders & Refund Cap)**: Simplified farmer nav to 7 destinations with unified Account Menu, removed marketing footer inside authenticated layout, made Marketplace Compare opt-in, isolated Buy Now checkout, added Admin order scope filter (`Physical Dispatch` vs `Subscriptions`), and blocked duplicate/over-refunds.

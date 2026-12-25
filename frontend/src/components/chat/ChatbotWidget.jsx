@@ -69,7 +69,9 @@ const ChatbotWidget = () => {
   const isHiddenWorkspace =
     location.pathname.startsWith("/agronomy") ||
     location.pathname.startsWith("/admin") ||
-    location.pathname.startsWith("/deliveries");
+    location.pathname.startsWith("/deliveries") ||
+    location.pathname.startsWith("/marketplace/checkout") ||
+    location.pathname.startsWith("/onboarding");
 
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState(() => {

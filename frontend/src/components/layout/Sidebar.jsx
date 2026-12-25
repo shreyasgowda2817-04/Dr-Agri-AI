@@ -1,8 +1,7 @@
 import { useEffect } from 'react';
-import { useSelector, useDispatch } from 'react-redux';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useSelector } from 'react-redux';
+import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { logoutUser } from '../../store/slices/authSlice';
 import { LogoIcon } from '../common/AppLogo';
 import {
   ADMIN_ROLES,
@@ -11,8 +10,6 @@ import {
   normalizeUserRole
 } from '../../config/navigationConfig';
 import {
-  Settings,
-  LogOut,
   X,
   ShieldCheck
 } from 'lucide-react';
@@ -20,9 +17,6 @@ import {
 const Sidebar = ({ isOpen, setIsOpen }) => {
   const { t } = useTranslation();
   const location = useLocation();
-  
-  const dispatch = useDispatch();
-  const navigate = useNavigate();
   const { user } = useSelector((state) => state.auth);
 
   // Close drawer on Escape key
@@ -54,15 +48,6 @@ const Sidebar = ({ isOpen, setIsOpen }) => {
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
       setIsOpen(false);
     }
-  };
-
-  const handleLogout = async (e) => {
-    e.preventDefault();
-    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-      setIsOpen(false);
-    }
-    await dispatch(logoutUser());
-    navigate('/login');
   };
 
   const visibleNavItems = filterNavItemsByRole(user);
@@ -141,51 +126,25 @@ const Sidebar = ({ isOpen, setIsOpen }) => {
           })}
         </nav>
 
-        <div className="p-3 sm:p-4 border-t border-gray-100 dark:border-gray-700 space-y-1">
-          {user && ADMIN_ROLES.includes(normalizeUserRole(user.role)) && (
-            <Link 
-              to="/admin/overview" 
+        {user && ADMIN_ROLES.includes(normalizeUserRole(user.role)) && (
+          <div className="p-3 sm:p-4 border-t border-gray-100 dark:border-gray-700">
+            <Link
+              to="/admin/overview"
               onClick={handleNavClick}
               title={!isOpen ? "Admin Panel" : ""}
               className={`flex items-center space-x-3 py-3 rounded-xl font-medium transition-all duration-200 ${
                 isOpen ? 'px-3 sm:px-4' : 'px-3 sm:px-4 lg:justify-center lg:px-0'
               } ${
-                location.pathname.startsWith('/admin') 
-                  ? 'bg-purple-100 dark:bg-purple-900/30 text-purple-900 dark:text-purple-300' 
+                location.pathname.startsWith('/admin')
+                  ? 'bg-purple-100 dark:bg-purple-900/30 text-purple-900 dark:text-purple-300'
                   : 'text-purple-600 dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-900/20 hover:text-purple-900 dark:hover:text-purple-300'
               }`}
             >
               <ShieldCheck size={20} className="text-purple-500 flex-shrink-0" />
               <span className={`${!isOpen ? 'lg:hidden' : ''} truncate`}>{t('admin_panel')}</span>
             </Link>
-          )}
-          <Link 
-            to="/settings" 
-            onClick={handleNavClick}
-            title={!isOpen ? "Settings" : ""}
-            className={`flex items-center space-x-3 py-3 rounded-xl font-medium transition-all duration-200 ${
-              isOpen ? 'px-3 sm:px-4' : 'px-3 sm:px-4 lg:justify-center lg:px-0'
-            } ${
-              location.pathname === '/settings' 
-                ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white' 
-                : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-white'
-            }`}
-          >
-            <Settings size={20} className="text-gray-400 flex-shrink-0" />
-            <span className={`${!isOpen ? 'lg:hidden' : ''} truncate`}>{t('settings')}</span>
-          </Link>
-          <button 
-            type="button"
-            onClick={handleLogout}
-            title={!isOpen ? "Logout" : ""}
-            className={`w-full flex items-center space-x-3 py-3 rounded-xl font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-all duration-200 ${
-              isOpen ? 'px-3 sm:px-4' : 'px-3 sm:px-4 lg:justify-center lg:px-0'
-            }`}
-          >
-            <LogOut size={20} className="flex-shrink-0" />
-            <span className={`${!isOpen ? 'lg:hidden' : ''} truncate`}>{t('logout')}</span>
-          </button>
-        </div>
+          </div>
+        )}
 
       </aside>
     </>

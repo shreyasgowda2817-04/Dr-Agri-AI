@@ -1421,7 +1421,7 @@ class MarketForecastingService:
                 live_api_configured
                 and not is_demo
                 and dt_date is not None
-                and dt_date >= (today_ist - timedelta(days=1))
+                and dt_date >= today_ist
             )
             if is_recent_live:
                 any_live_recent = True

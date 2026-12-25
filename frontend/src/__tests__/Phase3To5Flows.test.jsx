@@ -16,6 +16,7 @@ import AnalysisCard from '../components/scan/AnalysisCard';
 import RecommendedProducts from '../components/scan/RecommendedProducts';
 import PublicReport from '../pages/PublicReport';
 import Dashboard from '../pages/Dashboard';
+import Settings from '../pages/Settings';
 import {
   enqueueOfflineScan,
   getQueuedScans,
@@ -202,7 +203,7 @@ describe('Phase 3-5 Core Flows', () => {
     });
 
     const store = makeStore({ id: 'f1', name: 'Kavitha Rao', role: 'FARMER', location: 'Mandya' });
-    render(
+    const { unmount } = render(
       <Provider store={store}>
         <MemoryRouter>
           <Dashboard />
@@ -213,11 +214,20 @@ describe('Phase 3-5 Core Flows', () => {
     await waitFor(() => {
       expect(screen.getByText('830')).toBeTruthy();
     });
+    // Dashboard header no longer cluttered with Customize button
+    expect(screen.queryByText(/Customize Widgets/i)).toBeNull();
+    unmount();
 
-    const customBtns = screen.getAllByText(/Customize/i);
-    fireEvent.click(customBtns[0]);
-    const kpiToggle = screen.getByText(/KPI Summary Cards/i);
-    fireEvent.click(kpiToggle);
+    // Widget preferences are persisted cleanly under Settings -> Preferences
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/settings?tab=preferences']}>
+          <Settings />
+        </MemoryRouter>
+      </Provider>
+    );
+    const kpiToggles = await screen.findAllByText(/KPI Summary Cards/i);
+    fireEvent.click(kpiToggles[0]);
 
     const savedPrefs = JSON.parse(localStorage.getItem('dr_agri_dashboard_widgets') || '{}');
     expect(savedPrefs.kpis).toBe(false);

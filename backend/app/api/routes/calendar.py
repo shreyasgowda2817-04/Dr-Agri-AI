@@ -33,6 +33,7 @@ class CropTaskResponse(BaseModel):
     reason: Optional[str] = None
     priority: str = "normal"
     recurrence: str = "none"
+    due_bucket: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -46,6 +47,7 @@ class CropTaskCreate(BaseModel):
     scheduled_date: Optional[datetime] = None
     priority: str = "normal"
     recurrence: str = "none"
+    due_bucket: Optional[str] = None
 
 
 class CropTaskUpdate(BaseModel):
@@ -96,9 +98,12 @@ async def get_tasks(
     except Exception:
         pass
 
-    now_utc = datetime.now(timezone.utc)
-    today_start = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
-    today_end = today_start + timedelta(days=1)
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    now_ist = datetime.now(ist_tz)
+    today_start_ist = now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
+    today_end_ist = today_start_ist + timedelta(days=1)
+    today_start = today_start_ist.astimezone(timezone.utc)
+    today_end = today_end_ist.astimezone(timezone.utc)
 
     filtered = []
     for t in tasks:
@@ -107,17 +112,28 @@ async def get_tasks(
         t.setdefault("priority", "normal")
         t.setdefault("recurrence", "none")
 
-        if status_filter in ("overdue", "today"):
-            sched = t.get("scheduled_date")
-            if isinstance(sched, str):
+        sched = t.get("scheduled_date")
+        if isinstance(sched, str):
+            try:
                 sched = datetime.fromisoformat(sched.replace("Z", "+00:00"))
-            if sched:
-                if sched.tzinfo is None:
-                    sched = sched.replace(tzinfo=timezone.utc)
-                if status_filter == "overdue" and sched >= today_start:
-                    continue
-                if status_filter == "today" and not (today_start <= sched < today_end):
-                    continue
+            except ValueError:
+                sched = None
+        if sched and sched.tzinfo is None:
+            sched = sched.replace(tzinfo=timezone.utc)
+
+        if t.get("is_completed"):
+            t["due_bucket"] = "completed"
+        elif sched and sched < today_start:
+            t["due_bucket"] = "overdue"
+        elif sched and today_start <= sched < today_end:
+            t["due_bucket"] = "today"
+        else:
+            t["due_bucket"] = "upcoming"
+
+        if status_filter == "overdue" and t["due_bucket"] != "overdue":
+            continue
+        if status_filter == "today" and t["due_bucket"] != "today":
+            continue
         filtered.append(t)
 
     return filtered

@@ -80,3 +80,22 @@ Executed after final code edits on `SellerPortal.jsx`, `admin.py`, `seller.py`, 
 
 ### External Production Dependencies (Not Exercised Live Offline)
 - Live **MongoDB Atlas** persistence & **Razorpay** (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`), **Cloudinary** uploads (`CLOUDINARY_*`), and **Render/Vercel** deployment remain external production environment configurations (live network/payment transactions were intentionally not triggered).
+
+
+---
+
+## Requirements V2 Verification Report (25 December 2026)
+
+Executed strictly **after final source edits**:
+
+- **Backend Automated Suite (`cd backend && ./env/bin/python -m pytest -q`)**:
+  - **Result**: **149 passed, 0 failed** (`5.77s`, 4 dependency deprecation warnings).
+  - Newly added suite `backend/tests/test_requirements_v2_fixes.py` passed covering `AI-03`, `AI-01`, `AI-02`, `FARM-01`, `FIN-01`, `DATA-01`, `DATA-02`, `OPS-04`, and `ROLE-01`.
+- **Frontend Automated Suite (`cd frontend && npx vitest run --silent`)**:
+  - **Result**: **42 test files passed (42), 205 tests passed (205)** (`9.24s`).
+  - Newly added suite `frontend/src/__tests__/RequirementsV2Fixes.test.jsx` passed alongside aligned `BottomNav.test.jsx`, `SidebarNavigationAudit.test.jsx`, `SessionNavigationStability.test.jsx`, `Phase3To5Flows.test.jsx`, and `WeatherAndTasks.test.jsx`.
+- **Frontend Lint (`cd frontend && npm run lint`)**:
+  - **Result**: **0 errors** across codebase (`oxlint`); modified V2 files cleanly verified with 0 errors.
+- **Production Build & SEO Pre-render (`cd frontend && npm run build && rm -rf ../dist && cp -R dist ../dist`)**:
+  - **Result**: **`✓ built in 598ms`**, `[SEO AUDIT PASSED] Verified 77 pre-rendered pages, sitemap.xml, robots.txt, JSON-LD & 404.html`, synced to root `/dist`.
+- **Mock / Environment Boundaries**: Automated tests run against mocked MongoDB & Axios layers; live cloud integrations (`GEMINI_API_KEY`, `DATA_GOV_API_KEY`, `RAZORPAY_*`, `TWILIO_*`) and interactive field usability pilots were not executed offline.

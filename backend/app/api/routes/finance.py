@@ -226,22 +226,24 @@ async def get_finance_summary(
         base_query["date"] = dt_filter
 
     expenses = await db["expenses"].find(base_query).to_list(length=1000)
-    total_expenses = round(sum(float(exp.get("amount", 0) or 0) for exp in expenses), 2)
+    total_exp_paise = sum(int(round(float(exp.get("amount", 0) or 0) * 100)) for exp in expenses)
+    total_expenses = round(total_exp_paise / 100.0, 2)
 
-    expense_by_category: Dict[str, float] = {}
+    expense_by_category_paise: Dict[str, int] = {}
     for exp in expenses:
         cat = exp.get("category", "Unknown")
-        expense_by_category[cat] = expense_by_category.get(cat, 0.0) + float(exp.get("amount", 0) or 0)
-    chart_data = [{"name": k, "value": round(v, 2)} for k, v in expense_by_category.items()]
+        expense_by_category_paise[cat] = expense_by_category_paise.get(cat, 0) + int(round(float(exp.get("amount", 0) or 0) * 100))
+    chart_data = [{"name": k, "value": round(v / 100.0, 2)} for k, v in expense_by_category_paise.items()]
 
     rev_query = dict(base_query)
     if "crop_name" in rev_query:
         cn = rev_query.pop("crop_name")
         rev_query["$or"] = [{"crop_name": cn}, {"source": cn}]
     revenues = await db["revenues"].find(rev_query).to_list(length=1000)
-    total_revenue = round(sum(float(rev.get("amount", 0) or 0) for rev in revenues), 2)
+    total_rev_paise = sum(int(round(float(rev.get("amount", 0) or 0) * 100)) for rev in revenues)
+    total_revenue = round(total_rev_paise / 100.0, 2)
 
-    net_profit = round(total_revenue - total_expenses, 2)
+    net_profit = round((total_rev_paise - total_exp_paise) / 100.0, 2)
 
     farms = await db["farm_plots"].find({"user_id": user_id}).to_list(length=100)
     if isinstance(farm_id, str) and farm_id:
@@ -252,18 +254,19 @@ async def get_finance_summary(
     cost_per_acre = round(total_expenses / total_acres, 2) if total_acres > 0 else None
     roi_percent = round((net_profit / total_expenses) * 100, 1) if total_expenses > 0 else None
 
-    crop_totals: Dict[str, Dict[str, float]] = {}
-    monthly_totals: Dict[str, Dict[str, float]] = {}
+    crop_totals: Dict[str, Dict[str, int]] = {}
+    monthly_totals: Dict[str, Dict[str, int]] = {}
 
     transactions = []
     for exp in expenses:
-        amt = float(exp.get("amount", 0) or 0)
+        amt_paise = int(round(float(exp.get("amount", 0) or 0) * 100))
+        amt = round(amt_paise / 100.0, 2)
         dt = exp.get("date")
         dt_iso = dt.isoformat() if dt and hasattr(dt, "isoformat") else (str(dt) if dt else None)
         month_key = dt_iso[:7] if dt_iso and len(dt_iso) >= 7 else "Unknown"
         crop_key = exp.get("crop_name") or "General"
-        crop_totals.setdefault(crop_key, {"revenue": 0.0, "expenses": 0.0})["expenses"] += amt
-        monthly_totals.setdefault(month_key, {"revenue": 0.0, "expenses": 0.0})["expenses"] += amt
+        crop_totals.setdefault(crop_key, {"revenue": 0, "expenses": 0})["expenses"] += amt_paise
+        monthly_totals.setdefault(month_key, {"revenue": 0, "expenses": 0})["expenses"] += amt_paise
         transactions.append({
             "id": f"EXP-{exp.get('id')}",
             "type": "Expense",
@@ -277,13 +280,14 @@ async def get_finance_summary(
         })
 
     for rev in revenues:
-        amt = float(rev.get("amount", 0) or 0)
+        amt_paise = int(round(float(rev.get("amount", 0) or 0) * 100))
+        amt = round(amt_paise / 100.0, 2)
         dt = rev.get("date")
         dt_iso = dt.isoformat() if dt and hasattr(dt, "isoformat") else (str(dt) if dt else None)
         month_key = dt_iso[:7] if dt_iso and len(dt_iso) >= 7 else "Unknown"
         crop_key = rev.get("crop_name") or rev.get("source") or "General"
-        crop_totals.setdefault(crop_key, {"revenue": 0.0, "expenses": 0.0})["revenue"] += amt
-        monthly_totals.setdefault(month_key, {"revenue": 0.0, "expenses": 0.0})["revenue"] += amt
+        crop_totals.setdefault(crop_key, {"revenue": 0, "expenses": 0})["revenue"] += amt_paise
+        monthly_totals.setdefault(month_key, {"revenue": 0, "expenses": 0})["revenue"] += amt_paise
         transactions.append({
             "id": f"REV-{rev.get('id')}",
             "type": "Revenue",
@@ -301,18 +305,18 @@ async def get_finance_summary(
     by_crop = [
         {
             "crop_name": k,
-            "revenue": round(v["revenue"], 2),
-            "expenses": round(v["expenses"], 2),
-            "net_profit": round(v["revenue"] - v["expenses"], 2),
+            "revenue": round(v["revenue"] / 100.0, 2),
+            "expenses": round(v["expenses"] / 100.0, 2),
+            "net_profit": round((v["revenue"] - v["expenses"]) / 100.0, 2),
         }
         for k, v in crop_totals.items()
     ]
     monthly_breakdown = [
         {
             "month": k,
-            "revenue": round(v["revenue"], 2),
-            "expenses": round(v["expenses"], 2),
-            "net_profit": round(v["revenue"] - v["expenses"], 2),
+            "revenue": round(v["revenue"] / 100.0, 2),
+            "expenses": round(v["expenses"] / 100.0, 2),
+            "net_profit": round((v["revenue"] - v["expenses"]) / 100.0, 2),
         }
         for k, v in sorted(monthly_totals.items())
     ]
@@ -331,6 +335,109 @@ async def get_finance_summary(
         "expense_breakdown": chart_data,
         "transactions": transactions
     }
+
+
+def _ist_date_key(val: Any) -> str:
+    from datetime import timedelta
+
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    if isinstance(val, datetime):
+        dt = val if val.tzinfo else val.replace(tzinfo=timezone.utc)
+        return dt.astimezone(ist_tz).strftime("%Y-%m-%d")
+    raw = str(val or "")
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(ist_tz).strftime("%Y-%m-%d")
+    except Exception:
+        return raw[:10]
+
+
+@router.get("/duplicates")
+async def find_duplicate_transactions(
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Detect probable same-day duplicate ledger entries for farmer confirmation (never auto-deletes)."""
+    uid = str(current_user.id)
+    expenses = await db["expenses"].find({"user_id": uid}).to_list(length=1000)
+    revenues = await db["revenues"].find({"user_id": uid}).to_list(length=1000)
+
+    groups: Dict[tuple, List[Dict[str, Any]]] = {}
+    for row in expenses:
+        if row.get("duplicate_reviewed"):
+            continue
+        paise = int(round(float(row.get("amount") or 0) * 100))
+        key = ("Expense", str(row.get("category") or "").strip().lower(), paise, _ist_date_key(row.get("date")))
+        groups.setdefault(key, []).append({
+            "id": str(row.get("id")),
+            "type": "Expense",
+            "category": row.get("category"),
+            "crop_name": row.get("crop_name"),
+            "amount": round(paise / 100.0, 2),
+            "date": row.get("date").isoformat() if hasattr(row.get("date"), "isoformat") else str(row.get("date") or ""),
+            "description": row.get("description"),
+        })
+
+    for row in revenues:
+        if row.get("duplicate_reviewed"):
+            continue
+        paise = int(round(float(row.get("amount") or 0) * 100))
+        cat = str(row.get("crop_name") or row.get("source") or "").strip().lower()
+        key = ("Revenue", cat, paise, _ist_date_key(row.get("date")))
+        groups.setdefault(key, []).append({
+            "id": str(row.get("id")),
+            "type": "Revenue",
+            "category": row.get("crop_name") or row.get("source"),
+            "crop_name": row.get("crop_name") or row.get("source"),
+            "amount": round(paise / 100.0, 2),
+            "date": row.get("date").isoformat() if hasattr(row.get("date"), "isoformat") else str(row.get("date") or ""),
+            "description": row.get("description"),
+        })
+
+    duplicates = [
+        {"group_key": "|".join(map(str, k)), "entry_type": k[0], "date": k[3], "amount": round(k[2] / 100.0, 2), "entries": items}
+        for k, items in groups.items()
+        if len(items) > 1
+    ]
+    return {"duplicate_groups": duplicates, "count": len(duplicates)}
+
+
+@router.post("/duplicates/resolve")
+async def resolve_duplicate_transaction(
+    payload: Dict[str, Any],
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Explicit farmer confirmation to either delete a duplicate entry or keep both."""
+    uid = str(current_user.id)
+    entry_type = str(payload.get("entry_type") or "").strip().lower()
+    col_name = "expenses" if entry_type == "expense" else "revenues" if entry_type == "revenue" else None
+    if not col_name:
+        raise HTTPException(status_code=400, detail="entry_type must be Expense or Revenue")
+
+    action = str(payload.get("action") or "").strip().lower()
+    entry_id = str(payload.get("entry_id") or "").strip()
+    if action == "delete_duplicate":
+        if not entry_id:
+            raise HTTPException(status_code=400, detail="entry_id is required")
+        res = await db[col_name].delete_one({"id": entry_id, "user_id": uid})
+        if res.deleted_count == 0:
+            raise HTTPException(status_code=404, detail="Ledger entry not found")
+        return {"status": "deleted", "id": entry_id}
+
+    if action == "keep_both":
+        entry_ids = [str(eid) for eid in (payload.get("entry_ids") or ([entry_id] if entry_id else [])) if eid]
+        if not entry_ids:
+            raise HTTPException(status_code=400, detail="entry_ids required to mark kept")
+        await db[col_name].update_many(
+            {"id": {"$in": entry_ids}, "user_id": uid},
+            {"$set": {"duplicate_reviewed": True, "updated_at": datetime.now(timezone.utc)}},
+        )
+        return {"status": "kept", "ids": entry_ids}
+
+    raise HTTPException(status_code=400, detail="action must be delete_duplicate or keep_both")
 
 
 @router.post("/receipt-ocr")
@@ -408,52 +515,34 @@ async def generate_agricredit_dossier(
     Calculates Farm Health Score dynamically.
     """
     user_id = str(current_user.id)
-    
-    # 1. Base Score calculation (similar to B2B logic)
-    score = 700
-    details = []
-    
-    # 2. Get Farms
+    from app.services.health_score import compute_farm_health_score
+
     farms = await db["farm_plots"].find({"user_id": user_id}).to_list(length=100)
-    if not farms:
-        score -= 100
-        details.append("No active farm plots registered.")
-    else:
-        score += 50
-        details.append(f"{len(farms)} farm plot(s) registered.")
-        
-    # 3. Get Crops
     crops = await db["crops"].find({"user_id": user_id}).to_list(length=100)
-    if crops:
-        score += 50
-        details.append(f"{len(crops)} active crop cycle(s) tracked.")
-        
-    # 4. Disease Logs
-    disease_count = await db["disease_reports"].count_documents({"user_id": user_id})
-    if disease_count > 5:
-        score -= min((disease_count - 5) * 10, 150)
-        details.append(f"High frequency of disease scans ({disease_count} scans).")
-    elif disease_count > 0:
-        score += 20
-        details.append("Proactive disease monitoring.")
-        
-    score = max(0, min(1000, score))
-    risk_tier = "Low Risk (Prime)" if score >= 750 else "Medium Risk (Standard)" if score >= 600 else "High Risk (Subprime)"
-    
-    # 5. Financials
+    hs = await compute_farm_health_score(db, user_id, farms=farms, crops=crops, include_telemetry_bonus=False)
+    score = hs["score"]
+    details = hs["factors"]
+    risk_tier = hs["risk_tier"]
+
+    # Financials (integer minor-unit paise precision)
     expenses_docs = await db["expenses"].find({"user_id": user_id}).to_list(length=1000)
-    expenses = sum(exp.get("amount", 0) for exp in expenses_docs)
-    
+    expenses_paise = sum(int(round(float(exp.get("amount", 0) or 0) * 100)) for exp in expenses_docs)
+
     revenues_docs = await db["revenues"].find({"user_id": user_id}).to_list(length=1000)
-    revenues = sum(rev.get("amount", 0) for rev in revenues_docs)
-    profit = revenues - expenses
-    
+    revenues_paise = sum(int(round(float(rev.get("amount", 0) or 0) * 100)) for rev in revenues_docs)
+
+    expenses = round(expenses_paise / 100.0, 2)
+    revenues = round(revenues_paise / 100.0, 2)
+    profit = round((revenues_paise - expenses_paise) / 100.0, 2)
+
     return {
         "farmer_name": current_user.name,
         "farmer_email": current_user.email,
         "health_score": score,
         "risk_tier": risk_tier,
         "factors": details,
+        "cohort_scope": hs["cohort_scope"],
+        "sample_count": hs["sample_count"],
         "total_farms": len(farms),
         "total_area_acres": sum(f.get("area_acres", 0) for f in farms),
         "active_crops": [c.get("crop_name", "Unknown") for c in crops],

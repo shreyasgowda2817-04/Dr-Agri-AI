@@ -69,45 +69,17 @@ async def get_my_health_score(
     current_user: UserResponse = Depends(get_current_user),
     db = Depends(get_mongo_db)
 ):
-    """Calculate the health score for the logged-in farmer."""
-    farmer_id = str(current_user.id)
-    base_score = 700
-    score = base_score
-    details = []
+    """Calculate the validated health score for the logged-in farmer without scan-frequency penalties."""
+    from app.services.health_score import compute_farm_health_score
 
-    farms = await db["farm_plots"].find({"user_id": farmer_id}).to_list(length=100)
-    if not farms:
-        score -= 100
-        details.append("No farm plots registered (-100)")
-    else:
-        score += 50
-        details.append("Farm plots registered (+50)")
-        if any(f.get("soil_type") and f.get("water_source") for f in farms):
-            score += 30
-            details.append("Detailed farm telemetry (+30)")
-
-    crops = await db["crops"].find({"user_id": farmer_id}).to_list(length=100)
-    if crops:
-        score += 50
-        details.append("Active crop cycle tracking (+50)")
-    else:
-        score -= 50
-        details.append("No active crops logged (-50)")
-
-    disease_count = await db["disease_reports"].count_documents({"user_id": farmer_id})
-    if disease_count > 5:
-        penalty = min((disease_count - 5) * 10, 150)
-        score -= penalty
-        details.append(f"High frequency of disease scans (-{penalty})")
-    elif disease_count > 0:
-        score += 20
-        details.append("Proactive disease monitoring (+20)")
-
-    score = max(0, min(1000, score))
+    result = await compute_farm_health_score(db, str(current_user.id), include_telemetry_bonus=True)
     return {
-        "score": score,
-        "max_score": 1000,
-        "details": details
+        "score": result["score"],
+        "max_score": result["max_score"],
+        "details": result["factors"],
+        "cohort_scope": result["cohort_scope"],
+        "sample_count": result["sample_count"],
+        "active_disease_count": result["active_disease_count"],
     }
 
 

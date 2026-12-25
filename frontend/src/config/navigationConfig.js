@@ -6,7 +6,6 @@ import {
   Video,
   Store,
   BarChart3,
-  PieChart,
   LayoutGrid,
   Truck,
   Package,
@@ -54,15 +53,18 @@ export const ADMIN_PORTALS = [
 ];
 
 /**
- * Single source of truth for sidebar navigation in its original clean order
- * without duplicate standalone sub-pages (Scan History, Farm Plots, Crop Calendar,
- * Drone Recovery, Govt Schemes remain inside parent tabs or Tools Hub).
+ * Single source of truth for consolidated Farmer & Staff navigation:
+ * - Farmer role strictly sees the 7 primary destinations:
+ *   Home (/dashboard), Scan Crop (/scan), My Farm (/crops), Market Prices (/prices),
+ *   Shop (/marketplace), Help (/consult), More (/more).
+ * - Farm Finance lives inside My Farm (/crops?tab=finance) and /finance stays live as deep-link.
+ * - Ask AI lives inside Help (/consult?tab=ai) and /agronomy stays live as deep-link.
  */
 export const NAV_ITEMS = [
   {
     id: 'dashboard',
-    labelKey: 'dashboard',
-    defaultLabel: 'Dashboard',
+    labelKey: 'nav_home',
+    defaultLabel: 'Home',
     path: '/dashboard',
     icon: LayoutDashboard,
     activePrefixes: ['/dashboard'],
@@ -70,53 +72,35 @@ export const NAV_ITEMS = [
   },
   {
     id: 'scan',
-    labelKey: 'ai_scan',
-    defaultLabel: 'AI Scan',
+    labelKey: 'nav_scan_crop',
+    defaultLabel: 'Scan Crop',
     path: '/scan',
     icon: Scan,
     activePrefixes: ['/scan', '/history', '/report'],
     roles: ['FARMER', 'ADMIN', 'SUPER_ADMIN'],
   },
   {
-    id: 'finance',
-    labelKey: 'farm_income_expenses',
-    defaultLabel: 'Farm Income & Expenses',
-    path: '/finance',
-    icon: PieChart,
-    activePrefixes: ['/finance'],
-    roles: ['FARMER', 'ADMIN', 'SUPER_ADMIN'],
-  },
-  {
     id: 'crops',
-    labelKey: 'my_crops',
-    defaultLabel: 'My Crops',
+    labelKey: 'nav_my_farm',
+    defaultLabel: 'My Farm',
     path: '/crops',
     icon: Sprout,
-    activePrefixes: ['/crops', '/farm', '/calendar'],
+    activePrefixes: ['/crops', '/farm', '/calendar', '/finance'],
     roles: ['FARMER', 'ADMIN', 'SUPER_ADMIN'],
   },
   {
     id: 'prices',
-    labelKey: 'market_insights',
-    defaultLabel: 'Market Insights',
+    labelKey: 'nav_market_prices',
+    defaultLabel: 'Market Prices',
     path: '/prices',
     icon: BarChart3,
     activePrefixes: ['/prices'],
     roles: ['FARMER', 'ADMIN', 'SUPER_ADMIN'],
   },
   {
-    id: 'agronomy',
-    labelKey: 'ai_assistant',
-    defaultLabel: 'AI Assistant',
-    path: '/agronomy',
-    icon: FlaskConical,
-    activePrefixes: ['/agronomy'],
-    roles: ['FARMER', 'ADMIN', 'SUPER_ADMIN'],
-  },
-  {
     id: 'marketplace',
-    labelKey: 'marketplace',
-    defaultLabel: 'Marketplace',
+    labelKey: 'nav_shop',
+    defaultLabel: 'Shop',
     path: '/marketplace',
     icon: Store,
     activePrefixes: ['/marketplace', '/tracking', '/order-success'],
@@ -133,11 +117,11 @@ export const NAV_ITEMS = [
   },
   {
     id: 'consult',
-    labelKey: 'consult',
-    defaultLabel: 'Consultation',
+    labelKey: 'nav_help',
+    defaultLabel: 'Help',
     path: '/consult',
     icon: Video,
-    activePrefixes: ['/consult'],
+    activePrefixes: ['/consult', '/agronomy'],
     roles: ['FARMER', 'AGRONOMY_EXPERT', 'ADMIN', 'SUPER_ADMIN'],
   },
   {
@@ -187,8 +171,8 @@ export const NAV_ITEMS = [
   },
   {
     id: 'more',
-    labelKey: 'nav_tools_hub',
-    defaultLabel: 'More Tools',
+    labelKey: 'nav_more',
+    defaultLabel: 'More',
     path: '/more',
     icon: LayoutGrid,
     activePrefixes: ['/more', '/drones', '/soil-lab', '/community', '/schemes', '/notifications', '/support'],
@@ -208,13 +192,13 @@ export const MOBILE_BOTTOM_TABS = [
     activePrefixes: ['/dashboard'],
   },
   {
-    id: 'crops',
-    labelKey: 'nav_crops',
-    defaultLabel: 'Crops',
+    id: 'farm',
+    labelKey: 'nav_farm',
+    defaultLabel: 'Farm',
     path: '/crops',
     icon: Sprout,
-    ariaLabel: 'Crops',
-    activePrefixes: ['/crops', '/farm', '/calendar'],
+    ariaLabel: 'Farm',
+    activePrefixes: ['/crops', '/farm', '/calendar', '/finance'],
   },
   {
     id: 'scan',
@@ -227,13 +211,13 @@ export const MOBILE_BOTTOM_TABS = [
     activePrefixes: ['/scan', '/history', '/report'],
   },
   {
-    id: 'market',
-    labelKey: 'nav_market',
-    defaultLabel: 'Market',
+    id: 'shop',
+    labelKey: 'nav_shop',
+    defaultLabel: 'Shop',
     path: '/marketplace',
     icon: Store,
-    ariaLabel: 'Market',
-    activePrefixes: ['/marketplace', '/prices', '/finance', '/tracking', '/order-success'],
+    ariaLabel: 'Shop',
+    activePrefixes: ['/marketplace', '/prices', '/tracking', '/order-success'],
   },
   {
     id: 'more',

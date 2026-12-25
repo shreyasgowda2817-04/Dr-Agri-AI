@@ -265,8 +265,7 @@ const ProductDetailsPage = () => {
   const handleBuyNow = () => {
     if (outOfStock) return;
     const payload = buildCartPayload();
-    dispatch(addItem(payload));
-    navigate('/marketplace/checkout');
+    navigate('/marketplace/checkout?buyNow=1', { state: { buyNowItem: payload } });
   };
 
   const handleCheckPincode = async (e) => {

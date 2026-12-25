@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   AlertTriangle,
@@ -56,7 +56,13 @@ const CheckoutPage = () => {
   const { t } = useTranslation();
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { items = [], totalAmount = 0 } = useSelector((state) => state.cart);
+  const location = useLocation();
+  const buyNowItem = location.state?.buyNowItem || null;
+  const { items: cartItems = [], totalAmount: cartTotal = 0 } = useSelector((state) => state.cart);
+  const items = useMemo(() => (buyNowItem ? [buyNowItem] : cartItems), [buyNowItem, cartItems]);
+  const totalAmount = buyNowItem
+    ? Number(buyNowItem.price || 0) * Math.max(1, Number(buyNowItem.quantity || 1))
+    : cartTotal;
   const { user, token } = useSelector((state) => state.auth);
 
   const [step, setStep] = useState(1);
@@ -270,7 +276,7 @@ const CheckoutPage = () => {
 
       if (response.data.payment_type === 'cod') {
         sessionStorage.removeItem('dr_agri_active_coupon');
-        dispatch(clearCart());
+        if (!buyNowItem) dispatch(clearCart());
         toast.success(response.data.message || 'Order placed!');
         navigate(`/order-success/${response.data.order_ref}`);
         return;
@@ -300,7 +306,7 @@ const CheckoutPage = () => {
               order_ref: response.data.order_ref,
             });
             sessionStorage.removeItem('dr_agri_active_coupon');
-            dispatch(clearCart());
+            if (!buyNowItem) dispatch(clearCart());
             toast.success('Payment verified and order confirmed!');
             navigate(`/order-success/${response.data.order_ref}`);
           } catch (verErr) {

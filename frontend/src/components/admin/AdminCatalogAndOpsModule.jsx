@@ -54,6 +54,7 @@ const AdminCatalogAndOpsModule = ({
 }) => {
   const [search, setSearch] = useState('');
   const [filterA, setFilterA] = useState(() => (mode === 'refunds' ? 'refunded' : 'all'));
+  const [orderScope, setOrderScope] = useState('all'); // 'all' | 'physical' | 'subscription'
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [bulkDiscountInput, setBulkDiscountInput] = useState('15');
@@ -62,6 +63,7 @@ const AdminCatalogAndOpsModule = ({
   useEffect(() => {
     setPage(1);
     setSearch('');
+    setOrderScope('all');
     if (mode === 'refunds') setFilterA('refunded');
     else setFilterA('all');
   }, [mode]);
@@ -77,10 +79,20 @@ const AdminCatalogAndOpsModule = ({
   }, [products, search, filterA]);
   const pagedProducts = useMemo(() => filteredProducts.slice((page - 1) * pageSize, page * pageSize), [filteredProducts, page, pageSize]);
 
+  const isSubscriptionOrder = (o) =>
+    String(o?.order_type || '').toLowerCase() === 'subscription' ||
+    (Array.isArray(o?.items) && o.items.length > 0 && o.items.every((it) => String(it?.id || '').startsWith('sub_')));
+
   // 2. Orders filtering
+  const physicalOrdersCount = useMemo(() => orders.filter((o) => !isSubscriptionOrder(o)).length, [orders]);
+  const subscriptionOrdersCount = useMemo(() => orders.filter((o) => isSubscriptionOrder(o)).length, [orders]);
+
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
     return orders.filter((o) => {
+      const isSub = isSubscriptionOrder(o);
+      if (orderScope === 'physical' && isSub) return false;
+      if (orderScope === 'subscription' && !isSub) return false;
       if (filterA !== 'all' && String(o.status || '').toLowerCase() !== filterA.toLowerCase()) return false;
       if (!q) return true;
       return (
@@ -90,7 +102,7 @@ const AdminCatalogAndOpsModule = ({
         String(o.razorpay_payment_id || '').toLowerCase().includes(q)
       );
     });
-  }, [orders, search, filterA]);
+  }, [orders, orderScope, search, filterA]);
   const pagedOrders = useMemo(() => filteredOrders.slice((page - 1) * pageSize, page * pageSize), [filteredOrders, page, pageSize]);
 
   // 3. Inventory filtering
@@ -364,10 +376,15 @@ const AdminCatalogAndOpsModule = ({
         {errorInfo && <AdminModuleError errorInfo={errorInfo} onRetry={onRefresh} />}
 
         <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xs border border-[#E2E8F0] dark:border-slate-800 overflow-hidden">
-          <div className="p-4 sm:p-5 border-b border-[#E2E8F0] dark:border-slate-800 flex justify-between items-center bg-[#F8FAFC] dark:bg-slate-900/50">
-            <h2 className="agri-section-title text-[#0F172A] dark:text-white flex items-center gap-2">
-              <ShoppingBag size={18} className="text-[#047857]" /> {ordersHeading} ({filteredOrders.length})
-            </h2>
+          <div className="p-4 sm:p-5 border-b border-[#E2E8F0] dark:border-slate-800 flex flex-wrap justify-between items-center gap-3 bg-[#F8FAFC] dark:bg-slate-900/50">
+            <div>
+              <h2 className="agri-section-title text-[#0F172A] dark:text-white flex items-center gap-2">
+                <ShoppingBag size={18} className="text-[#047857]" /> {ordersHeading} ({filteredOrders.length})
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Scope: {physicalOrdersCount} physical marketplace orders · {subscriptionOrdersCount} digital subscription invoices (excluded from Delivery Dispatch queue)
+              </p>
+            </div>
           </div>
 
           <AdminDataToolbar
@@ -378,6 +395,20 @@ const AdminCatalogAndOpsModule = ({
             }}
             searchPlaceholder="Search by Order Ref, buyer, email, or Razorpay ID..."
             filters={[
+              {
+                key: 'scope',
+                label: 'Order scope',
+                value: orderScope,
+                onChange: (val) => {
+                  setOrderScope(val);
+                  setPage(1);
+                },
+                options: [
+                  { value: 'all', label: `All Orders (${orders.length})` },
+                  { value: 'physical', label: `Physical Dispatch (${physicalOrdersCount})` },
+                  { value: 'subscription', label: `Subscriptions (${subscriptionOrdersCount})` },
+                ],
+              },
               {
                 key: 'status',
                 label: 'Order status',

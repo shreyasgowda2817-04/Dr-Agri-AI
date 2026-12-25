@@ -17,20 +17,20 @@ describe('Mobile BottomNav Component', () => {
     expect(homeLink).toBeTruthy();
     expect(homeLink.getAttribute('href')).toBe('/dashboard');
 
-    // 2. Crops -> /crops
-    const cropsLink = screen.getByRole('link', { name: /Crops/i });
-    expect(cropsLink).toBeTruthy();
-    expect(cropsLink.getAttribute('href')).toBe('/crops');
+    // 2. Farm -> /crops (consolidated Crops, Plots, Daily Tasks & Finance)
+    const farmLink = screen.getByRole('link', { name: /Farm/i });
+    expect(farmLink).toBeTruthy();
+    expect(farmLink.getAttribute('href')).toBe('/crops');
 
     // 3. Scan -> /scan
     const scanLink = screen.getByRole('link', { name: /Scan/i });
     expect(scanLink).toBeTruthy();
     expect(scanLink.getAttribute('href')).toBe('/scan');
 
-    // 4. Market -> /marketplace (consolidated primary Commerce & Insights entry)
-    const marketLink = screen.getByRole('link', { name: /Market/i });
-    expect(marketLink).toBeTruthy();
-    expect(marketLink.getAttribute('href')).toBe('/marketplace');
+    // 4. Shop -> /marketplace
+    const shopLink = screen.getByRole('link', { name: /Shop/i });
+    expect(shopLink).toBeTruthy();
+    expect(shopLink.getAttribute('href')).toBe('/marketplace');
 
     // Confirm redundant standalone /history bottom button is removed
     expect(screen.queryByRole('link', { name: /History/i })).toBeNull();

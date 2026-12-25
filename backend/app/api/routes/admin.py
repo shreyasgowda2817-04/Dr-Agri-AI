@@ -1065,8 +1065,14 @@ async def admin_refund_order(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    if order.get("status") == "refunded":
+    if order.get("status") == "refunded" or str(order.get("payment_status") or "").lower() == "refunded":
         raise HTTPException(status_code=400, detail="Order is already refunded")
+
+    total_paid = round(float(order.get("total_amount") or 0.0), 2)
+    already_refunded = round(float(order.get("refunded_amount") or 0.0), 2)
+    refundable_remaining = round(max(0.0, total_paid - already_refunded), 2)
+    if total_paid > 0 and refundable_remaining <= 0:
+        raise HTTPException(status_code=400, detail="Order has already been refunded in full.")
 
     payment_method = str(order.get("payment_method", "")).lower()
     razorpay_payment_id = order.get("razorpay_payment_id")
@@ -1083,7 +1089,10 @@ async def admin_refund_order(
         import razorpay
 
         client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
-        refund_resp = client.payment.refund(razorpay_payment_id, {"notes": {"reason": payload.reason or "Admin refund"}})
+        refund_payload: Dict[str, Any] = {"notes": {"reason": payload.reason or "Admin refund"}}
+        if refundable_remaining > 0:
+            refund_payload["amount"] = int(round(refundable_remaining * 100))
+        refund_resp = client.payment.refund(razorpay_payment_id, refund_payload)
         new_status = "refunded"
         gateway_note = f"Razorpay refund ID: {refund_resp.get('id', 'created')}"
 
@@ -1092,6 +1101,8 @@ async def admin_refund_order(
         {
             "$set": {
                 "status": new_status,
+                "payment_status": "refunded" if new_status == "refunded" else order.get("payment_status"),
+                "refunded_amount": round(already_refunded + refundable_remaining, 2) if new_status == "refunded" else already_refunded,
                 "refund_reason": payload.reason,
                 "refund_updated_at": datetime.now(timezone.utc).isoformat(),
             }

@@ -117,8 +117,8 @@ describe('Weather Widget & Daily Farming Tasks', () => {
     const barDay2 = screen.getByTestId('temp-range-bar-2');
     expect(barDay1.style.left).not.toBe(barDay2.style.left);
 
-    // Real spray window calculated from calm morning hours (6 AM - 9 AM)
-    expect(screen.getByText(/6 AM – 9 AM/i)).toBeTruthy();
+    // Both Spray Window card and coordinated Farm Advisory show aligned 6 AM - 9 AM window
+    expect(screen.getAllByText(/6 AM – 9 AM/i).length).toBeGreaterThanOrEqual(2);
 
     // Plot selection triggers handler
     fireEvent.change(screen.getByLabelText(/Select plot weather/i), { target: { value: 'p2' } });

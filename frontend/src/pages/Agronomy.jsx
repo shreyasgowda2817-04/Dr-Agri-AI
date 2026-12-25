@@ -197,7 +197,7 @@ const MarkdownMessage = ({ content }) => {
 };
 
 // ─── MAIN AGRONOMY COMPONENT ─────────────────────────────────────────
-const Agronomy = () => {
+const Agronomy = ({ embedded = false }) => {
   const { t, i18n } = useTranslation();
 
   // State for History
@@ -501,7 +501,7 @@ const Agronomy = () => {
   };
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] sm:h-[calc(100vh-5rem)] w-full bg-gray-50 dark:bg-gray-950 transition-colors overflow-hidden relative">
+    <div className={`flex ${embedded ? 'h-[76vh] min-h-[540px] rounded-2xl border border-gray-200 dark:border-gray-800 shadow-sm' : 'h-[calc(100vh-4rem)] sm:h-[calc(100vh-5rem)]'} w-full bg-gray-50 dark:bg-gray-950 transition-colors overflow-hidden relative`}>
 
       {/* Overlay to close sidebar when clicking outside */}
       {isSidebarOpen && (
