@@ -549,7 +549,7 @@ const Marketplace = () => {
       {activeTab === 'supplies' && (
         <div>
           {/* Sponsored Agricultural Innovations Banner */}
-          <SponsoredAds placement="marketplace" layout="banner" className="mb-6" />
+          <SponsoredAds placement="marketplace" layout="banner" crop={cropFilter !== 'all' ? cropFilter : ''} className="mb-6" />
 
           {/* Search + Sort bar with Autocomplete & Filter Toggle */}
           <div className="flex flex-col md:flex-row gap-3 mb-4">

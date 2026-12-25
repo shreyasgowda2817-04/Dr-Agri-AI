@@ -79,6 +79,7 @@ async def connect_to_databases():
         await db_instance.db["notification_jobs"].create_index("expires_at", expireAfterSeconds=0)
         await db_instance.db["active_calls"].create_index([("status", 1), ("created_at", -1)])
         await db_instance.db["ads"].create_index([("status", 1), ("start_date", 1), ("end_date", 1)])
+        await db_instance.db["ad_events"].create_index([("ad_id", 1), ("event_type", 1), ("client_hash", 1), ("timestamp", -1)])
         await db_instance.db["audit_logs"].create_index([("created_at", -1)])
         await db_instance.db["carts"].create_index("user_id", unique=True)
         await db_instance.db["wishlists"].create_index("user_id", unique=True)

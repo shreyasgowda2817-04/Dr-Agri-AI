@@ -956,7 +956,7 @@ const Dashboard = () => {
       )}
 
       {/* Sponsored Agricultural Innovations Banner */}
-      <SponsoredAds placement="dashboard" layout="banner" />
+      <SponsoredAds placement="dashboard" layout="banner" state={user?.location || ''} />
 
       {widgetPrefs.alerts_schemes && (
         <>

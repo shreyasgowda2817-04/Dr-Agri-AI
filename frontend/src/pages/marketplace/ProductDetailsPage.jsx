@@ -35,6 +35,7 @@ import api from '../../services/api';
 import { addItem, openCart } from '../../store/slices/cartSlice';
 import SafeProductImage from '../../components/marketplace/SafeProductImage';
 import ProductCard from '../../components/marketplace/ProductCard';
+import SponsoredAds from '../../components/ads/SponsoredAds';
 import {
   computeProductPricing,
   getCategorySpecifications,
@@ -1046,6 +1047,13 @@ const ProductDetailsPage = () => {
           </div>
         </div>
       </section>
+
+      <SponsoredAds
+        placement="pdp"
+        layout="banner"
+        crop={Array.isArray(product.target_crops) ? product.target_crops[0] || '' : ''}
+        state={user?.location || ''}
+      />
 
       {/* Fullscreen Lightbox */}
       {fullscreenOpen && (

@@ -356,6 +356,26 @@ NOTIFICATION_TEMPLATES: Dict[str, Dict[str, str]] = {
         "kn": "'{title}' ಜಾಹೀರಾತು ನಿರ್ವಾಹಕರ ಪರಿಶೀಲನೆಗೆ ಬಾಕಿಯಿದೆ.",
         "hi": "'{title}' अभियान को व्यवस्थापक की समीक्षा चाहिए।",
     },
+    "ads.status.title": {
+        "en": "Ad Campaign Status: {status}",
+        "kn": "ಜಾಹೀರಾತು ಸ್ಥಿತಿ: {status}",
+        "hi": "विज्ञापन स्थिति: {status}",
+    },
+    "ads.status.body": {
+        "en": "Your campaign '{title}' is now {status}.{reason_suffix}",
+        "kn": "ನಿಮ್ಮ ಜಾಹೀರಾತು '{title}' ಈಗ {status} ಆಗಿದೆ.{reason_suffix}",
+        "hi": "आपका अभियान '{title}' अब {status} है।{reason_suffix}",
+    },
+    "ads.budget_exhausted.title": {
+        "en": "Campaign Budget Reached",
+        "kn": "ಜಾಹೀರಾತು ಬಜೆಟ್ ಪೂರ್ಣಗೊಂಡಿದೆ",
+        "hi": "अभियान बजट पूरा हो गया",
+    },
+    "ads.budget_exhausted.body": {
+        "en": "Campaign '{title}' reached its ₹{budget} INR budget limit and expired.",
+        "kn": "'{title}' ಜಾಹೀರಾತು ₹{budget} ಬಜೆಟ್ ಮಿತಿಯನ್ನು ತಲುಪಿದೆ.",
+        "hi": "'{title}' अभियान ने ₹{budget} की बजट सीमा पूरी कर ली है।",
+    },
     "system.error.title": {
         "en": "Backend Service Error ({status})",
         "kn": "ಸರ್ವರ್ ದೋಷ ({status})",

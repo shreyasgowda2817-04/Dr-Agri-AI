@@ -68,6 +68,8 @@ const TEMPLATES = {
   'support.reply.title': { en: 'Support Reply: {subject}', kn: 'ಬೆಂಬಲ ಪ್ರತಿಕ್ರಿಯೆ: {subject}', hi: 'सहायता उत्तर: {subject}' },
   'inventory.low.title': { en: 'Low Stock Alert: {product}', kn: 'ಕಡಿಮೆ ದಾಸ್ತಾನು ಎಚ್ಚರಿಕೆ: {product}', hi: 'कम स्टॉक अलर्ट: {product}' },
   'ads.approval.title': { en: 'Ad Campaign Pending Approval', kn: 'ಜಾಹೀರಾತು ಅನುಮೋದನೆಗೆ ಬಾಕಿಯಿದೆ', hi: 'विज्ञापन स्वीकृति के लिए लंबित' },
+  'ads.status.title': { en: 'Ad Campaign Status: {status}', kn: 'ಜಾಹೀರಾತು ಸ್ಥಿತಿ: {status}', hi: 'विज्ञापन स्थिति: {status}' },
+  'ads.budget_exhausted.title': { en: 'Campaign Budget Reached', kn: 'ಜಾಹೀರಾತು ಬಜೆಟ್ ಪೂರ್ಣಗೊಂಡಿದೆ', hi: 'अभियान बजट पूरा हो गया' },
   'system.error.title': { en: 'Backend Service Error ({status})', kn: 'ಸರ್ವರ್ ದೋಷ ({status})', hi: 'सर्वर त्रुटि ({status})' },
   'admin.unassigned.title': { en: 'Unassigned Order Needs Dispatch', kn: 'ನಿಯೋಜಿಸದ ಆರ್ಡರ್ ಬಾಕಿಯಿದೆ', hi: 'बिना असाइन किया ऑर्डर लंबित' },
   'admin.partner_new.title': { en: 'New Delivery Partner Added', kn: 'ಹೊಸ ವಿತರಣಾ ಪಾಲುದಾರರು ಸೇರಿದ್ದಾರೆ', hi: 'नया डिलीवरी पार्टनर पंजीकृत' },
