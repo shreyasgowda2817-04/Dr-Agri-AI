@@ -161,7 +161,7 @@ const ShoppingCartPage = () => {
   const freeProgress = freeAbove > 0 ? Math.min(100, Math.round((Math.max(0, subtotalVal - discountVal) / freeAbove) * 100)) : 100;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <div className="max-w-7xl mx-auto space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <nav className="text-xs font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mb-1">
@@ -169,8 +169,8 @@ const ShoppingCartPage = () => {
             <span>/</span>
             <span className="text-slate-800 dark:text-slate-200 font-semibold">{t('mkt_shopping_cart', 'Shopping Cart')}</span>
           </nav>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
-            <ShoppingCart className="text-[#047857] dark:text-[#D3F881]" size={28} />
+          <h1 className="text-[20px] sm:text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <ShoppingCart className="text-[#047857] dark:text-[#D3F881]" size={24} />
             <span>{t('mkt_shopping_cart', 'Shopping Cart')} ({items.reduce((s, i) => s + Number(i.quantity || 1), 0)})</span>
           </h1>
         </div>

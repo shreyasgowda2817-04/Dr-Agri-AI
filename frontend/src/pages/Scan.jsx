@@ -731,7 +731,7 @@ const Scan = () => {
   const eitherInconclusive = Boolean(previousReport?.is_uncertain || result?.is_uncertain);
 
   return (
-    <div className="w-full max-w-full pb-20 sm:pb-12 relative">
+    <div className="w-full max-w-full relative">
       <HistorySidebar
         isOpen={isHistoryOpen}
         onClose={() => setIsHistoryOpen(false)}
@@ -742,14 +742,14 @@ const Scan = () => {
         }}
       />
 
-      <div className="max-w-[1400px] mx-auto w-full space-y-5">
+      <div className="max-w-[1400px] mx-auto w-full space-y-4">
         {/* Clean Header (Duplicate Scan History button removed) */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white tracking-tight">
+            <h1 className="text-[20px] sm:text-2xl font-bold text-gray-900 dark:text-white tracking-tight">
               {t('crop_health_title', 'Crop Health')} <span className="text-[#047857] dark:text-[#D3F881]">{t('scan_badge', 'Scan')}</span>
             </h1>
-            <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
+            <p className="mt-0.5 text-sm text-gray-600 dark:text-gray-300">
               {t('scan_subtitle', 'Upload up to 3 clear leaf photos to check crop health and get safe next steps.')}
             </p>
           </div>

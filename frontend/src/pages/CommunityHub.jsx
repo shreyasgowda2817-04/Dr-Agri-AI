@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { MessageSquare, BookOpen, AlertTriangle, Send, PlusCircle, ShieldAlert } from 'lucide-react';
 import { toast } from 'react-toastify';
+import { PageContainer, PageHeader } from '../components/ui/LayoutPrimitives';
 import api from '../services/api';
 
 const evaluateWeatherRisk = (weather) => {
@@ -105,15 +106,16 @@ const CommunityHub = () => {
   };
 
   return (
-    <div className="max-w-6xl mx-auto py-6 px-4 pb-24 space-y-6">
-      <div className="bg-gradient-to-br from-[#103D32] to-[#096B50] text-white rounded-3xl p-6 shadow-md">
-        <h1 className="text-2xl sm:text-3xl font-bold flex items-center gap-2.5">
-          <MessageSquare size={26} className="text-[#D3F881]" /> Farmer Community & Disease Alerts
-        </h1>
-        <p className="text-sm text-emerald-100 mt-1">
-          Share field observations with fellow growers and agronomists, view weather-derived disease alerts, and inspect anonymized regional activity.
-        </p>
-      </div>
+    <PageContainer maxWidth="max-w-6xl">
+      <PageHeader
+        title="Farmer Community & Disease Alerts"
+        subtitle="Share field observations with growers and agronomists, view weather-linked disease risks, and track regional reports."
+        badge={
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 text-[#047857] dark:text-[#D3F881] border border-emerald-200 dark:border-emerald-800">
+            <MessageSquare size={12} /> Community
+          </span>
+        }
+      />
 
       {/* Weather-Linked Disease Risk Rules & Anonymized Regional Outbreaks */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -265,7 +267,7 @@ const CommunityHub = () => {
           )}
         </div>
       </div>
-    </div>
+    </PageContainer>
   );
 };
 

@@ -736,14 +736,14 @@ const CommodityPrices = () => {
   const isLiveFeedActive = Boolean(ratesSummary?.live_data_available);
 
   return (
-    <div className="w-full max-w-7xl mx-auto space-y-6 sm:space-y-7 overflow-hidden pb-12">
+    <div className="w-full max-w-7xl mx-auto space-y-4 sm:space-y-5 overflow-hidden">
       {/* Page Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4 bg-white dark:bg-[#13261F] p-5 sm:p-6 rounded-2xl sm:rounded-3xl border border-gray-200/80 dark:border-[#1E3B2F] shadow-xs">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white tracking-tight">
+          <h1 className="text-[20px] sm:text-2xl font-bold text-gray-900 dark:text-white tracking-tight">
             {t('market_title', 'Market Insights & Mandi Prices')}
           </h1>
-          <p className="text-gray-600 dark:text-gray-300 font-medium text-sm sm:text-base mt-1">
+          <p className="text-gray-600 dark:text-gray-300 font-medium text-sm mt-0.5">
             {t('market_subtitle', 'Compare APMC mandi rates, transport-adjusted returns, price alerts, and ML price forecasts.')}
           </p>
         </div>

@@ -161,14 +161,14 @@ const MyOrdersPage = () => {
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <div className="max-w-6xl mx-auto space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
-            <ClipboardList className="text-[#047857] dark:text-[#D3F881]" size={28} />
+          <h1 className="text-[20px] sm:text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <ClipboardList className="text-[#047857] dark:text-[#D3F881]" size={24} />
             <span>{t('my_orders', 'My Orders')}</span>
           </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
             Track deliveries, download GST invoices, review products, or request returns.
           </p>
         </div>

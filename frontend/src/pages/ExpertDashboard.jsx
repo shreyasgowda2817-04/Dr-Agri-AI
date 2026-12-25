@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
+import { PageContainer } from '../components/ui/LayoutPrimitives';
 import api from '../services/api';
 
 const ExpertDashboard = () => {
@@ -701,64 +702,62 @@ const ExpertDashboard = () => {
   };
 
   return (
-    <div className="max-w-[1600px] mx-auto p-3 sm:p-6 w-full max-w-full space-y-6">
-      
-      {/* ─── Top SaaS Hero Header ─── */}
-      <div className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 rounded-3xl p-6 sm:p-8 text-white shadow-xl border border-emerald-700/50 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20"></div>
-
-        <div className="relative z-10 flex items-center gap-4 sm:gap-5">
-          <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 p-1 flex items-center justify-center shrink-0 shadow-lg">
-            <img 
-              src={user?.avatar_url || `https://ui-avatars.com/api/?name=${(user?.name || 'Expert').replace(' ', '+')}&background=065f46&color=fff&size=128`} 
-              alt={user?.name} 
+    <PageContainer maxWidth="max-w-[1600px]">
+      {/* ─── Compact Expert SaaS Header Bar ─── */}
+      <div className="bg-white dark:bg-[#0F2920] rounded-2xl p-4 sm:p-5 border border-gray-200/90 dark:border-[#1E3B2F] shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 p-0.5 flex items-center justify-center shrink-0">
+            <img
+              src={user?.avatar_url || `https://ui-avatars.com/api/?name=${(user?.name || 'Expert').replace(' ', '+')}&background=065f46&color=fff&size=128`}
+              alt={user?.name}
               className="w-full h-full rounded-xl object-cover"
             />
           </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2 mb-1.5">
-              <span className="bg-emerald-400/20 text-emerald-300 border border-emerald-400/30 text-xs font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                <ShieldCheck size={12} className="text-emerald-300" />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+              <span className="bg-emerald-50 dark:bg-emerald-950/60 text-[#047857] dark:text-[#D3F881] border border-emerald-200 dark:border-emerald-800 text-xs font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                <ShieldCheck size={12} />
                 Verified Agronomist
               </span>
-              <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1.5 ${
-                activeCall ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' :
-                (overview?.is_available ?? true) ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30' : 'bg-gray-500/20 text-gray-300 border border-gray-500/30'
+              <span className={`text-xs font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1.5 border ${
+                activeCall ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800' :
+                (overview?.is_available ?? true) ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800' : 'bg-gray-100 text-gray-700 border-gray-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
               }`}>
                 <span className={`w-2 h-2 rounded-full ${
-                  activeCall ? 'bg-amber-400 animate-ping' :
-                  (overview?.is_available ?? true) ? 'bg-emerald-400 animate-pulse' : 'bg-gray-400'
+                  activeCall ? 'bg-amber-500 animate-ping' :
+                  (overview?.is_available ?? true) ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'
                 }`}></span>
                 {activeCall ? 'In Live Call' : (overview?.is_available ?? true) ? 'Online • Accepting Calls' : 'Offline'}
               </span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight leading-tight text-white flex items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight leading-tight text-gray-900 dark:text-white truncate">
               Dr. {(user?.name || 'Agronomy Specialist').replace(/^Dr\.\s*/i, '')}
             </h1>
-            <p className="text-sm text-emerald-100/90 font-medium mt-1">
+            <p className="text-xs sm:text-sm text-gray-600 dark:text-gray-300 mt-0.5 truncate">
               {overview?.title || 'Senior Agricultural Consultant'} • {overview?.working_hours?.start || '09:00'} - {overview?.working_hours?.end || '18:00'} IST
             </p>
           </div>
         </div>
 
         {/* Quick Actions & Live Status Toggle */}
-        <div className="relative z-10 flex flex-wrap items-center gap-3 w-full md:w-auto">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
+            type="button"
             onClick={toggleAvailabilityQuick}
-            className={`px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition shadow-md ${
+            className={`px-4 min-h-[44px] py-2 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition cursor-pointer ${
               (overview?.is_available ?? true)
-                ? 'bg-white text-emerald-900 hover:bg-emerald-50'
-                : 'bg-emerald-700/60 text-white hover:bg-emerald-700 border border-white/20'
+                ? 'bg-[#047857] text-white hover:bg-[#065f46]'
+                : 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white border border-gray-200 dark:border-slate-700'
             }`}
           >
             <Clock size={16} />
             {(overview?.is_available ?? true) ? 'Switch to Offline' : 'Go Online Now'}
           </button>
-          <div className="bg-black/30 backdrop-blur-md border border-white/10 rounded-xl px-4 py-2 flex items-center gap-3 text-white">
-            <Users size={16} className={queueLength > 0 ? "text-emerald-400 animate-pulse" : "text-gray-400"} />
+          <div className="bg-[#F8FAFC] dark:bg-slate-800/70 border border-gray-200/80 dark:border-slate-700 rounded-xl px-3.5 py-2 flex items-center gap-2.5">
+            <Users size={16} className={queueLength > 0 ? "text-[#047857] dark:text-[#D3F881] animate-pulse" : "text-gray-400"} />
             <div>
-              <p className="text-xs text-gray-300 uppercase tracking-wider font-semibold">Incoming Queue</p>
-              <p className="text-sm font-bold text-white">
+              <p className="text-[11px] text-gray-500 dark:text-slate-400 uppercase tracking-wider font-semibold leading-none">Queue</p>
+              <p className="text-xs sm:text-sm font-bold text-gray-900 dark:text-white mt-0.5">
                 {queueLength === 0 ? "No farmers waiting" : queueLength === 1 ? "1 farmer waiting" : `${queueLength} farmers waiting`}
               </p>
             </div>
@@ -1838,7 +1837,7 @@ const ExpertDashboard = () => {
         </div>
       )}
 
-    </div>
+    </PageContainer>
   );
 };
 

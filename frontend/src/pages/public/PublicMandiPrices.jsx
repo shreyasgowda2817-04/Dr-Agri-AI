@@ -150,30 +150,32 @@ const PublicMandiPrices = ({ forcedLang = 'en' }) => {
         }
       />
 
-      <section className="bg-[#103D32] text-white rounded-3xl p-6 sm:p-10 space-y-4">
+      <section className="bg-white dark:bg-[#0F2920] border border-[#096B50]/15 rounded-2xl p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#D3F881]/15 text-[#D3F881] text-xs font-bold">
-            <TrendingUp size={14} /> AGMARKNET / APMC Verified Data Directory
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[#047857] dark:text-[#D3F881] text-xs font-bold">
+            <TrendingUp size={13} /> AGMARKNET / APMC Verified Data Directory
           </span>
           {rateMeta?.last_synced_at && (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-emerald-100 text-xs font-semibold">
-              <Clock size={13} /> Last Synced: {formatIST(rateMeta.last_synced_at)}
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gray-50 dark:bg-[#103D32] text-gray-700 dark:text-emerald-100 border border-gray-200 dark:border-emerald-800 text-xs font-semibold">
+              <Clock size={12} /> Last Synced: {formatIST(rateMeta.last_synced_at)}
             </span>
           )}
         </div>
-        <h1 className="text-2xl sm:text-4xl font-black tracking-tight">{pageHeading}</h1>
-        <p className="text-sm sm:text-base text-emerald-100 max-w-3xl">{baseMeta.description}</p>
-        <div className="flex flex-wrap gap-2 text-xs">
-          <Link to={buildLocalizedPath(lang, '/mandi-prices/karnataka')} className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold">
+        <div>
+          <h1 className="text-[20px] sm:text-2xl font-bold text-[#103D32] dark:text-white tracking-tight leading-tight">{pageHeading}</h1>
+          <p className="text-sm text-gray-600 dark:text-emerald-100/85 max-w-3xl mt-1 leading-snug">{baseMeta.description}</p>
+        </div>
+        <div className="flex gap-2 text-xs overflow-x-auto pb-0.5 hide-scrollbar">
+          <Link to={buildLocalizedPath(lang, '/mandi-prices/karnataka')} className="shrink-0 px-3 py-1.5 rounded-xl bg-[#F7F9F4] dark:bg-[#103D32] hover:bg-emerald-50 text-[#103D32] dark:text-white border border-[#096B50]/15 font-bold">
             Karnataka Mandis
           </Link>
-          <Link to={buildLocalizedPath(lang, '/mandi-prices/karnataka/tomato')} className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold">
+          <Link to={buildLocalizedPath(lang, '/mandi-prices/karnataka/tomato')} className="shrink-0 px-3 py-1.5 rounded-xl bg-[#F7F9F4] dark:bg-[#103D32] hover:bg-emerald-50 text-[#103D32] dark:text-white border border-[#096B50]/15 font-bold">
             Tomato Karnataka
           </Link>
-          <Link to={buildLocalizedPath(lang, '/mandi-prices/karnataka/onion')} className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold">
+          <Link to={buildLocalizedPath(lang, '/mandi-prices/karnataka/onion')} className="shrink-0 px-3 py-1.5 rounded-xl bg-[#F7F9F4] dark:bg-[#103D32] hover:bg-emerald-50 text-[#103D32] dark:text-white border border-[#096B50]/15 font-bold">
             Onion Karnataka
           </Link>
-          <Link to={buildLocalizedPath(lang, '/mandi-prices/karnataka/ragi')} className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold">
+          <Link to={buildLocalizedPath(lang, '/mandi-prices/karnataka/ragi')} className="shrink-0 px-3 py-1.5 rounded-xl bg-[#F7F9F4] dark:bg-[#103D32] hover:bg-emerald-50 text-[#103D32] dark:text-white border border-[#096B50]/15 font-bold">
             Ragi Karnataka
           </Link>
         </div>

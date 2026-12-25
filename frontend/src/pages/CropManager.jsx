@@ -283,7 +283,7 @@ const CropManager = () => {
   }, [crops, stageFilter, searchQuery, farms]);
 
   return (
-    <div className="max-w-6xl mx-auto py-4 sm:py-6 pb-24 lg:pb-10 px-1 sm:px-2">
+    <div className="max-w-6xl mx-auto space-y-4">
       <ConfirmModal
         isOpen={confirmModal.isOpen}
         onClose={() => setConfirmModal({ isOpen: false, id: null })}
@@ -295,13 +295,13 @@ const CropManager = () => {
       />
 
       {/* Unified My Farm Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-5 sm:mb-6 gap-4">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-3 sm:mb-4 gap-3">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white flex items-center gap-2 sm:gap-3">
-            <Leaf className="text-[#096B50] dark:text-[#D3F881] shrink-0" />
+          <h1 className="text-[20px] sm:text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
+            <Leaf className="text-[#096B50] dark:text-[#D3F881] shrink-0" size={22} />
             {t("nav_my_farm", "My Farm")}
           </h1>
-          <p className="text-gray-600 dark:text-gray-400 text-xs sm:text-sm mt-1">
+          <p className="text-gray-600 dark:text-gray-300 text-sm mt-0.5">
             {t("my_farm_subtitle", "Manage your farm plots, registered crops, daily tasks, and seasonal finances.")}
           </p>
         </div>

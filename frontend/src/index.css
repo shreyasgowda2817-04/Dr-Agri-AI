@@ -34,6 +34,9 @@
   --agri-accent: #D3F881;
   --agri-bg: #F7F9F4;
   --agri-card: #FFFFFF;
+  --app-header-mobile: 3.5rem;
+  --app-header-desktop: 4rem;
+  --app-bottomnav-height: 4rem;
   --toastify-color-light: #ffffff;
   --toastify-color-dark: #103D32;
   --toastify-color-info: #096B50;

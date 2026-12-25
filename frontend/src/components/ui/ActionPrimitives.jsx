@@ -50,18 +50,20 @@ export const ActionButton = ({
 };
 
 export const PageHeader = ({ title, subtitle, action = null, badge = null, className = '' }) => (
-  <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6 ${className}`}>
+  <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 mb-4 sm:mb-5 min-w-0 ${className}`}>
     <div className="min-w-0">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white tracking-tight">
+        <h1 className="text-[20px] sm:text-2xl font-bold text-gray-900 dark:text-white tracking-tight leading-tight">
           {title}
         </h1>
         {badge}
       </div>
       {subtitle && (
-        <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">{subtitle}</p>
+        <p className="text-sm sm:text-base text-gray-600 dark:text-gray-300 mt-0.5 leading-snug max-w-2xl">
+          {subtitle}
+        </p>
       )}
     </div>
-    {action && <div className="shrink-0 flex items-center gap-2">{action}</div>}
+    {action && <div className="shrink-0 flex flex-wrap items-center gap-2">{action}</div>}
   </div>
 );

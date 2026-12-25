@@ -74,6 +74,7 @@ const ChatbotWidget = () => {
     location.pathname.startsWith("/agronomy") ||
     location.pathname.startsWith("/admin") ||
     location.pathname.startsWith("/deliveries") ||
+    location.pathname.startsWith("/seller") ||
     location.pathname.startsWith("/marketplace") ||
     location.pathname.startsWith("/onboarding");
 

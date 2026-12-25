@@ -84,12 +84,15 @@ const PublicPageLayout = ({
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F7F9F4] dark:bg-[#071A14] text-[#103D32] dark:text-[#F7F9F4] font-sans">
-      <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#103D32]/95 backdrop-blur-md border-b border-[#096B50]/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-18 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Link to={`/${activeLang}`} className="flex items-center gap-2 group shrink-0">
-              <LogoIcon size={36} />
-              <span className="font-black text-lg text-[#103D32] dark:text-white tracking-tight">Dr Agri AI</span>
+      <header
+        className="sticky top-0 z-40 bg-white dark:bg-[#103D32] border-b border-[#096B50]/10"
+        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 min-h-[56px] sm:min-h-[64px] py-1.5 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <Link to={`/${activeLang}`} className="flex items-center gap-2 group shrink-0 min-h-[44px]">
+              <LogoIcon size={32} className="sm:w-10 sm:h-10" />
+              <span className="font-black text-base sm:text-lg text-[#103D32] dark:text-white tracking-tight truncate">Dr Agri AI</span>
             </Link>
           </div>
 
@@ -156,9 +159,9 @@ const PublicPageLayout = ({
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label="Toggle public menu"
               aria-expanded={mobileMenuOpen}
-              className="lg:hidden p-2 rounded-xl border border-[#096B50]/20 text-[#103D32] dark:text-white cursor-pointer"
+              className="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-[#096B50]/20 text-[#103D32] dark:text-white cursor-pointer"
             >
-              {mobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
+              {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
             </button>
           </div>
         </div>
@@ -200,7 +203,7 @@ const PublicPageLayout = ({
         )}
       </header>
 
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-8">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5">
         {breadcrumbs.length > 0 && <Breadcrumbs items={breadcrumbs} />}
         {children}
       </main>

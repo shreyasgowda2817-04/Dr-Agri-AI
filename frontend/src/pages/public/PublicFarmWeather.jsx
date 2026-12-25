@@ -92,17 +92,17 @@ const PublicFarmWeather = ({ forcedLang = 'en' }) => {
         jsonLd={schemas}
       />
 
-      <section className="bg-[#103D32] text-white rounded-3xl p-6 sm:p-10 space-y-4">
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#D3F881]/15 text-[#D3F881] text-xs font-bold">
-          <CloudSun size={14} /> Open-Meteo Public Agricultural Hub Forecast (No GPS Exposed)
+      <section className="space-y-1.5 min-w-0">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[#047857] dark:text-[#D3F881] text-xs font-bold">
+          <CloudSun size={13} /> Open-Meteo Public Agricultural Hub Forecast
         </span>
-        <h1 className="text-2xl sm:text-4xl font-black tracking-tight">{meta.h1}</h1>
-        <p className="text-sm sm:text-base text-emerald-100 max-w-3xl">{meta.description}</p>
+        <h1 className="text-[20px] sm:text-2xl font-bold text-[#103D32] dark:text-white tracking-tight leading-tight">{meta.h1}</h1>
+        <p className="text-sm text-gray-600 dark:text-emerald-100/85 max-w-3xl leading-snug">{meta.description}</p>
       </section>
 
-      <section className="bg-white dark:bg-[#0F2920] rounded-3xl p-5 sm:p-6 border border-[#096B50]/15 space-y-5">
-        <div className="flex flex-col md:flex-row gap-3 md:items-center justify-between">
-          <div className="flex flex-wrap gap-2">
+      <section className="bg-white dark:bg-[#0F2920] rounded-2xl p-4 sm:p-5 border border-[#096B50]/15 space-y-4">
+        <div className="flex flex-col md:flex-row gap-2.5 md:items-center justify-between">
+          <div className="flex gap-1.5 overflow-x-auto pb-1 md:pb-0 md:flex-wrap hide-scrollbar">
             {AGRI_HUBS.map((hub) => (
               <button
                 key={hub}

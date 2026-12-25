@@ -75,45 +75,50 @@ const DemoScan = () => {
         ogImage={meta.ogImage}
         jsonLd={demoSchemas}
       />
-      <header className="sticky top-0 z-30 bg-white/90 dark:bg-[#103D32]/90 backdrop-blur-md border-b border-[#096B50]/10">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-2.5">
-            <LogoIcon size={36} />
-            <span className="font-black text-lg">Dr Agri AI — Interactive Demo</span>
+      <header
+        className="sticky top-0 z-40 bg-white dark:bg-[#103D32] border-b border-[#096B50]/10"
+        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+      >
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 min-h-[56px] sm:min-h-[64px] py-1.5 flex items-center justify-between gap-2">
+          <Link to="/" className="flex items-center gap-2 min-w-0 min-h-[44px]">
+            <LogoIcon size={32} className="sm:w-10 sm:h-10" />
+            <span className="font-bold text-base sm:text-lg truncate">Dr Agri AI Demo</span>
           </Link>
-          <div className="flex items-center gap-3">
-            <Link to="/" className="inline-flex items-center gap-1.5 text-sm font-bold text-[#096B50] dark:text-[#D3F881]">
-              <ArrowLeft size={16} /> Back
+          <div className="flex items-center gap-2 shrink-0">
+            <Link to="/" className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold text-[#096B50] dark:text-[#D3F881] px-2 min-h-[44px] whitespace-nowrap">
+              <ArrowLeft size={15} /> Back
             </Link>
             <button
               type="button"
               onClick={handleStartLiveScan}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-[#096B50] hover:bg-[#103D32] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+              className="min-h-[44px] px-3 sm:px-4 py-2 rounded-xl bg-[#096B50] hover:bg-[#103D32] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
             >
-              <Camera size={16} /> Scan Your Crop
+              <Camera size={16} /> <span>Scan Crop</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-6">
-        <div className="bg-[#103D32] text-white rounded-3xl p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#D3F881]/20 text-[#D3F881] text-xs font-bold">
-              <Sparkles size={14} /> Guest Preview Mode
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-4 sm:space-y-5">
+        <div className="bg-white dark:bg-[#0F2920] border border-[#096B50]/15 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-[#047857] dark:text-[#D3F881] text-xs font-bold border border-emerald-200 dark:border-emerald-800">
+              <Sparkles size={12} /> Guest Preview Mode
             </span>
-            <h1 className="text-2xl sm:text-3xl font-bold">Explore How Dr Agri AI Reports Work</h1>
-            <p className="text-sm text-emerald-100 max-w-xl">
-              Review both a clear diagnosis and how the app protects you when an image is blurry or uncertain—before creating an account.
+            <h1 className="text-[20px] sm:text-2xl font-bold text-gray-900 dark:text-white tracking-tight">
+              Explore How Dr Agri AI Reports Work
+            </h1>
+            <p className="text-sm text-gray-600 dark:text-gray-300 max-w-2xl">
+              Review both a clear diagnosis and how the app protects you when an image is unclear.
             </p>
           </div>
           <button
             type="button"
             onClick={handleStartLiveScan}
-            className="min-h-[48px] px-6 py-3 rounded-2xl bg-[#D3F881] text-[#103D32] font-black text-sm inline-flex items-center justify-center gap-2 hover:brightness-95 transition shrink-0 cursor-pointer"
+            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#096B50] hover:bg-[#103D32] text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition shrink-0 cursor-pointer"
           >
             <span>Start Real Crop Scan</span>
-            <ArrowRight size={18} />
+            <ArrowRight size={16} />
           </button>
         </div>
 

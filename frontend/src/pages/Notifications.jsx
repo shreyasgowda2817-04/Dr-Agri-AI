@@ -85,14 +85,14 @@ const Notifications = () => {
   const categories = ['all', 'crop', 'weather', 'scan', 'order', 'delivery', 'consultation', 'support', 'subscription', 'inventory', 'system'];
 
   return (
-    <div className="p-4 sm:p-6 max-w-4xl mx-auto w-full space-y-5">
+    <div className="max-w-4xl mx-auto w-full space-y-4 sm:space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-[#047857] flex items-center justify-center text-white">
-            <Bell size={22} />
+          <div className="w-10 h-10 rounded-xl bg-[#047857] flex items-center justify-center text-white shrink-0">
+            <Bell size={20} />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-[#0F172A] dark:text-white">
+            <h1 className="text-[20px] sm:text-2xl font-bold text-[#0F172A] dark:text-white">
               {getUiLabel('notifications', lang)}
             </h1>
             <p className="text-sm text-[#64748B] dark:text-slate-400">

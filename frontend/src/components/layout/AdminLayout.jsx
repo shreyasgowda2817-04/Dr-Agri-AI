@@ -312,28 +312,31 @@ const AdminLayout = () => {
           isSidebarOpen ? 'lg:pl-60' : 'lg:pl-[72px]'
         }`}
       >
-        {/* Minimal 64px SaaS Top Bar */}
-        <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-[#E2E8F0] dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Minimal 56px Mobile / 64px Desktop SaaS Top Bar (no backdrop-blur fixed trap) */}
+        <header
+          className="sticky top-0 z-40 min-h-[56px] sm:min-h-[64px] bg-white dark:bg-slate-900 border-b border-[#E2E8F0] dark:border-slate-800 px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2 sm:gap-3"
+          style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+        >
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setIsSidebarOpen((v) => !v)}
               aria-label="Toggle Admin Sidebar"
-              className="p-2 rounded-lg text-[#64748B] dark:text-slate-300 hover:bg-[#F8FAFC] dark:hover:bg-slate-800 transition shrink-0 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[#64748B] dark:text-slate-300 hover:bg-[#F8FAFC] dark:hover:bg-slate-800 transition shrink-0 cursor-pointer"
             >
-              <Menu size={18} />
+              <Menu size={20} />
             </button>
 
-            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm min-w-0">
-              <Link to={homeRoute} className="font-medium text-[#64748B] dark:text-slate-400 hover:text-[#047857]">
+            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm min-w-0 truncate">
+              <Link to={homeRoute} className="font-medium text-[#64748B] dark:text-slate-400 hover:text-[#047857] shrink-0">
                 {isWarehouseManager ? 'Warehouse' : 'Admin'}
               </Link>
               <ChevronRight size={15} className="text-[#64748B] shrink-0" />
-              <span className="font-bold text-[#0F172A] dark:text-white">{activeModule.label}</span>
+              <span className="font-bold text-[#0F172A] dark:text-white truncate">{activeModule.label}</span>
             </nav>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <NotificationDropdown />
             {/* One-place Switcher: Admin, Farmer, Delivery, Seller */}
             <WorkspaceSwitcher currentPortal="admin" />
@@ -342,9 +345,9 @@ const AdminLayout = () => {
               type="button"
               onClick={handleToggleTheme}
               aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="p-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#0F172A] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#0F172A] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer"
             >
-              {isDark ? <Sun size={16} /> : <Moon size={16} />}
+              {isDark ? <Sun size={18} /> : <Moon size={18} />}
             </button>
 
             <div className="relative">
@@ -352,9 +355,9 @@ const AdminLayout = () => {
                 type="button"
                 onClick={() => setIsLangOpen((v) => !v)}
                 aria-label="Switch language"
-                className="p-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#0F172A] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#0F172A] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer"
               >
-                <Globe size={16} />
+                <Globe size={18} />
               </button>
               {isLangOpen && (
                 <div className="absolute right-0 mt-2 w-40 bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-[#E2E8F0] dark:border-slate-700 py-1.5 z-50">
@@ -394,7 +397,7 @@ const AdminLayout = () => {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 min-w-0">
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-5 min-w-0">
           <Suspense fallback={<LoadingState label="Loading admin module..." cards={3} />}>
             <Outlet />
           </Suspense>

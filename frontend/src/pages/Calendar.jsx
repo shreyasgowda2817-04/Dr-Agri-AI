@@ -321,7 +321,7 @@ const Calendar = ({ farmIdFilter = '', embedded = false, viewMode = 'calendar' }
   const HeadingTag = embedded ? 'h2' : 'h1';
 
   return (
-    <div className={embedded ? 'w-full min-w-0 space-y-5 overflow-hidden' : 'max-w-6xl mx-auto py-4 sm:py-8 pb-24 lg:pb-10 px-3 sm:px-6 w-full min-w-0 overflow-hidden'}>
+    <div className={embedded ? 'w-full min-w-0 space-y-4 overflow-hidden' : 'max-w-6xl mx-auto w-full min-w-0 space-y-4 overflow-hidden'}>
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>

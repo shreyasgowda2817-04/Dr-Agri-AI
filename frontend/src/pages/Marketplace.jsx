@@ -32,6 +32,7 @@ import { toast } from 'react-toastify';
 import api from '../services/api';
 import { addItem, getCartLineKey, openCart, removeItem, updateQuantity } from '../store/slices/cartSlice';
 import { LogoIcon } from '../components/common/AppLogo';
+import WorkspaceSwitcher from '../components/layout/WorkspaceSwitcher';
 import SponsoredAds from '../components/ads/SponsoredAds';
 import SafeProductImage from '../components/marketplace/SafeProductImage';
 import ProductCard from '../components/marketplace/ProductCard';
@@ -960,6 +961,7 @@ const Marketplace = () => {
 
           {/* Right Header Controls */}
           <div className="flex items-center gap-1 sm:gap-2 justify-self-end order-2 xl:order-3 shrink-0">
+            <WorkspaceSwitcher currentPortal="farmer" />
             {/* Desktop Delivery Location Button */}
             <button
               type="button"

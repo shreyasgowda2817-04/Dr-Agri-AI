@@ -217,7 +217,7 @@ const AdvertiserDashboard = () => {
   const activeCount = campaigns.filter((c) => c.status === 'active').length;
 
   return (
-    <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 space-y-6">
+    <div className="max-w-7xl mx-auto space-y-5">
       <ConfirmModal
         isOpen={Boolean(deleteId)}
         title="Delete Campaign"

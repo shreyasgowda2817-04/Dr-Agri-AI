@@ -140,16 +140,16 @@ const PublicSchemes = ({ forcedLang = null }) => {
         jsonLd={schemas}
       />
 
-      <section className="bg-[#103D32] text-white rounded-3xl p-6 sm:p-10 space-y-3">
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#D3F881]/15 text-[#D3F881] text-xs font-bold">
-          <Landmark size={14} /> Official Farmer Assistance &amp; Subsidies
+      <section className="space-y-1.5 min-w-0">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[#047857] dark:text-[#D3F881] text-xs font-bold">
+          <Landmark size={13} /> Official Farmer Assistance &amp; Subsidies
         </span>
-        <h1 className="text-2xl sm:text-4xl font-black tracking-tight">{meta.h1}</h1>
-        <p className="text-sm sm:text-base text-emerald-100 max-w-3xl">{meta.description}</p>
+        <h1 className="text-[20px] sm:text-2xl font-bold text-[#103D32] dark:text-white tracking-tight leading-tight">{meta.h1}</h1>
+        <p className="text-sm text-gray-600 dark:text-emerald-100/85 max-w-3xl leading-snug">{meta.description}</p>
       </section>
 
       {!loading && schemes.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3 bg-white dark:bg-[#0F2920] p-4 rounded-2xl border border-[#096B50]/15">
+        <div className="flex flex-wrap items-center gap-2.5 bg-white dark:bg-[#0F2920] p-3 rounded-2xl border border-[#096B50]/15">
           <select
             aria-label="Filter by category"
             value={categoryFilter}

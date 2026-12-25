@@ -705,7 +705,7 @@ const Settings = () => {
   const isPremiumUser = Boolean(sub?.is_premium || user?.is_premium || user?.tier === 'pro');
 
   return (
-    <div className="max-w-7xl mx-auto py-4 sm:py-8 px-3 sm:px-6 lg:px-8 min-h-[calc(100vh-73px)] text-gray-900 dark:text-gray-100 min-w-0 pb-28 md:pb-12">
+    <div className="max-w-7xl mx-auto text-gray-900 dark:text-gray-100 min-w-0">
       
       {/* ─────────────────────────────────────────────────────────────
           MOBILE VIEW (< 768px):
@@ -1604,25 +1604,25 @@ const Settings = () => {
           {active === 'support' && (
             <div className="space-y-6">
               {/* Support Hotline & Direct Contacts */}
-              <div className="bg-gradient-to-br from-emerald-600 to-green-700 rounded-2xl p-6 sm:p-8 text-white shadow-lg shadow-emerald-700/20">
-                <div className="max-w-xl">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-white/20 backdrop-blur-sm text-white mb-3">
-                    <LifeBuoy size={14} /> 24/7 Farmer Care
+              <div className="bg-white dark:bg-gray-800 border border-emerald-200 dark:border-emerald-800/60 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-3">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-50 dark:bg-emerald-950/60 text-[#047857] dark:text-[#D3F881] border border-emerald-200 dark:border-emerald-800 mb-2">
+                    <LifeBuoy size={13} /> 24/7 Farmer Care
                   </span>
-                  <h2 className="text-xl sm:text-2xl font-black mb-2">Need immediate assistance on your farm?</h2>
-                  <p className="text-emerald-100 text-sm leading-relaxed mb-6">Our agricultural advisory team and technical support engineers are on standby 24/7 to help resolve questions regarding crops, deliveries, and software.</p>
-                  
-                  <div className="flex flex-wrap gap-3">
+                  <h2 className="text-lg sm:text-xl font-bold text-gray-900 dark:text-white">Need immediate assistance on your farm?</h2>
+                  <p className="text-gray-600 dark:text-gray-300 text-sm leading-snug mt-0.5 max-w-2xl">Our agricultural advisory team and technical engineers are ready to help with crops, deliveries, and app issues.</p>
+                </div>
+                <div className="flex flex-wrap gap-2.5">
                     <a
                       href="tel:+91900343432"
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-emerald-800 font-bold text-sm hover:bg-emerald-50 transition shadow-sm"
+                      className="inline-flex items-center gap-2 px-4 min-h-[44px] py-2 rounded-xl bg-[#047857] hover:bg-[#065f46] text-white font-bold text-sm transition shadow-xs"
                     >
-                      <Phone size={16} />
+                      <Phone size={15} />
                       <span>Call Helpline: +91 900 343 432</span>
                     </a>
                     <Link
                       to="/support"
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-800/80 hover:bg-emerald-800 text-white font-bold text-sm transition border border-white/20"
+                      className="inline-flex items-center gap-2 px-4 min-h-[44px] py-2 rounded-xl bg-gray-50 dark:bg-gray-700 hover:bg-gray-100 text-gray-800 dark:text-white font-bold text-sm transition border border-gray-200 dark:border-gray-600"
                     >
                       <ExternalLink size={16} />
                       <span>Open Helpdesk & Tickets</span>

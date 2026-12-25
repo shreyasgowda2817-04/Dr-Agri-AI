@@ -60,7 +60,7 @@ const MLOpsDashboard = () => {
   const accuracyPoints = (metrics?.accuracy_history || []).filter((p) => p.accuracy !== null);
 
   return (
-    <div className="max-w-7xl mx-auto py-8 px-4">
+    <div className="max-w-7xl mx-auto space-y-5">
       <ConfirmModal
         isOpen={confirmModal}
         onClose={() => setConfirmModal(false)}
@@ -71,26 +71,26 @@ const MLOpsDashboard = () => {
         isDanger={false}
       />
 
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 flex items-center gap-3">
-            <Cpu className="w-8 h-8 text-red-600" />{t("enterprise_mlops___m")}</h1>
-          <p className="text-gray-500 mt-1 font-medium">{t("monitor_ai_inference")}</p>
+          <h1 className="text-[20px] sm:text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2.5">
+            <Cpu className="w-6 h-6 text-red-600 shrink-0" />{t("enterprise_mlops___m")}</h1>
+          <p className="text-sm text-gray-600 dark:text-gray-300 mt-0.5 font-medium">{t("monitor_ai_inference")}</p>
         </div>
         
         <button 
           type="button"
           onClick={handleRetrainClick}
           disabled={retraining}
-          className="bg-slate-800 text-white px-5 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:bg-slate-900 transition disabled:opacity-70"
+          className="bg-slate-800 text-white px-4 min-h-[44px] py-2 rounded-xl font-bold text-sm flex items-center gap-2 hover:bg-slate-900 transition disabled:opacity-70 cursor-pointer shrink-0"
         >
-          <RefreshCw size={18} className={retraining ? "animate-spin" : ""} />
+          <RefreshCw size={16} className={retraining ? "animate-spin" : ""} />
           Check Retraining Pipeline
         </button>
       </div>
 
       {metrics?.retraining_blocker && (
-        <div className="bg-amber-50 border border-amber-200 text-amber-900 p-4 rounded-2xl mb-6 text-sm">
+        <div className="bg-amber-50 border border-amber-200 text-amber-900 p-3.5 rounded-2xl text-sm">
           <strong>Retraining Pipeline Status (Blocked):</strong> {metrics.retraining_blocker}
         </div>
       )}

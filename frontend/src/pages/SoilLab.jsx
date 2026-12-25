@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { FlaskConical, Droplets, Sprout, Calculator, Loader2 } from 'lucide-react';
 import { toast } from 'react-toastify';
+import { PageContainer, PageHeader } from '../components/ui/LayoutPrimitives';
 import api from '../services/api';
 
 const SoilLab = () => {
@@ -74,16 +75,16 @@ const SoilLab = () => {
   };
 
   return (
-    <div className="max-w-5xl mx-auto py-6 px-4 pb-24 space-y-6">
-      <div className="bg-gradient-to-br from-[#103D32] to-[#096B50] text-white rounded-3xl p-6 shadow-md">
-        <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#D3F881] mb-1">
-          <FlaskConical size={14} /> Precision Soil & Water Planning
-        </div>
-        <h1 className="text-2xl sm:text-3xl font-bold">AI Soil Analysis & Smart Irrigation Lab</h1>
-        <p className="text-sm text-emerald-100 mt-1">
-          Evaluate NPK & pH test card readings for amendment advice and compute deterministic irrigation baselines from your plot parameters.
-        </p>
-      </div>
+    <PageContainer maxWidth="max-w-5xl">
+      <PageHeader
+        title="AI Soil Analysis & Smart Irrigation Lab"
+        subtitle="Evaluate NPK & pH test card readings and compute deterministic irrigation schedules from your plot parameters."
+        badge={
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 text-[#047857] dark:text-[#D3F881] border border-emerald-200 dark:border-emerald-800">
+            <FlaskConical size={12} /> Precision Planning
+          </span>
+        }
+      />
 
       {farms.length > 0 && (
         <div className="flex flex-wrap gap-2 items-center text-xs">
@@ -211,7 +212,7 @@ const SoilLab = () => {
           )}
         </form>
       </div>
-    </div>
+    </PageContainer>
   );
 };
 

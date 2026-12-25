@@ -365,13 +365,13 @@ const CheckoutPage = () => {
   const codAllowed = quote ? Boolean(quote.cod_eligible) : finalTotal <= 15000;
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <div className="max-w-6xl mx-auto space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <Link to="/marketplace/cart" className="text-xs font-semibold text-[#047857] inline-flex items-center gap-1 hover:underline mb-1">
             <ArrowLeft size={13} /> Back to Shopping Cart
           </Link>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+          <h1 className="text-[20px] sm:text-2xl font-bold text-slate-900 dark:text-white">
             {t('mkt_checkout_title', 'Structured Checkout')}
           </h1>
         </div>

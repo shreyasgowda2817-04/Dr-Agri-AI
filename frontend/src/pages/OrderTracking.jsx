@@ -152,14 +152,14 @@ const OrderTracking = () => {
   const mapCenter = liveLoc ? [liveLoc.lat, liveLoc.lng] : (dest?.has_coordinates ? [dest.lat, dest.lng] : null);
 
   return (
-    <div className="max-w-5xl mx-auto pb-12 px-4 space-y-6">
+    <div className="max-w-5xl mx-auto space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Link to="/marketplace/orders" className="p-2 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full text-gray-600 dark:text-slate-300 transition">
+        <div className="flex items-center gap-2.5">
+          <Link to="/marketplace/orders" className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-100 dark:hover:bg-slate-800 rounded-xl text-gray-600 dark:text-slate-300 transition">
             <ArrowLeft size={20} />
           </Link>
           <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white tracking-tight">Order Tracking</h1>
+            <h1 className="text-[20px] sm:text-2xl font-bold text-gray-900 dark:text-white tracking-tight">Order Tracking</h1>
             <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider mt-0.5">Ref: {trackingData.order_ref}</p>
           </div>
         </div>

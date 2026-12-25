@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 
 import { normalizeUserRole } from '../config/navigationConfig';
+import { PageContainer, PageHeader } from '../components/ui/LayoutPrimitives';
 
 const MoreHub = () => {
   const { t } = useTranslation();
@@ -173,6 +174,9 @@ const MoreHub = () => {
   if (role === 'DELIVERY_PARTNER' || role === 'ADMIN' || role === 'SUPER_ADMIN') {
     roleItems.push({ title: 'Deliveries', desc: 'Assigned fulfillment tasks', to: '/deliveries', icon: Truck });
   }
+  if (role === 'FARMER' || role === 'SELLER' || role === 'NURSERY_MANAGER' || role === 'ADMIN' || role === 'SUPER_ADMIN') {
+    roleItems.push({ title: 'Seller Portal', desc: 'Vendor store, catalog & payouts', to: '/seller', icon: Store });
+  }
   if (role === 'ADVERTISER' || role === 'ADMIN' || role === 'SUPER_ADMIN') {
     roleItems.push({ title: 'Advertiser Portal', desc: 'Campaign budgets & reach', to: '/advertiser', icon: Megaphone });
   }
@@ -181,26 +185,24 @@ const MoreHub = () => {
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 pb-28 space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-gradient-to-br from-[#103D32] to-[#096B50] text-white rounded-3xl p-6 shadow-md">
-        <div>
-          <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#D3F881] mb-1">
-            <LayoutGrid size={14} /> Dr Agri AI Hub
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-            {t('more_features_title', 'All Farm Tools & Services')}
-          </h1>
-          <p className="text-sm text-emerald-100/90 mt-1">
-            Quick access to plots, treatments, mandi prices, govt schemes, and account security.
-          </p>
-        </div>
-        <Link
-          to="/scan"
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-[#D3F881] text-[#103D32] font-extrabold text-sm hover:brightness-95 transition-all shrink-0 shadow-sm"
-        >
-          Open Crop Scanner
-        </Link>
-      </div>
+    <PageContainer maxWidth="max-w-5xl">
+      <PageHeader
+        title={t('more_features_title', 'All Farm Tools & Services')}
+        subtitle="Quick access to plots, treatments, mandi prices, govt schemes, and account security."
+        badge={
+          <span className="inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wider text-[#047857] dark:text-[#D3F881] bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 rounded-full">
+            <LayoutGrid size={12} /> Hub
+          </span>
+        }
+        action={
+          <Link
+            to="/scan"
+            className="inline-flex items-center justify-center gap-2 px-4 min-h-[44px] py-2 rounded-xl bg-[#096B50] hover:bg-[#103D32] text-white font-bold text-sm transition shadow-xs shrink-0"
+          >
+            Open Crop Scanner
+          </Link>
+        }
+      />
 
       {sections.map((section) => (
         <section key={section.title} className="space-y-3">
@@ -261,7 +263,7 @@ const MoreHub = () => {
           </div>
         </section>
       )}
-    </div>
+    </PageContainer>
   );
 };
 

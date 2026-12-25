@@ -501,7 +501,7 @@ const Agronomy = ({ embedded = false }) => {
   };
 
   return (
-    <div className={`flex ${embedded ? 'h-[76vh] min-h-[540px] rounded-2xl border border-gray-200 dark:border-gray-800 shadow-sm' : 'h-[calc(100vh-4rem)] sm:h-[calc(100vh-5rem)]'} w-full bg-gray-50 dark:bg-gray-950 transition-colors overflow-hidden relative`}>
+    <div className={`flex ${embedded ? 'h-[76vh] min-h-[540px] rounded-2xl border border-gray-200 dark:border-gray-800 shadow-sm' : 'h-full'} w-full bg-gray-50 dark:bg-gray-950 transition-colors overflow-hidden relative`}>
 
       {/* Overlay to close sidebar when clicking outside */}
       {isSidebarOpen && (
@@ -603,22 +603,21 @@ const Agronomy = ({ embedded = false }) => {
       {/* ─── MAIN CHAT AREA ─── */}
       <div className="flex-1 flex flex-col min-w-0 overflow-x-hidden max-w-full">
         
-        {/* Header */}
-        <div className="bg-white/80 dark:bg-gray-900/80 backdrop-blur-md border-b border-gray-200 dark:border-gray-800 p-3 sm:p-4 px-3 sm:px-6 flex justify-between items-center z-10 shrink-0 gap-2">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <button 
+        {/* Compact Assistant Sub-Toolbar (replaces duplicate navbar & hamburger) */}
+        <div className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-3 sm:px-5 py-2 flex justify-between items-center z-10 shrink-0 gap-2 flex-wrap">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
               onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-              className="p-1.5 sm:p-2 -ml-1 text-gray-500 hover:text-gray-900 dark:hover:text-white transition rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 bg-white dark:bg-gray-800 shadow-sm border border-gray-200 dark:border-gray-700 md:border-transparent md:shadow-none shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[38px] text-xs font-bold text-gray-700 dark:text-gray-200 hover:text-emerald-700 dark:hover:text-[#D3F881] transition rounded-xl bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shrink-0 cursor-pointer"
               title="Show Chat History & New Chat"
+              aria-label="Toggle Chat History"
             >
-              <Menu size={18} className="sm:w-5 sm:h-5" />
+              <MessageSquare size={15} />
+              <span>{t('history', 'Chats')}</span>
             </button>
-            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-emerald-400 to-green-600 flex items-center justify-center text-white shadow-lg shadow-emerald-500/20 shrink-0">
-              <Sparkles size={16} className="sm:w-5 sm:h-5" />
-            </div>
             <div className="min-w-0">
-              <h1 className="text-base sm:text-xl font-bold text-gray-900 dark:text-white leading-tight truncate">{t("dr agri ai")}</h1>
-              <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-widest hidden sm:block truncate">{t("context_aware_agrono")}</p>
+              <h1 className="text-base sm:text-lg font-bold text-gray-900 dark:text-white leading-tight truncate">{t("dr agri ai")}</h1>
             </div>
           </div>
           

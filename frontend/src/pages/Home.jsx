@@ -253,13 +253,16 @@ const Home = ({ forcedLang = null }) => {
         jsonLd={homeSchemas}
       />
       {/* 02.01 Sticky Navigation Bar */}
-      <nav className="sticky top-0 w-full bg-white/90 dark:bg-[#103D32]/90 backdrop-blur-lg z-50 border-b border-[#096B50]/10">
+      <nav
+        className="sticky top-0 w-full bg-white dark:bg-[#103D32] z-40 border-b border-[#096B50]/10"
+        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-18 sm:h-20 gap-3">
-            <Link to="/" className="flex items-center gap-2.5 group shrink-0">
-              <LogoIcon size={40} />
+          <div className="flex justify-between items-center min-h-[56px] sm:min-h-[64px] py-1.5 gap-2 sm:gap-3">
+            <Link to="/" className="flex items-center gap-2 group shrink-0 min-h-[44px]">
+              <LogoIcon size={32} className="sm:w-10 sm:h-10" />
               <div className="flex items-center gap-1.5">
-                <span className="text-xl sm:text-2xl font-black tracking-tight text-[#103D32] dark:text-white">{t('dr_agri')}</span>
+                <span className="text-lg sm:text-2xl font-black tracking-tight text-[#103D32] dark:text-white">{t('dr_agri')}</span>
                 <span className="px-1.5 py-0.5 rounded-md text-xs font-bold uppercase tracking-wider bg-[#096B50] text-[#D3F881]">AI</span>
               </div>
             </Link>
@@ -319,7 +322,7 @@ const Home = ({ forcedLang = null }) => {
       </nav>
 
       {/* 02.04–02.07 Full-width Agricultural Hero */}
-      <section className="relative overflow-hidden bg-[#103D32] text-white py-14 sm:py-20 lg:py-24">
+      <section className="relative overflow-hidden bg-[#103D32] text-white py-10 sm:py-16 lg:py-20">
         <picture>
           <source srcSet="/dr_agri_banner.webp" type="image/webp" />
           <img

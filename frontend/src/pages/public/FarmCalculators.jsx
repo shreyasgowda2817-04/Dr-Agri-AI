@@ -389,36 +389,42 @@ const FarmCalculators = ({ forcedLang = 'en' }) => {
         jsonLd={schemas}
       />
 
-      <section className="bg-[#103D32] text-white rounded-3xl p-6 sm:p-10 space-y-3">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#D3F881]/15 text-[#D3F881] text-xs font-bold">
-          <Calculator size={14} /> Free Farmer Planning Tools &middot; No Account Needed
+      <section className="space-y-1.5 min-w-0">
+        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[#047857] dark:text-[#D3F881] text-xs font-bold">
+          <Calculator size={13} /> Free Farmer Planning Tools &middot; No Account Needed
         </div>
-        <h1 className="text-2xl sm:text-4xl font-black tracking-tight">{meta.h1}</h1>
-        <p className="text-sm sm:text-base text-emerald-100 max-w-3xl">{meta.description}</p>
+        <h1 className="text-[20px] sm:text-2xl font-bold text-[#103D32] dark:text-white tracking-tight leading-tight">
+          {meta.h1}
+        </h1>
+        <p className="text-sm text-gray-600 dark:text-emerald-100/85 max-w-3xl leading-snug">
+          {meta.description}
+        </p>
       </section>
 
-      <section className="grid lg:grid-cols-12 gap-6 items-start">
-        <aside className="lg:col-span-4 bg-white dark:bg-[#0F2920] rounded-3xl p-4 border border-[#096B50]/15 space-y-1.5">
-          <h2 className="text-xs font-black uppercase tracking-wider text-[#096B50] dark:text-[#D3F881] px-2 py-1">
+      <section className="grid lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+        <aside className="lg:col-span-4 bg-white dark:bg-[#0F2920] rounded-2xl p-3 sm:p-4 border border-[#096B50]/15 space-y-2 min-w-0">
+          <h2 className="text-xs font-black uppercase tracking-wider text-[#096B50] dark:text-[#D3F881] px-1">
             12 Agricultural Calculators
           </h2>
-          {CALCULATOR_TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => handleTabSwitch(tab.id)}
-              className={`w-full text-left px-3.5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition cursor-pointer ${
-                activeTab === tab.id
-                  ? 'bg-[#096B50] text-white shadow-sm'
-                  : 'text-[#103D32] dark:text-emerald-100 hover:bg-[#F7F9F4] dark:hover:bg-[#103D32]/60'
-              }`}
-            >
-              {tab[lang] || tab.en}
-            </button>
-          ))}
+          <div className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-x-visible pb-1 lg:pb-0 hide-scrollbar">
+            {CALCULATOR_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleTabSwitch(tab.id)}
+                className={`shrink-0 lg:w-full text-left px-3.5 py-2 min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer whitespace-nowrap lg:whitespace-normal ${
+                  activeTab === tab.id
+                    ? 'bg-[#096B50] text-white shadow-xs'
+                    : 'bg-[#F7F9F4] lg:bg-transparent dark:bg-[#103D32]/50 lg:dark:bg-transparent text-[#103D32] dark:text-emerald-100 hover:bg-[#F7F9F4] dark:hover:bg-[#103D32]/60 border border-[#096B50]/10 lg:border-0'
+                }`}
+              >
+                {tab[lang] || tab.en}
+              </button>
+            ))}
+          </div>
         </aside>
 
-        <div className="lg:col-span-8 bg-white dark:bg-[#0F2920] rounded-3xl p-6 sm:p-8 border border-[#096B50]/15 space-y-6">
+        <div className="lg:col-span-8 bg-white dark:bg-[#0F2920] rounded-2xl p-4 sm:p-6 border border-[#096B50]/15 space-y-4 sm:space-y-5 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#096B50]/10 pb-4">
             <h2 className="text-xl font-black">{CALCULATOR_TABS.find((t) => t.id === activeTab)?.[lang] || 'Calculator'}</h2>
             <button

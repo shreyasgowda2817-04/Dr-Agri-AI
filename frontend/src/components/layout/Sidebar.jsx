@@ -68,13 +68,13 @@ const Sidebar = ({ isOpen, setIsOpen }) => {
           isOpen ? 'translate-x-0' : '-translate-x-full'
         } lg:translate-x-0 ${isOpen ? 'lg:w-64' : 'lg:w-20'}`}
       >
-        <div className={`p-5 sm:p-6 border-b border-gray-100 dark:border-gray-700 flex items-center justify-between ${!isOpen ? 'lg:justify-center' : ''}`}>
+        <div className={`px-4 py-1.5 min-h-[56px] sm:min-h-[64px] border-b border-gray-100 dark:border-gray-700 flex items-center justify-between shrink-0 ${!isOpen ? 'lg:justify-center' : ''}`}>
           <Link 
             to="/dashboard" 
             onClick={handleNavClick}
-            className="flex items-center space-x-3 hover:opacity-90 transition cursor-pointer min-w-0 group"
+            className="flex items-center space-x-2.5 hover:opacity-90 transition cursor-pointer min-w-0 group min-h-[44px]"
           >
-            <LogoIcon size={38} />
+            <LogoIcon size={32} className="sm:w-10 sm:h-10" />
             <div className={`flex items-center gap-1.5 ${!isOpen ? 'lg:hidden' : 'flex'}`}>
               <span className="font-extrabold text-xl tracking-tight text-gray-900 dark:text-white truncate">{t("dr_agri_ai")}</span>
               {(user?.is_premium || user?.tier === 'pro') && (

@@ -124,18 +124,18 @@ const DroneRecovery = () => {
   }
 
   return (
-    <div className="max-w-6xl mx-auto py-4 sm:py-8 px-3 sm:px-6 w-full min-w-0 overflow-hidden">
-      <div className="mb-5 rounded-2xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900">
+    <div className="max-w-6xl mx-auto w-full min-w-0 overflow-hidden space-y-4">
+      <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900">
         <strong>Hardware Telemetry Notice:</strong> Automated UAV flight dispatch and calibrated multispectral NDVI sensors are blocked by drone hardware SDK dependencies. Uploading field photos directly below still runs genuine ML disease pathology analysis to build your recovery timeline.
       </div>
 
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6 sm:mb-8">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 flex items-center gap-2 sm:gap-3">
-            <Camera className="w-7 h-7 sm:w-8 h-8 text-teal-600 shrink-0" />
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <div className="min-w-0">
+          <h1 className="text-[20px] sm:text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
+            <Camera className="w-6 h-6 sm:w-7 sm:h-7 text-teal-600 shrink-0" />
             <span className="truncate">Field Recovery Photo Timeline</span>
           </h1>
-          <p className="text-sm sm:text-base text-gray-500 mt-1 font-medium">{t("Track Field Health")}</p>
+          <p className="text-sm text-gray-600 dark:text-gray-300 mt-0.5 font-medium">{t("Track Field Health")}</p>
         </div>
         
         <div className="w-full sm:w-auto flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">

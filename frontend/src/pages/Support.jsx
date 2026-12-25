@@ -114,14 +114,15 @@ const Support = () => {
   };
 
   return (
-    <div className="max-w-7xl mx-auto py-4 sm:py-8 px-3 sm:px-6 w-full min-w-0 overflow-hidden">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6 sm:mb-8">
-        <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 flex items-center gap-2">
-          <MessageSquare className="text-indigo-600 shrink-0" />{t("support_helpdesk")}</h1>
+    <div className="max-w-7xl mx-auto w-full min-w-0 overflow-hidden space-y-4 sm:space-y-5">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <h1 className="text-[20px] sm:text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
+          <MessageSquare className="text-indigo-600 shrink-0" size={22} />{t("support_helpdesk")}</h1>
         {!activeTicket && !showCreate && (
           <button 
+            type="button"
             onClick={() => setShowCreate(true)}
-            className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 transition shadow-sm text-sm"
+            className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-700 text-white font-bold min-h-[44px] py-2 px-4 rounded-xl flex items-center justify-center gap-2 transition shadow-sm text-sm cursor-pointer"
           >
             <PlusCircle size={18} />{t("new_ticket")}</button>
         )}
@@ -187,7 +188,7 @@ const Support = () => {
           </form>
         </motion.div>
       ) : activeTicket ? (
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden flex flex-col h-[70vh]">
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden flex flex-col min-h-[420px] max-h-[calc(100dvh-13rem)]">
           {/* Header */}
           <div className="bg-gray-50 p-4 border-b border-gray-200 flex justify-between items-center">
             <div className="flex items-center gap-4">

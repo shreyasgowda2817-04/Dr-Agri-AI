@@ -255,12 +255,30 @@ export const MOBILE_BOTTOM_TABS = [
   },
 ];
 
+const ROLE_ALIASES = {
+  ADMINISTRATOR: 'ADMIN',
+  SUPERADMIN: 'SUPER_ADMIN',
+  'SUPER ADMIN': 'SUPER_ADMIN',
+  SUPER_ADMIN: 'SUPER_ADMIN',
+  VENDOR: 'SELLER',
+  SUPPLIER: 'SELLER',
+  MERCHANT: 'SELLER',
+  DELIVERY: 'DELIVERY_PARTNER',
+  DRIVER: 'DELIVERY_PARTNER',
+  EXPERT: 'AGRONOMY_EXPERT',
+  AGRONOMIST: 'AGRONOMY_EXPERT',
+  SPECIALIST: 'AGRONOMY_EXPERT',
+  WAREHOUSE: 'WAREHOUSE_MANAGER',
+  USER: 'FARMER',
+};
+
 export function normalizeUserRole(role) {
   const cleaned = String(role || '')
     .trim()
     .toUpperCase()
     .replace(/^USERROLE\./, '');
-  return cleaned || 'FARMER';
+  if (!cleaned) return 'FARMER';
+  return ROLE_ALIASES[cleaned] || cleaned;
 }
 
 export function filterNavItemsByRole(user) {

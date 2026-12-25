@@ -48,12 +48,14 @@ const EnterpriseB2B = () => {
   }, []);
 
   return (
-    <div className="max-w-7xl mx-auto py-8">
+    <div className="max-w-7xl mx-auto space-y-4 sm:space-y-5">
       {/* Header */}
-      <div className="mb-10 text-center max-w-3xl mx-auto">
-        <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 flex items-center justify-center gap-3">
-          <Building2 className="w-10 h-10 text-emerald-600" />{t("enterprise_smart_con")}</h1>
-        <p className="text-gray-500 mt-3 text-lg">{t("direct__transparent_")}</p>
+      <div className="flex items-start sm:items-center gap-3">
+        <Building2 className="w-8 h-8 text-[#047857] shrink-0" />
+        <div>
+          <h1 className="text-[20px] sm:text-2xl font-bold text-gray-900 dark:text-white tracking-tight">{t("enterprise_smart_con")}</h1>
+          <p className="text-gray-600 dark:text-gray-300 mt-0.5 text-sm">{t("direct__transparent_")}</p>
+        </div>
       </div>
 
       {loading ? (
@@ -78,14 +80,14 @@ const EnterpriseB2B = () => {
               key={partner.id} 
               className="bg-white rounded-3xl shadow-lg border border-gray-100 overflow-hidden"
             >
-              <div className="bg-gradient-to-r from-gray-900 to-gray-800 p-6 flex justify-between items-center text-white">
-                <div>
-                  <h2 className="text-2xl font-black">{partner.name}</h2>
-                  <p className="text-gray-400 font-medium flex items-center gap-2 mt-1"><Tractor size={16}/> {partner.organization_type}</p>
+              <div className="bg-[#F8FAFC] dark:bg-slate-800/70 border-b border-gray-200 dark:border-slate-700 p-4 sm:p-5 flex flex-wrap justify-between items-center gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-lg sm:text-xl font-bold text-gray-900 dark:text-white truncate">{partner.name}</h2>
+                  <p className="text-gray-600 dark:text-slate-300 text-xs sm:text-sm font-medium flex items-center gap-1.5 mt-0.5"><Tractor size={15} className="text-[#047857]"/> {partner.organization_type}</p>
                 </div>
-                <div className="text-right">
-                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">{t("farm_health_score")}</p>
-                  <p className={`text-3xl font-black ${partner.farm_health_score >= 85 ? 'text-emerald-400' : 'text-orange-400'}`}>
+                <div className="text-left sm:text-right">
+                  <p className="text-xs font-bold text-gray-500 dark:text-slate-400 uppercase tracking-wider">{t("farm_health_score")}</p>
+                  <p className={`text-xl sm:text-2xl font-bold ${partner.farm_health_score >= 85 ? 'text-[#047857] dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
                     {partner.farm_health_score != null ? `${partner.farm_health_score}/100` : 'No telemetry'}
                   </p>
                 </div>
@@ -101,7 +103,7 @@ const EnterpriseB2B = () => {
                   ) : partner.available_crops.map((crop, cIdx) => {
                     const key = `${partner.id}-${crop.name}`;
                     return (
-                    <div key={cIdx} className="bg-gray-50 rounded-2xl p-4 border border-gray-100 flex justify-between items-center hover:shadow-md transition">
+                    <div key={cIdx} className="bg-gray-50 rounded-2xl p-3.5 sm:p-4 border border-gray-100 flex flex-wrap justify-between items-center gap-3 hover:shadow-md transition">
                       <div>
                         <p className="font-bold text-lg text-gray-900">{crop.name}</p>
                         <p className="text-sm text-gray-500 flex items-center gap-1 mt-1">

@@ -13,7 +13,7 @@ import { LoadingState } from '../ui/StateFeedback';
 import NotificationDropdown from './NotificationDropdown';
 import { setAppLanguage } from '../../utils/languageUtils';
 import NotificationListener from '../NotificationListener';
-import WorkspaceSwitcher from './WorkspaceSwitcher';
+import WorkspaceSwitcher, { getWorkspaceOptionsForUser } from './WorkspaceSwitcher';
 import { LogoIcon } from '../common/AppLogo';
 
 const DELIVERY_NAV_ITEMS = [
@@ -174,6 +174,28 @@ const DeliveryLayout = () => {
         </nav>
 
         <div className="p-3 border-t border-[#E2E8F0] dark:border-slate-800 space-y-1 shrink-0">
+          {getWorkspaceOptionsForUser(user, 'delivery').length > 0 && (
+            <div className="space-y-1 pb-1.5 border-b border-[#E2E8F0] dark:border-slate-800">
+              {getWorkspaceOptionsForUser(user, 'delivery')
+                .filter((ws) => ws.id !== 'delivery')
+                .map((ws) => {
+                  const WsIcon = ws.icon;
+                  return (
+                    <Link
+                      key={ws.id}
+                      to={ws.to}
+                      title={ws.label}
+                      className={`flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-[#0F172A] dark:text-slate-200 hover:bg-[#047857]/10 hover:text-[#047857] dark:hover:text-emerald-300 transition ${
+                        !isSidebarOpen ? 'lg:justify-center lg:px-2' : ''
+                      }`}
+                    >
+                      <WsIcon size={15} className="shrink-0 text-[#047857]" />
+                      <span className={`${!isSidebarOpen ? 'lg:hidden' : 'block'} truncate`}>{ws.label}</span>
+                    </Link>
+                  );
+                })}
+            </div>
+          )}
           <button
             type="button"
             onClick={handleLogout}
@@ -193,27 +215,30 @@ const DeliveryLayout = () => {
           isSidebarOpen ? 'lg:pl-60' : 'lg:pl-[72px]'
         }`}
       >
-        <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-[#E2E8F0] dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <header
+          className="sticky top-0 z-40 min-h-[56px] sm:min-h-[64px] bg-white dark:bg-slate-900 border-b border-[#E2E8F0] dark:border-slate-800 px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2 sm:gap-3"
+          style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+        >
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setIsSidebarOpen((v) => !v)}
               aria-label="Toggle Delivery Sidebar"
-              className="p-2 rounded-lg text-[#64748B] dark:text-slate-300 hover:bg-[#F8FAFC] dark:hover:bg-slate-800 transition shrink-0 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[#64748B] dark:text-slate-300 hover:bg-[#F8FAFC] dark:hover:bg-slate-800 transition shrink-0 cursor-pointer"
             >
-              <Menu size={18} />
+              <Menu size={20} />
             </button>
 
-            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm min-w-0">
-              <Link to="/deliveries" className="font-medium text-[#64748B] dark:text-slate-400 hover:text-[#047857]">
+            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm min-w-0 truncate">
+              <Link to="/deliveries" className="font-medium text-[#64748B] dark:text-slate-400 hover:text-[#047857] shrink-0">
                 Deliveries
               </Link>
               <ChevronRight size={14} className="text-[#64748B] shrink-0" />
-              <span className="font-semibold text-[#0F172A] dark:text-white">{activeNav.label}</span>
+              <span className="font-semibold text-[#0F172A] dark:text-white truncate">{activeNav.label}</span>
             </nav>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <NotificationDropdown />
             <WorkspaceSwitcher currentPortal="delivery" />
 
@@ -221,9 +246,9 @@ const DeliveryLayout = () => {
               type="button"
               onClick={handleToggleTheme}
               aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="p-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#0F172A] dark:text-slate-200 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#0F172A] dark:text-slate-200 cursor-pointer"
             >
-              {isDark ? <Sun size={16} /> : <Moon size={16} />}
+              {isDark ? <Sun size={18} /> : <Moon size={18} />}
             </button>
 
             <div className="relative">
@@ -231,9 +256,9 @@ const DeliveryLayout = () => {
                 type="button"
                 onClick={() => setIsLangOpen((v) => !v)}
                 aria-label="Switch language"
-                className="p-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#0F172A] dark:text-slate-200 cursor-pointer"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#0F172A] dark:text-slate-200 cursor-pointer"
               >
-                <Globe size={16} />
+                <Globe size={18} />
               </button>
               {isLangOpen && (
                 <div className="absolute right-0 mt-2 w-40 bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-[#E2E8F0] dark:border-slate-700 py-1.5 z-50">
@@ -258,7 +283,7 @@ const DeliveryLayout = () => {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-5 pb-24 lg:pb-8 min-w-0">
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-5 pb-24 lg:pb-6 min-w-0">
           <Suspense fallback={<LoadingState label="Loading deliveries..." cards={3} />}>
             <Outlet />
           </Suspense>
@@ -267,7 +292,8 @@ const DeliveryLayout = () => {
 
       <nav
         aria-label="Delivery mobile navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-[#E2E8F0] dark:border-slate-800 px-2 flex items-center justify-around"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 min-h-[60px] bg-white dark:bg-slate-900 border-t border-[#E2E8F0] dark:border-slate-800 px-2 pt-1 flex items-center justify-around"
+        style={{ paddingBottom: 'max(0.35rem, env(safe-area-inset-bottom, 0.35rem))' }}
       >
         {MOBILE_BOTTOM_ITEMS.map((item) => {
           const Icon = item.icon;

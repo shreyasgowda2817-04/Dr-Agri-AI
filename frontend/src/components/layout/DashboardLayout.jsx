@@ -15,7 +15,7 @@ import { setAppLanguage } from '../../utils/languageUtils';
 import GlobalSearch from './GlobalSearch';
 import NotificationDropdown from './NotificationDropdown';
 import BottomNav from './BottomNav';
-import WorkspaceSwitcher from './WorkspaceSwitcher';
+import WorkspaceSwitcher, { getWorkspaceOptionsForUser } from './WorkspaceSwitcher';
 
 const DashboardLayout = () => {
   const { t, i18n } = useTranslation();
@@ -89,19 +89,22 @@ const DashboardLayout = () => {
           isSidebarOpen ? 'lg:pl-64' : 'lg:pl-20'
         }`}
       >
-        {/* Top Navbar */}
-        <header className={`${isFullBleedMarketplace ? 'hidden' : 'flex'} bg-white dark:bg-gray-800 border-b border-gray-100 dark:border-gray-700 h-16 sm:h-20 items-center justify-between px-3 sm:px-6 lg:px-8 sticky top-0 z-30 shadow-sm transition-colors w-full`}>
-          <div className="flex-1 flex items-center gap-2 sm:gap-4 min-w-0 mr-2 sm:mr-4">
+        {/* Top Navbar (56px mobile / 64px desktop, solid surface avoids backdrop-filter fixed traps) */}
+        <header
+          className={`${isFullBleedMarketplace ? 'hidden' : 'flex'} bg-white dark:bg-gray-800 border-b border-gray-200/80 dark:border-gray-700 min-h-[56px] sm:min-h-[64px] items-center justify-between px-3 sm:px-6 lg:px-8 py-1.5 sticky top-0 z-40 shadow-2xs transition-colors w-full`}
+          style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+        >
+          <div className="flex-1 flex items-center gap-2 sm:gap-3 min-w-0 mr-2 sm:mr-4">
             <button
               onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-              className="p-2 text-gray-500 dark:text-gray-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition shrink-0"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center text-gray-600 dark:text-gray-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-xl transition shrink-0 cursor-pointer"
               aria-label="Toggle Sidebar"
             >
-              <Menu size={22} className="sm:w-6 sm:h-6" />
+              <Menu size={22} />
             </button>
             <GlobalSearch />
           </div>
-          <div className="flex items-center gap-1.5 sm:gap-3 lg:gap-4 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2.5 lg:gap-3 shrink-0">
             <WorkspaceSwitcher currentPortal="farmer" />
             <NotificationDropdown />
 
@@ -110,7 +113,7 @@ const DashboardLayout = () => {
               type="button"
               aria-label="Open Shopping Cart"
               onClick={() => dispatch(openCart())}
-              className="relative bg-gray-50 dark:bg-gray-700 p-2.5 rounded-xl border border-gray-100 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-gray-600 transition cursor-pointer"
+              className="relative bg-gray-50 dark:bg-gray-700 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-gray-200/80 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-gray-600 transition cursor-pointer"
             >
               <ShoppingCart size={20} />
               <AnimatePresence>
@@ -202,6 +205,30 @@ const DashboardLayout = () => {
                       </Link>
                     </div>
 
+                    {getWorkspaceOptionsForUser(user, 'farmer').length > 0 && (
+                      <div className="px-3.5 py-2 border-t border-gray-100 dark:border-gray-700">
+                        <div className="text-[11px] font-bold uppercase text-gray-400 mb-1.5">
+                          Switch Portal
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          {getWorkspaceOptionsForUser(user, 'farmer').map((ws) => (
+                            <Link
+                              key={ws.id}
+                              to={ws.to}
+                              onClick={() => setIsAccountOpen(false)}
+                              className={`px-2 py-1.5 rounded-lg text-xs font-bold border text-center truncate transition ${
+                                ws.id === 'farmer'
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-gray-50 dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-600 hover:border-emerald-500'
+                              }`}
+                            >
+                              {ws.shortLabel || ws.label}
+                            </Link>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="px-3.5 py-2.5 border-t border-gray-100 dark:border-gray-700">
                       <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase text-gray-400 mb-1.5">
                         <Globe size={12} /> Language
@@ -250,8 +277,8 @@ const DashboardLayout = () => {
           </div>
         </header>
 
-        <main className={`flex-grow flex flex-col min-w-0 w-full max-w-full ${isAiAssistant ? 'p-0 overflow-hidden pb-20 md:pb-0' : isProductDetailsPage ? 'p-0 pb-0' : isMarketplaceHome ? 'p-0 pb-20 md:pb-0' : 'pt-2 sm:pt-4 pb-20 md:pb-0'}`}>
-          <div className={`w-full flex-grow min-w-0 ${isAiAssistant ? 'p-0 max-w-full h-full' : isFullBleedMarketplace ? 'p-0 max-w-full' : 'max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8'}`}>
+        <main className={`flex-grow flex flex-col min-w-0 w-full max-w-full ${isAiAssistant ? 'p-0 overflow-hidden h-[calc(100dvh-3.5rem-4rem)] md:h-[calc(100dvh-4rem)]' : isProductDetailsPage ? 'p-0 pb-0' : isMarketplaceHome ? 'p-0 pb-20 md:pb-0' : 'pb-24 md:pb-8'}`}>
+          <div className={`w-full flex-grow min-w-0 ${isAiAssistant ? 'p-0 max-w-full h-full' : isFullBleedMarketplace ? 'p-0 max-w-full' : 'max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-5'}`}>
             <Suspense fallback={<LoadingState label="Loading page..." cards={3} />}>
               <Outlet />
             </Suspense>

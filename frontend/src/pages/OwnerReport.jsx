@@ -165,7 +165,7 @@ const OwnerReport = () => {
   const isShared = Boolean(result.is_public || result.share_consent);
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 pb-24 space-y-6">
+    <div className="max-w-5xl mx-auto space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-[#13261F] rounded-2xl p-4 sm:p-5 border border-gray-200/80 dark:border-[#1E3B2F] shadow-sm">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">

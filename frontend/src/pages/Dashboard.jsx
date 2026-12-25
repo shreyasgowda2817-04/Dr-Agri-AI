@@ -338,117 +338,99 @@ const Dashboard = () => {
   };
 
   return (
-    <div className="w-full max-w-7xl mx-auto py-2 sm:py-6 pb-24 md:pb-8 overflow-hidden space-y-6">
-      {/* ─── MOBILE-ONLY ILLUSTRATIVE HERO BANNER (< 768px) ─── */}
-      <div className="block md:hidden w-full rounded-2xl sm:rounded-3xl overflow-hidden relative shadow-lg border border-[#096B50]/30 bg-gray-950">
-        <img
-          src="/dr_agri_banner.png"
-          alt="Dr Agri AI Farmer and Crop Field"
-          className="absolute inset-0 w-full h-full object-cover object-[78%_center] select-none"
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-gray-950 via-gray-950/80 to-gray-900/35"></div>
-        <div className="absolute inset-0 bg-gradient-to-r from-gray-950/95 via-gray-950/70 to-transparent"></div>
-
-        <div className="relative z-10 p-4 xs:p-5 flex flex-col justify-between min-h-[250px] xs:min-h-[265px]">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="inline-flex items-center gap-1.5 bg-[#103D32]/90 backdrop-blur-md px-2.5 py-1 rounded-full border border-[#D3F881]/30 text-[11px] font-bold text-[#D3F881] shadow-xs">
-              <Sparkles size={12} />
-              <span>Dr. Agri AI</span>
-              <span className="opacity-60">•</span>
-              <span className="text-emerald-100 font-medium">Smart Farm</span>
-            </div>
-
-            {loadingTelemetry ? (
-              <div className="inline-flex items-center gap-1.5 bg-black/55 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/15 text-[11px] text-gray-300 animate-pulse">
-                <Cloud size={13} />
-                <span>Locating...</span>
-              </div>
-            ) : weather?.current ? (
-              <div className="inline-flex items-center gap-1.5 bg-black/60 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/20 shadow-xs text-white">
-                {renderWeatherIcon(weather.current.weather_code, 13)}
-                <span className="font-extrabold text-xs">{Math.round(weather.current.temperature_2m)}{t('_c')}</span>
-                <span className="text-white/30 text-[10px]">•</span>
-                <span className="text-[#D3F881] text-[11px] font-medium truncate max-w-[115px] flex items-center gap-0.5">
-                  <MapPin size={10} className="shrink-0" />
-                  {weather.location_name || (isGpsActive ? gpsLocationName : (user?.location || 'My Farm'))}
-                </span>
-              </div>
-            ) : null}
-          </div>
-
-          <div className="mt-3 xs:mt-4 space-y-2">
-            <div>
-              <p className="text-[#D3F881] text-xs font-bold tracking-wide uppercase flex items-center gap-1">
-                <span>{t('welcome')}, {user?.name ? user.name.split(' ')[0] : 'Farmer'}</span>
+    <div className="w-full max-w-7xl mx-auto overflow-hidden space-y-4 sm:space-y-5">
+      {/* ─── COMPACT MOBILE FARMER BAR (< 768px) ─── */}
+      <div className="block md:hidden w-full rounded-2xl border border-emerald-200/80 dark:border-[#1E3B2F] bg-white dark:bg-[#0F2920] p-3.5 shadow-2xs space-y-2.5">
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src="/dr_agri_banner.png"
+              alt="Dr Agri AI Farmer and Crop Field"
+              className="w-12 h-12 rounded-xl object-cover shrink-0 border border-emerald-200/70 dark:border-[#1E3B2F]"
+            />
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#047857] dark:text-[#D3F881] truncate">
+                {t('welcome')}, {user?.name ? user.name.split(' ')[0] : 'Farmer'}
               </p>
-              <h2 className="text-xl xs:text-2xl font-black text-white tracking-tight leading-tight mt-0.5 drop-shadow-xs">
+              <h2 className="text-lg font-bold text-gray-900 dark:text-white tracking-tight leading-tight truncate">
                 {t('live_crop_monitoring')}
               </h2>
             </div>
-
-            <p className="text-gray-200 text-xs xs:text-sm font-medium leading-relaxed max-w-[270px] xs:max-w-xs drop-shadow-xs">
-              Instant AI disease diagnosis & health insights for your crops.
-            </p>
-
-            <div className="pt-1.5 flex items-center gap-2.5 flex-wrap">
-              <Link
-                to="/scan"
-                className="inline-flex items-center justify-center gap-2 bg-[#096B50] hover:bg-[#103D32] active:scale-95 text-white px-5 py-2.5 rounded-xl text-xs xs:text-sm font-bold shadow-lg border border-[#D3F881]/40 transition-all duration-150"
-              >
-                <Zap size={16} />
-                <span>Scan Now</span>
-                <ArrowRight size={14} className="text-[#D3F881]" />
-              </Link>
-              <Link
-                to="/notifications"
-                className="inline-flex items-center gap-1.5 bg-white/10 backdrop-blur-md text-white px-3 py-2 rounded-xl text-xs font-bold border border-white/15"
-              >
-                <Bell size={14} /> {unreadNotifications > 0 ? `${unreadNotifications} Alerts` : 'Alerts'}
-              </Link>
-            </div>
           </div>
+
+          {loadingTelemetry ? (
+            <div className="inline-flex items-center gap-1 bg-gray-100 dark:bg-[#13261F] px-2.5 py-1 rounded-full text-xs text-gray-500 animate-pulse shrink-0">
+              <Cloud size={12} />
+              <span>...</span>
+            </div>
+          ) : weather?.current ? (
+            <div className="inline-flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/70 dark:border-emerald-800/60 px-2.5 py-1 rounded-full text-gray-900 dark:text-white shrink-0">
+              {renderWeatherIcon(weather.current.weather_code, 13)}
+              <span className="font-bold text-xs tabular-nums">{Math.round(weather.current.temperature_2m)}{t('_c')}</span>
+              <span className="text-xs text-[#047857] dark:text-[#D3F881] font-medium truncate max-w-[76px] flex items-center gap-0.5">
+                <MapPin size={10} className="shrink-0" />
+                {weather.location_name || (isGpsActive ? gpsLocationName : (user?.location || 'Farm'))}
+              </span>
+            </div>
+          ) : null}
+        </div>
+
+        <p className="text-xs text-gray-600 dark:text-gray-300 leading-snug">
+          Instant AI disease diagnosis & health insights for your crops.
+        </p>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <Link
+            to="/scan"
+            className="inline-flex items-center justify-center gap-1.5 bg-[#096B50] hover:bg-[#103D32] active:scale-95 text-white px-4 min-h-[44px] py-2 rounded-xl text-sm font-bold shadow-xs transition"
+          >
+            <Zap size={16} />
+            <span>Scan Now</span>
+            <ArrowRight size={14} className="text-[#D3F881]" />
+          </Link>
+          <Link
+            to="/notifications"
+            className="inline-flex items-center gap-1.5 bg-gray-50 dark:bg-[#13261F] text-gray-800 dark:text-gray-100 px-3 min-h-[44px] py-2 rounded-xl text-xs font-bold border border-gray-200 dark:border-[#1E3B2F]"
+          >
+            <Bell size={14} className="text-[#096B50] dark:text-[#D3F881]" />
+            <span>{unreadNotifications > 0 ? `${unreadNotifications} Alerts` : 'Alerts'}</span>
+          </Link>
         </div>
       </div>
 
-      {/* ─── DESKTOP & TABLET BANNER HEADER (>= 768px) ─── */}
-      <div className="hidden md:flex w-full min-h-[16rem] sm:h-72 rounded-3xl overflow-hidden relative shadow-sm border border-gray-200 dark:border-[#1E3B2F] flex-col justify-between">
-        <img
-          src="/dashboard-banner.jpg"
-          alt="Smart Farm Dashboard Banner"
-          className="absolute inset-0 w-full h-full object-cover object-[center_25%]"
-        />
-        <div className="absolute inset-0 bg-gradient-to-b from-gray-900/85 via-gray-900/35 to-gray-900/90"></div>
-
-        <div className="relative z-10 p-6 md:p-8 flex justify-between items-start gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-3">
-              <h1 className="text-3xl font-bold text-white tracking-tight drop-shadow-sm">
+      {/* ─── COMPACT DESKTOP & TABLET HEADER BAR (>= 768px) ─── */}
+      <div className="hidden md:flex w-full rounded-2xl border border-gray-200 dark:border-[#1E3B2F] bg-white dark:bg-[#0F2920] px-5 py-4 shadow-2xs items-center justify-between gap-4">
+        <div className="flex items-center gap-4 min-w-0">
+          <img
+            src="/dashboard-banner.jpg"
+            alt="Smart Farm Dashboard Banner"
+            className="w-16 h-16 rounded-xl object-cover shrink-0 border border-gray-200 dark:border-[#1E3B2F]"
+          />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-bold text-gray-900 dark:text-white tracking-tight">
                 {t('overview')}
               </h1>
               {weather?.current && (
-                <div className="flex items-center gap-1.5 bg-black/45 backdrop-blur-md px-3 py-1 rounded-full border border-white/20 shadow-sm">
-                  {renderWeatherIcon(weather.current.weather_code, 15)}
-                  <span className="text-white font-bold text-sm">{Math.round(weather.current.temperature_2m)}{t('_c')}</span>
+                <div className="inline-flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/70 dark:border-emerald-800 px-2.5 py-0.5 rounded-full">
+                  {renderWeatherIcon(weather.current.weather_code, 14)}
+                  <span className="text-gray-900 dark:text-white font-bold text-xs tabular-nums">{Math.round(weather.current.temperature_2m)}{t('_c')}</span>
                 </div>
               )}
+              <span className="text-xs font-bold uppercase tracking-wider text-[#047857] dark:text-[#D3F881]">
+                {t('live_crop_monitoring')}
+              </span>
             </div>
-            <p className="text-gray-200 text-sm mt-1 drop-shadow-sm font-medium">
+            <p className="text-gray-600 dark:text-gray-300 text-sm mt-0.5 truncate">
               {t('welcome')} {user?.name}. {t('heres_whats_happening')}
             </p>
           </div>
-
-          <div className="flex items-center gap-3">
-            <Link to="/scan" className="bg-[#096B50] hover:bg-[#103D32] text-white px-5 py-2.5 rounded-xl text-sm font-bold transition flex items-center gap-2 shadow-lg border border-[#D3F881]/40">
-              <Zap size={16} />{t("new_ai_scan")}
-            </Link>
-          </div>
         </div>
 
-        <div className="relative z-10 p-6 md:p-8 flex justify-between items-end mt-auto">
-          <div className="text-white">
-            <p className="text-xs font-bold tracking-wider text-[#D3F881] mb-0.5 uppercase">{t("dr_agri_1_0")}</p>
-            <h2 className="text-2xl font-semibold tracking-tight">{t('live_crop_monitoring')}</h2>
-          </div>
+        <div className="flex items-center gap-3 shrink-0">
+          <Link to="/scan" className="bg-[#096B50] hover:bg-[#103D32] text-white px-4 min-h-[44px] py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 shadow-xs">
+            <Zap size={16} />{t("new_ai_scan")}
+          </Link>
         </div>
       </div>
 

@@ -381,7 +381,7 @@ const FarmManager = ({ embedded = false, onPlotChanged = null }) => {
         </button>
       </div>
 
-      <div className={`flex flex-col md:flex-row w-full overflow-hidden bg-gray-50 dark:bg-[#0D1A15] transition-colors rounded-2xl border border-gray-200 dark:border-[#1E3B2F] shadow-sm ${embedded ? 'md:h-[620px]' : 'md:h-[calc(100vh-6rem)]'}`}>
+      <div className={`flex flex-col md:flex-row w-full overflow-hidden bg-gray-50 dark:bg-[#0D1A15] transition-colors rounded-2xl border border-gray-200 dark:border-[#1E3B2F] shadow-sm ${embedded ? 'md:h-[620px]' : 'md:h-[calc(100dvh-7.5rem)]'}`}>
         <ConfirmModal
           isOpen={confirmModal.isOpen}
           onClose={() => setConfirmModal({ isOpen: false, id: null })}

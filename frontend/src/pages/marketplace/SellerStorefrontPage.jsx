@@ -57,7 +57,7 @@ const SellerStorefrontPage = () => {
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8">
+    <div className="max-w-7xl mx-auto space-y-5">
       <Link to="/marketplace" className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:text-[#047857]">
         <ArrowLeft size={15} /> Back to Marketplace
       </Link>

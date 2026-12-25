@@ -74,20 +74,20 @@ const PublicReport = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#F7F9F4] pt-8 pb-16 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F7F9F4] py-5 sm:py-8 px-4 sm:px-6 lg:px-8">
       <SEO title="Shared Agronomy Report | Dr Agri AI" pathname={`/report/${id || ''}`} noindex nofollow trackView={false} />
       <div className="max-w-[1000px] mx-auto">
         {/* Top bar */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-5 gap-3">
           <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 mb-2">
-              <Sparkles size={14} />
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 mb-1.5">
+              <Sparkles size={13} />
               <span>Public Agronomy Diagnostic Report</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight flex items-center gap-3">
+            <h1 className="text-[20px] sm:text-2xl font-bold text-gray-900 tracking-tight flex items-center gap-2">
               {t("shared_analysis_repo")}
             </h1>
-            <p className="text-xs sm:text-sm text-gray-500 mt-1">
+            <p className="text-xs sm:text-sm text-gray-600 mt-0.5">
               Verified pathology biomarkers and 4-stage agronomic recovery protocol.
             </p>
           </div>

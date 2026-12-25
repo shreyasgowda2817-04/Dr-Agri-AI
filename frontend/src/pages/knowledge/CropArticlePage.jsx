@@ -176,44 +176,44 @@ const CropArticlePage = ({ forcedLang = 'en' }) => {
         jsonLd={schemas}
       />
 
-      <article className="space-y-6">
-        <header className="bg-[#103D32] text-white rounded-3xl p-6 sm:p-10 space-y-4">
+      <article className="space-y-5">
+        <div className="bg-white dark:bg-[#0F2920] border border-[#096B50]/15 rounded-2xl p-4 sm:p-6 space-y-3">
           <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-            <span className="px-3 py-1 rounded-full bg-[#D3F881] text-[#103D32]">{cropLabel}</span>
-            <span className="px-3 py-1 rounded-full bg-white/10 text-emerald-100 inline-flex items-center gap-1">
-              <ShieldCheck size={13} />
+            <span className="px-2.5 py-0.5 rounded-full bg-[#096B50] text-white">{cropLabel}</span>
+            <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-[#047857] dark:text-[#D3F881] border border-emerald-200 dark:border-emerald-800 inline-flex items-center gap-1">
+              <ShieldCheck size={12} />
               {isCms ? cmsArticle.review_status || 'Published Reference' : staticArticle.reviewStatus}
             </span>
-            <span className="px-3 py-1 rounded-full bg-white/10 text-emerald-100 inline-flex items-center gap-1">
-              <Calendar size={13} /> Published: {publishedDate} &middot; Updated: {modifiedDate}
+            <span className="text-xs text-gray-500 dark:text-emerald-100/75 inline-flex items-center gap-1">
+              <Calendar size={12} /> Updated: {modifiedDate}
             </span>
           </div>
 
-          <h1 className="text-2xl sm:text-4xl font-black tracking-tight">{headingText}</h1>
+          <h1 className="text-[20px] sm:text-2xl font-bold text-[#103D32] dark:text-white tracking-tight leading-tight">{headingText}</h1>
           {!isCms && (
-            <p className="text-xs sm:text-sm text-[#D3F881] font-semibold">
+            <p className="text-xs sm:text-sm text-[#047857] dark:text-[#D3F881] font-semibold">
               {staticArticle.localNames} &bull; {staticArticle.pathogenOrCause}
             </p>
           )}
-          <p className="text-sm sm:text-base text-emerald-100 max-w-3xl leading-relaxed">{descText}</p>
+          <p className="text-sm text-gray-600 dark:text-emerald-100/85 max-w-3xl leading-snug">{descText}</p>
 
-          <div className="flex flex-wrap items-center gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
             <button
               type="button"
               onClick={handleScanCta}
-              className="min-h-[44px] px-6 py-2.5 rounded-2xl bg-[#D3F881] text-[#103D32] font-black text-sm inline-flex items-center gap-2 hover:brightness-95 transition cursor-pointer"
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-[#096B50] hover:bg-[#103D32] text-white font-bold text-sm inline-flex items-center gap-2 transition cursor-pointer"
             >
               <Camera size={16} /> Scan Your Crop Leaf
             </button>
             <button
               type="button"
               onClick={handleShare}
-              className="min-h-[44px] px-4 py-2.5 rounded-2xl border border-white/25 text-white font-bold text-sm inline-flex items-center gap-2 hover:bg-white/10 transition cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-[#096B50]/25 text-[#103D32] dark:text-white font-bold text-sm inline-flex items-center gap-2 hover:bg-[#F7F9F4] dark:hover:bg-[#103D32] transition cursor-pointer"
             >
               <Share2 size={15} /> {shareNote || 'Copy Guide Link'}
             </button>
           </div>
-        </header>
+        </div>
 
         {isCms ? (
           <section className="bg-white dark:bg-[#0F2920] rounded-3xl p-6 sm:p-8 border border-[#096B50]/15 prose dark:prose-invert max-w-none space-y-4">

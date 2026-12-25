@@ -157,15 +157,15 @@ const ScanHistory = ({
   }
 
   return (
-    <div className={embedded ? 'space-y-6' : 'max-w-5xl mx-auto px-4 sm:px-6 py-6 pb-28 space-y-6'}>
+    <div className={embedded ? 'space-y-5' : 'max-w-5xl mx-auto space-y-5'}>
       {!embedded && (
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-[#103D32] dark:text-white flex items-center gap-2.5">
-              <History className="text-[#096B50] dark:text-[#D3F881]" size={26} />
+            <h1 className="text-[20px] sm:text-2xl font-bold text-[#103D32] dark:text-white flex items-center gap-2">
+              <History className="text-[#096B50] dark:text-[#D3F881]" size={22} />
               {t('scan_history', 'Scan History')}
             </h1>
-            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+            <p className="text-sm text-gray-600 dark:text-gray-300 mt-0.5">
               Review past crop diagnoses, track recovery, or upload queued offline photos.
             </p>
           </div>

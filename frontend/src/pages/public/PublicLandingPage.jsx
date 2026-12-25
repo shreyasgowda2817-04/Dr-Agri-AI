@@ -331,31 +331,31 @@ const PublicLandingPage = ({ slug, forcedLang = 'en' }) => {
         jsonLd={schemas}
       />
 
-      <section className="bg-[#103D32] text-white rounded-3xl p-6 sm:p-10 space-y-5">
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#D3F881]/15 text-[#D3F881] text-xs font-bold">
-          <Camera size={14} /> {cfg.badge[lang] || cfg.badge.en}
+      <section className="bg-white dark:bg-[#0F2920] border border-[#096B50]/15 rounded-2xl p-4 sm:p-6 space-y-3">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[#047857] dark:text-[#D3F881] text-xs font-bold">
+          <Camera size={13} /> {cfg.badge[lang] || cfg.badge.en}
         </span>
-        <h1 className="text-2xl sm:text-4xl font-black tracking-tight max-w-3xl">{meta.h1}</h1>
-        <p className="text-sm sm:text-base text-emerald-100 max-w-3xl leading-relaxed">{meta.description}</p>
-        <div className="flex flex-wrap gap-3 pt-1">
+        <h1 className="text-[20px] sm:text-2xl font-bold text-[#103D32] dark:text-white tracking-tight max-w-3xl leading-tight">{meta.h1}</h1>
+        <p className="text-sm text-gray-600 dark:text-emerald-100/85 max-w-3xl leading-snug">{meta.description}</p>
+        <div className="flex flex-wrap gap-2.5 pt-1">
           <button
             type="button"
             onClick={handleGoAuthFeature}
-            className="min-h-[44px] px-6 py-3 rounded-2xl bg-[#D3F881] text-[#103D32] font-black text-sm inline-flex items-center gap-2 hover:brightness-95 transition cursor-pointer"
+            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#096B50] hover:bg-[#103D32] text-white font-bold text-sm inline-flex items-center gap-2 transition cursor-pointer"
           >
             <span>{cfg.cta[lang] || cfg.cta.en}</span>
             <ArrowRight size={16} />
           </button>
           <Link
             to={buildLocalizedPath(lang, '/crop-library')}
-            className="min-h-[44px] px-5 py-3 rounded-2xl border border-white/25 text-white font-bold text-sm inline-flex items-center gap-2 hover:bg-white/10 transition"
+            className="min-h-[44px] px-4 py-2.5 rounded-xl border border-[#096B50]/25 text-[#103D32] dark:text-white font-bold text-sm inline-flex items-center gap-2 hover:bg-[#F7F9F4] dark:hover:bg-[#103D32] transition"
           >
             <BookOpen size={16} /> Explore Crop Library
           </Link>
         </div>
       </section>
 
-      <section className="bg-white dark:bg-[#0F2920] rounded-3xl p-6 sm:p-8 border border-[#096B50]/15 space-y-5">
+      <section className="bg-white dark:bg-[#0F2920] rounded-2xl p-4 sm:p-6 border border-[#096B50]/15 space-y-4">
         <h2 className="text-xl font-black flex items-center gap-2">
           <ShieldCheck size={20} className="text-[#096B50] dark:text-[#D3F881]" />
           <span>{lang === 'kn' ? 'ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತದೆ' : lang === 'hi' ? 'कदम-दर-कदम मार्गदर्शन' : 'How This Works for Farmers'}</span>

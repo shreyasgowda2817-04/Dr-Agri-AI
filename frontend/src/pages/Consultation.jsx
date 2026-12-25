@@ -9,6 +9,7 @@ import api from '../services/api';
 import { toast } from 'react-toastify';
 import useQueryTab from '../hooks/useQueryTab';
 import PageTabBar from '../components/ui/PageTabBar';
+import { PageContainer, PageHeader, CompactBanner } from '../components/ui/LayoutPrimitives';
 
 const Consultation = () => {
   const { t } = useTranslation();
@@ -308,62 +309,53 @@ const Consultation = () => {
   }
 
   return (
-    <div className="max-w-6xl mx-auto py-4 sm:py-8 px-3 sm:px-6 w-full min-w-0 overflow-hidden">
+    <PageContainer maxWidth="max-w-6xl">
       {/* ─── Active Call Reconnection & Grace Period Banner ─── */}
       {resumableCall && (
-        <div className="mb-6 bg-gradient-to-r from-emerald-950 via-emerald-900 to-teal-950 border-2 border-emerald-400/40 rounded-2xl p-4 sm:p-5 text-white shadow-2xl flex flex-col sm:flex-row items-center justify-between gap-4 animate-in fade-in slide-in-from-top-4 duration-300">
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center text-emerald-300 shrink-0 shadow-inner">
-              <PhoneCall className="w-6 h-6 animate-pulse" />
+        <CompactBanner
+          icon={PhoneCall}
+          tone="emerald"
+          title="Ongoing Consultation in Progress"
+          description={
+            <>
+              Active session with <span className="font-semibold">{resumableCall.peer_name}</span> ({resumableCall.status === 'accepted' ? 'Live Call' : 'Calling'}).
+            </>
+          }
+          action={
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={dismissAndEndResumableCall}
+                className="px-3.5 min-h-[44px] py-2 rounded-xl text-xs font-bold bg-gray-100 dark:bg-slate-800 text-gray-700 dark:text-gray-200 hover:bg-gray-200 transition cursor-pointer"
+              >
+                End Call
+              </button>
+              <button
+                type="button"
+                onClick={resumeCall}
+                className="px-4 min-h-[44px] py-2 rounded-xl text-xs font-bold bg-[#047857] hover:bg-[#065f46] text-white transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Video size={14} /> Resume Call
+              </button>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-                <h4 className="text-sm sm:text-base font-bold text-white">Ongoing Consultation in Progress</h4>
-                <span className="text-xs font-bold bg-emerald-500/30 text-emerald-300 border border-emerald-400/30 px-2 py-0.5 rounded-full capitalize">
-                  {resumableCall.status === 'accepted' ? 'Live Call' : 'Calling'}
-                </span>
-              </div>
-              <p className="text-xs text-emerald-100/80 mt-0.5">
-                You have an active session with <span className="font-semibold text-white">{resumableCall.peer_name}</span>. Would you like to resume?
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
-            <button
-              onClick={dismissAndEndResumableCall}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-gray-200 hover:text-white transition"
-            >
-              End Call
-            </button>
-            <button
-              onClick={resumeCall}
-              className="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-400 hover:bg-emerald-300 text-gray-950 transition shadow-lg flex items-center gap-2 font-mono"
-            >
-              <Video size={14} /> Resume Call
-            </button>
-          </div>
-        </div>
+          }
+        />
       )}
 
-      <div className="bg-gradient-to-r from-blue-900 to-indigo-800 rounded-2xl sm:rounded-3xl p-5 sm:p-8 md:p-12 text-white mb-8 sm:mb-12 shadow-xl flex flex-col md:flex-row items-center justify-between gap-6">
-        <div className="max-w-2xl text-center md:text-left">
-          <h1 className="text-2xl sm:text-3xl font-bold mb-3 sm:mb-4 flex items-center justify-center md:justify-start gap-2 sm:gap-3">
-            <Video className="w-8 h-8 sm:w-10 sm:h-10 text-blue-300 shrink-0" />{t("live_expert_consulta")}</h1>
-          <p className="text-sm sm:text-xl text-blue-100 mb-4 sm:mb-6 leading-relaxed">{t("don_t_guess__speak_f")}</p>
-          <div className="flex flex-wrap justify-center md:justify-start gap-2 sm:gap-4">
-            <span className="flex items-center gap-1.5 sm:gap-2 bg-white/20 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full text-xs sm:text-sm font-medium backdrop-blur-sm">
-              <Clock size={14} className="sm:w-4 sm:h-4" />{t("available_24_7")}</span>
-            <span className="flex items-center gap-1.5 sm:gap-2 bg-white/20 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full text-xs sm:text-sm font-medium backdrop-blur-sm">
-              <Calendar size={14} className="sm:w-4 sm:h-4" />{t("book_instantly")}</span>
+      <PageHeader
+        title={t("live_expert_consulta")}
+        subtitle={t("don_t_guess__speak_f")}
+        badge={
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 px-2.5 py-0.5 rounded-full text-xs font-semibold">
+              <Clock size={12} /> {t("available_24_7")}
+            </span>
+            <span className="inline-flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/50 text-[#047857] dark:text-[#D3F881] border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 rounded-full text-xs font-semibold">
+              <Calendar size={12} /> {t("book_instantly")}
+            </span>
           </div>
-        </div>
-        <div className="hidden md:block">
-          <div className="w-48 h-48 bg-white/10 rounded-full flex items-center justify-center backdrop-blur-md border border-white/20 shadow-[0_0_50px_rgba(255,255,255,0.1)]">
-            <PhoneCall className="w-20 h-20 text-white/80" />
-          </div>
-        </div>
-      </div>
+        }
+      />
 
       <PageTabBar
         tabs={[
@@ -754,7 +746,7 @@ const Consultation = () => {
         </div>
       )}
 
-    </div>
+    </PageContainer>
   );
 };
 

@@ -485,7 +485,7 @@ const Finance = ({ embedded = false }) => {
     : [];
 
   return (
-    <div className={embedded ? 'w-full pb-6 overflow-hidden' : 'w-full max-w-7xl mx-auto pb-8 sm:pb-12 overflow-hidden'}>
+    <div className={embedded ? 'w-full pb-4 overflow-hidden' : 'w-full max-w-7xl mx-auto overflow-hidden'}>
 
       {/* Duplicate Entry Review Banner (Farmer-Confirmed Resolution Only) */}
       {duplicates.length > 0 && (

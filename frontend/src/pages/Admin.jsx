@@ -17,6 +17,7 @@ import AdminOperationsModules from '../components/admin/AdminOperationsModules';
 import AdminDeliverySuite from '../components/admin/AdminDeliverySuite';
 import AdminDetailDrawer from '../components/admin/AdminDetailDrawer';
 import AdminMarketplaceGovModule from '../components/admin/AdminMarketplaceGovModule';
+import { normalizeUserRole } from '../config/navigationConfig';
 
 const DELIVERY_SUITE_TABS = new Set([
   'delivery-dashboard',
@@ -734,7 +735,7 @@ const Admin = ({ defaultTab = 'overview' }) => {
           onRefresh={() => fetchTabData(activeTab)}
           onOpenRoleModal={(u) => {
             setRoleUser(u);
-            setSelectedRole(u.role || 'FARMER');
+            setSelectedRole(normalizeUserRole(u.role));
             setShowRoleModal(true);
           }}
           onOpenUserEditModal={(u) => {

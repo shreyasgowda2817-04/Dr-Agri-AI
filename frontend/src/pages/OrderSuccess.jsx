@@ -40,21 +40,25 @@ const OrderSuccess = () => {
   };
 
   return (
-    <div className="max-w-3xl mx-auto py-12 px-4">
+    <div className="max-w-3xl mx-auto">
       <motion.div
-        initial={{ opacity: 0, scale: 0.96, y: 12 }}
+        initial={{ opacity: 0, scale: 0.98, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="bg-white dark:bg-[#11261E] border border-slate-200 dark:border-[#1E3B2F] rounded-3xl shadow-xl overflow-hidden text-center"
+        className="bg-white dark:bg-[#11261E] border border-slate-200 dark:border-[#1E3B2F] rounded-2xl sm:rounded-3xl shadow-sm overflow-hidden text-center"
       >
-        <div className="bg-[#047857] py-10 flex flex-col items-center justify-center text-white">
-          <CheckCircle size={68} />
-          <h1 className="text-2xl sm:text-3xl font-bold mt-4">{t('order_successful_', 'Order Confirmed!')}</h1>
-          <p className="text-emerald-100 mt-1 font-medium text-sm sm:text-base">
-            {t('thank_you_for_shoppi', 'Thank you for ordering from Dr Agri AI.')}
-          </p>
+        <div className="px-5 py-5 sm:px-6 sm:py-6 border-b border-emerald-100 dark:border-[#1E3B2F] bg-emerald-50/70 dark:bg-emerald-950/35 flex flex-col sm:flex-row items-center justify-center gap-3 text-center sm:text-left">
+          <div className="w-12 h-12 rounded-2xl bg-[#047857] text-white flex items-center justify-center shrink-0 shadow-xs">
+            <CheckCircle size={28} />
+          </div>
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white">{t('order_successful_', 'Order Confirmed!')}</h1>
+            <p className="text-gray-600 dark:text-emerald-100/90 font-medium text-sm mt-0.5">
+              {t('thank_you_for_shoppi', 'Thank you for ordering from Dr Agri AI.')}
+            </p>
+          </div>
         </div>
 
-        <div className="p-6 sm:p-8 space-y-6">
+        <div className="p-4 sm:p-6 space-y-5">
           <p className="text-slate-600 dark:text-slate-300 text-sm">
             {t('your_order', 'Order Reference:')}{' '}
             <strong className="text-slate-900 dark:text-white bg-slate-100 dark:bg-[#0B1B15] px-3 py-1 rounded-lg">
