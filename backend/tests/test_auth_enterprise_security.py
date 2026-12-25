@@ -7,12 +7,15 @@ import pytest
 from bson import ObjectId
 from fastapi.testclient import TestClient
 
+from app.api.dependencies import get_current_admin, get_current_user
 from app.api.routes.auth import _validate_webauthn_origin
 from app.core.config import settings
 from app.core.database import get_mongo_db
 from app.core.rate_limit import limiter
 from app.core.security import compute_totp_code, decode_token, get_password_hash
 from app.main import app, lifespan
+from app.models.mongo_models import UserRole
+from app.models.user import UserResponse
 
 
 class _StatefulCursor:
@@ -336,11 +339,26 @@ def test_remember_me_session_vs_persistent_lifetime(stateful_auth_client):
 def test_email_otp_signin_attempt_limit_and_verification(stateful_auth_client):
     client, db = stateful_auth_client
 
-    with patch("app.api.routes.auth.send_auth_otp_email", new=AsyncMock(return_value={"sent": False, "channel": "in_app_only"})):
+    # Failure when configured email delivery fails must raise 503 (never fake success)
+    with patch("app.api.routes.auth._email_provider_configured", return_value=True), patch(
+        "app.api.routes.auth.send_auth_otp_email", new=AsyncMock(return_value={"sent": False, "channel": "in_app_only"})
+    ):
+        fail_req = client.post("/api/v1/auth/email-otp/request", json={"email": "mailfarmer@farm.in"})
+        assert fail_req.status_code == 503
+
+    # Delivered email must NOT expose OTP in response JSON
+    sent_mock = AsyncMock(return_value={"sent": True, "channel": "email"})
+    with patch("app.api.routes.auth._email_provider_configured", return_value=True), patch(
+        "app.api.routes.auth.send_auth_otp_email", new=sent_mock
+    ):
         req = client.post("/api/v1/auth/email-otp/request", json={"email": "mailfarmer@farm.in"})
         assert req.status_code == 200
-        preview_code = req.json()["dev_otp_preview"]
-        assert preview_code
+        assert "dev_otp_preview" not in req.json()
+        sent_code = sent_mock.call_args.args[1]
+
+        # Rapid resend within 30s throttled with 429
+        rapid = client.post("/api/v1/auth/email-otp/request", json={"email": "mailfarmer@farm.in"})
+        assert rapid.status_code == 429
 
         # Wrong attempts up to cap
         for _ in range(5):
@@ -352,19 +370,33 @@ def test_email_otp_signin_attempt_limit_and_verification(stateful_auth_client):
 
         capped = client.post(
             "/api/v1/auth/email-otp/verify",
-            json={"email": "mailfarmer@farm.in", "otp": preview_code},
+            json={"email": "mailfarmer@farm.in", "otp": sent_code},
         )
         assert capped.status_code == 429
 
-        # Request fresh code and verify cleanly
-        req2 = client.post("/api/v1/auth/email-otp/request", json={"email": "mailfarmer@farm.in"})
-        code2 = req2.json()["dev_otp_preview"]
-        ok = client.post(
-            "/api/v1/auth/email-otp/verify",
-            json={"email": "mailfarmer@farm.in", "otp": code2, "remember_me": False},
-        )
-        assert ok.status_code == 200
-        assert ok.json()["user"]["email_verified"] is True
+        # Request fresh code after exhaustion and verify cleanly
+        sent_mock2 = AsyncMock(return_value={"sent": True, "channel": "email"})
+        with patch("app.api.routes.auth.send_auth_otp_email", new=sent_mock2):
+            req2 = client.post("/api/v1/auth/email-otp/request", json={"email": "mailfarmer@farm.in"})
+            assert req2.status_code == 200
+            code2 = sent_mock2.call_args.args[1]
+            ok = client.post(
+                "/api/v1/auth/email-otp/verify",
+                json={"email": "mailfarmer@farm.in", "otp": code2, "remember_me": False},
+            )
+            assert ok.status_code == 200
+            assert ok.json()["user"]["email_verified"] is True
+
+        # Duplicate registration check rejects existing email with 409
+        sent_mock3 = AsyncMock(return_value={"sent": True, "channel": "email"})
+        with patch("app.api.routes.auth.send_auth_otp_email", new=sent_mock3):
+            client.post("/api/v1/auth/email-otp/request", json={"email": "mailfarmer@farm.in"})
+            code3 = sent_mock3.call_args.args[1]
+            dup = client.post(
+                "/api/v1/auth/email-otp/verify",
+                json={"email": "mailfarmer@farm.in", "otp": code3, "is_registration": True, "accepted_terms": True},
+            )
+            assert dup.status_code == 409
 
 
 def test_totp_2fa_setup_challenge_replay_backup_codes_and_email_fallback(stateful_auth_client):
@@ -451,13 +483,16 @@ def test_totp_2fa_setup_challenge_replay_backup_codes_and_email_fallback(statefu
     assert reuse_backup.status_code == 401
 
     # 6. Email 2FA fallback
-    with patch("app.api.routes.auth.send_auth_otp_email", new=AsyncMock(return_value={"sent": False, "channel": "in_app_only"})):
+    em_sent_mock = AsyncMock(return_value={"sent": True, "channel": "email"})
+    with patch("app.api.routes.auth._email_provider_configured", return_value=True), patch(
+        "app.api.routes.auth.send_auth_otp_email", new=em_sent_mock
+    ):
         em_res = client.post(
             "/api/v1/auth/2fa/email-otp",
             json={"mfa_token": login_step1_c["mfa_token"]},
         )
         assert em_res.status_code == 200
-        em_code = em_res.json()["dev_otp_preview"]
+        em_code = em_sent_mock.call_args.args[1]
         ok_em = client.post(
             "/api/v1/auth/2fa/verify-login",
             json={"mfa_token": login_step1_c["mfa_token"], "method": "email_otp", "code": em_code},
@@ -506,3 +541,60 @@ def test_production_guards_demo_secret_and_webauthn_origin(stateful_auth_client)
     with pytest.raises(HTTPException) as exc:
         _validate_webauthn_origin({"origin": "https://phishing.attacker.example"})
     assert exc.value.status_code == 400
+
+
+def test_providers_endpoint_admin_mfa_and_guest_isolation(stateful_auth_client):
+    client, db = stateful_auth_client
+
+    # Providers discovery returns clean capability flags without leaking secrets
+    prov = client.get("/api/v1/auth/providers")
+    assert prov.status_code == 200
+    pdata = prov.json()
+    assert pdata["password"] is True
+    assert "TWILIO" not in str(pdata)
+
+    # Configured SMS provider failing returns honest 503 and deletes pending OTP
+    with patch("app.api.routes.auth._sms_provider_configured", return_value=True), patch(
+        "app.services.notification_service.NotificationService.send_sms", return_value="failed"
+    ):
+        sms_fail = client.post("/api/v1/auth/otp/request", json={"phone": "9876543210"})
+        assert sms_fail.status_code == 503
+
+    # Guest demo works cleanly & is blocked from real checkout/orders/settings changes
+    demo_res = client.post("/api/v1/auth/guest-demo")
+    assert demo_res.status_code == 200
+    demo_tok = demo_res.json()["access_token"]
+    assert demo_res.json()["user"]["is_guest"] is True
+
+    order_try = client.post(
+        "/api/v1/payments/create-checkout-session",
+        headers={"Authorization": f"Bearer {demo_tok}"},
+        json={"items": [{"id": "p1", "name": "Seeds", "quantity": 1}], "shipping_address": "12 Main Rd", "pincode": "560001"},
+    )
+    assert order_try.status_code == 403
+
+    # Admin MFA requirement enforced when REQUIRE_ADMIN_2FA=True
+    from fastapi import HTTPException
+    import asyncio
+
+    admin_no_mfa = UserResponse(
+        id="adm-nomfa",
+        name="Admin Test",
+        email="adm@dragri.ai",
+        role=UserRole.ADMIN,
+        two_factor_enabled=False,
+    )
+    admin_with_mfa = UserResponse(
+        id="adm-mfa",
+        name="Admin MFA",
+        email="adm2@dragri.ai",
+        role=UserRole.ADMIN,
+        two_factor_enabled=True,
+    )
+    with patch.object(settings, "REQUIRE_ADMIN_2FA", True):
+        with pytest.raises(HTTPException) as adm_exc:
+            asyncio.run(get_current_admin(admin_no_mfa))
+        assert adm_exc.value.status_code == 403
+
+        verified_admin = asyncio.run(get_current_admin(admin_with_mfa))
+        assert verified_admin.id == "adm-mfa"

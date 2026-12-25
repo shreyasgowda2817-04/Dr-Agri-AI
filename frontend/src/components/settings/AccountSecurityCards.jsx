@@ -46,7 +46,6 @@ const AccountSecurityCards = ({
   // Email verification state
   const [verifyOtpSent, setVerifyOtpSent] = useState(false);
   const [verifyOtp, setVerifyOtp] = useState('');
-  const [verifyDevHint, setVerifyDevHint] = useState('');
   const [emailVerifyLoading, setEmailVerifyLoading] = useState(false);
 
   // 2FA setup & management state
@@ -64,9 +63,8 @@ const AccountSecurityCards = ({
   const handleRequestEmailVerify = async () => {
     setEmailVerifyLoading(true);
     try {
-      const res = await api.post('/auth/verify-email/request');
+      await api.post('/auth/verify-email/request');
       setVerifyOtpSent(true);
-      setVerifyDevHint(res.data?.dev_otp_preview || '');
       toast.success('Verification code sent to your email.');
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Could not send email verification code.');
@@ -84,7 +82,6 @@ const AccountSecurityCards = ({
       toast.success('Email address verified!');
       setVerifyOtpSent(false);
       setVerifyOtp('');
-      setVerifyDevHint('');
       onUserRefresh?.();
       onRefreshEvents?.();
     } catch (err) {
@@ -254,11 +251,6 @@ const AccountSecurityCards = ({
                   Confirm Email
                 </button>
               </form>
-            )}
-            {verifyDevHint && (
-              <p className="text-xs font-semibold text-[#096B50]">
-                Sandbox Preview Code: <span className="font-mono font-black">{verifyDevHint}</span>
-              </p>
             )}
           </div>
         )}

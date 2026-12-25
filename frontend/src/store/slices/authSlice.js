@@ -194,6 +194,7 @@ export const logoutUser = createAsyncThunk(
       removeStoredItem('dr_agri_delivery_address');
       removeStoredItem('agrivision_cart');
       removeStoredItem('notificationsClearedAt');
+      removeStoredItem('dr_agri_onboarding_draft');
       try {
         if (typeof window !== 'undefined' && window.sessionStorage) {
           window.sessionStorage.removeItem('post_auth_redirect');
@@ -272,6 +273,7 @@ const authSlice = createSlice({
       removeStoredItem('dr_agri_delivery_address');
       removeStoredItem('agrivision_cart');
       removeStoredItem('notificationsClearedAt');
+      removeStoredItem('dr_agri_onboarding_draft');
       try {
         if (typeof window !== 'undefined' && window.sessionStorage) {
           window.sessionStorage.removeItem('post_auth_redirect');

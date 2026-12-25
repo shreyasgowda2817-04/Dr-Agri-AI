@@ -45,6 +45,7 @@ class UserBase(BaseModel):
 class UserCreate(UserBase):
     password: str = Field(..., min_length=8)
     email: Optional[EmailStr] = None
+    accepted_terms: Optional[bool] = None
 
 class UserInDB(UserBase):
     id: Optional[str] = Field(default=None)
@@ -66,6 +67,7 @@ class UserResponse(UserBase):
     is_guest: bool = False
     email_verified: bool = False
     two_factor_enabled: bool = False
+    mfa_enrollment_required: bool = False
     backup_codes_remaining: int = 0
     last_login_at: Optional[datetime] = None
     

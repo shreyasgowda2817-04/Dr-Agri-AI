@@ -14,20 +14,21 @@ Authentication: Bearer JWT (`Authorization: Bearer <access_token>`) + HttpOnly `
 - `GET /api/v1/ads/public` — Eligible non-expired campaigns (returns `[]` automatically for verified active premium users)
 
 ## 2. Authentication & OAuth (`/api/v1/auth`, `/api/v1/oauth`)
-- `POST /api/v1/auth/register` — Account creation (enforces NIST/OWASP password policy `>=8` & `>=3/4` classes; server sets `FARMER` role)
+- `GET /api/v1/auth/providers` — Public authentication capability discovery (`password`, `mobile_otp`, `email_otp`, `google_oauth`, `webauthn_passkey`, `guest_demo`, `require_admin_2fa`)
+- `POST /api/v1/auth/register` — Account creation (enforces NIST/OWASP password policy `>=8` & `>=3/4` classes, unique email/phone & `accepted_terms`; server enforces `FARMER` role)
 - `POST /api/v1/auth/login` — Email/password login with constant-time miss check, `423` lockout after `MAX_FAILED_LOGIN_ATTEMPTS`, `remember_me` (`30d` vs `12h` session cookie), and optional `{ requires_2fa, mfa_token, mfa_methods }` step-up challenge
 - `POST /api/v1/auth/refresh` — Rotate refresh token with `family_id` replay-theft family revocation
 - `POST /api/v1/auth/logout`, `/logout-all`, `GET /sessions`, `DELETE /sessions/{session_id}` — Session management (`logout-all` increments `token_version` for immediate access revocation)
-- `POST /api/v1/auth/email-otp/request`, `/email-otp/verify` — Passwordless Email OTP login (SMTP / SendGrid; honors 2FA if active)
+- `POST /api/v1/auth/email-otp/request`, `/email-otp/verify` — Passwordless Email OTP login & registration (`is_registration=true` rejects duplicates with `409`; returns `503` if configured email provider fails; 30s cooldown `429`)
 - `POST /api/v1/auth/verify-email/request`, `/verify-email/confirm` — Authenticated email ownership verification
 - `POST /api/v1/auth/2fa/setup`, `/2fa/enable`, `/2fa/disable`, `/2fa/backup-codes/regenerate`, `/2fa/email-otp`, `/2fa/verify-login` — RFC 6238 TOTP 2FA, 8 hashed single-use backup codes, and Email 2FA fallback
 - `GET /api/v1/auth/security-events` — Authenticated account security audit timeline (`security_audit_logs`)
-- `POST /api/v1/auth/otp/request`, `/otp/verify` — Phone OTP flow (requires Twilio env for live SMS; honors 2FA)
+- `POST /api/v1/auth/otp/request`, `/otp/verify` — Phone OTP flow (`is_registration=true` rejects duplicates with `409`; returns `503` on SMS delivery failure or unconfigured production env; honors 2FA)
 - `POST /api/v1/auth/passkey/register/options`, `/register/verify`, `/login/options`, `/login/verify` — WebAuthn passkeys (validates trusted `origin`)
-- `GET /api/v1/auth/me`, `POST /onboarding`, `PUT /profile`, `POST /avatar`, `PUT /change-password`, `DELETE /account`
+- `GET /api/v1/auth/me`, `POST /onboarding` (saves 5-step farmer onboarding progress), `PUT /profile`, `POST /avatar`, `PUT /change-password`, `DELETE /account`
 - `POST /api/v1/auth/forgot-password`, `/reset-password` — Single-use SHA-256 reset tokens (rotates `token_version`)
-- `POST /api/v1/auth/guest-demo` — Development demo auth (disabled when `ALLOW_DEMO_AUTH=false` or `ENVIRONMENT=production`)
-- `GET /api/v1/oauth/login/google`, `/google/callback` — Google OAuth2 (`#mfa_token=` redirect if user has `two_factor_enabled`)
+- `POST /api/v1/auth/guest-demo` — Development demo auth (`is_guest=true`, isolated from real checkout/orders/profile mutations; disabled when `ALLOW_DEMO_AUTH=false` or `ENVIRONMENT=production`)
+- `GET /api/v1/oauth/login/google`, `/google/callback` — Google OAuth2 (`email_verified` & `google_sub` verification, cancellation redirect `?oauth_error=`, and `#mfa_token=` redirect if user has `two_factor_enabled`)
 
 ## 3. Farmer Core, Plots, Crops, Calendar & Weather (`/api/v1/farms`, `/crops`, `/calendar`, `/weather`)
 - `GET /api/v1/health-score` — Real plot/crop/report health score

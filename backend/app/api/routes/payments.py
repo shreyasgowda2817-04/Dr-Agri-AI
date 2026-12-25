@@ -7,7 +7,7 @@ import razorpay
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, require_non_guest
 from app.core.config import settings
 from app.core.database import get_mongo_db
 from app.models.mongo_models import MongoInventoryLog, MongoOrder, MongoShipment
@@ -417,6 +417,7 @@ async def create_checkout_session(
     db=Depends(get_mongo_db),
 ) -> Any:
     """Creates a checkout session using server-verified catalog prices, idempotency protection, and stock checks."""
+    require_non_guest(current_user, "place real marketplace orders or payments")
     if not request.items:
         raise HTTPException(status_code=400, detail="Cart cannot be empty.")
 
@@ -600,6 +601,7 @@ async def verify_payment(
     db=Depends(get_mongo_db),
 ):
     """Idempotent Razorpay signature verification, order completion, and atomic stock deduction."""
+    require_non_guest(current_user, "verify real payments")
     if not rzp_client:
         raise HTTPException(status_code=503, detail="Razorpay is not configured on the server.")
 
@@ -841,6 +843,7 @@ async def cancel_order(
     db=Depends(get_mongo_db),
 ):
     """Allow farmer to cancel orders strictly before pickup and restore stock."""
+    require_non_guest(current_user, "cancel live orders")
     order = await db["orders"].find_one({"order_ref": order_ref, "user_id": str(current_user.id)})
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -943,6 +946,7 @@ async def request_order_return(
     current_user: UserResponse = Depends(get_current_user),
     db=Depends(get_mongo_db),
 ):
+    require_non_guest(current_user, "request returns")
     order = await db["orders"].find_one({"order_ref": order_ref, "user_id": str(current_user.id)})
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -1038,6 +1042,7 @@ async def upgrade_to_pro(
     db=Depends(get_mongo_db),
 ):
     """Legacy endpoint creating a Razorpay order for Pro upgrade."""
+    require_non_guest(current_user, "upgrade subscriptions")
     if not rzp_client:
         raise HTTPException(status_code=503, detail="Razorpay is not configured on the server.")
     rzp_order = rzp_client.order.create(
@@ -1097,6 +1102,7 @@ async def verify_upgrade(
 
 @router.post("/cancel-subscription")
 async def cancel_subscription(current_user: UserResponse = Depends(get_current_user), db=Depends(get_mongo_db)):
+    require_non_guest(current_user, "modify subscriptions")
     await db["users"].update_one({"id": str(current_user.id)}, {"$set": {"tier": "basic"}})
     return {"message": "Subscription cancelled successfully", "tier": "basic"}
 

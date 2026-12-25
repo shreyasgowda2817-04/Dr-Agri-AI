@@ -38,7 +38,13 @@ def _normalize_user_doc(user_dict: dict, fallback_id: str) -> UserResponse:
     role_val = cleaned.get("role")
     if isinstance(role_val, str):
         cleaned["role"] = _ROLE_ALIASES.get(role_val.strip().upper(), role_val)
+    role_upper = str(cleaned.get("role") or "").upper()
     cleaned["backup_codes_remaining"] = len(cleaned.get("backup_codes_hashes") or [])
+    cleaned["mfa_enrollment_required"] = bool(
+        (getattr(settings, "REQUIRE_ADMIN_2FA", False) or settings.ENVIRONMENT.lower() == "production")
+        and role_upper in {"ADMIN", "SUPER_ADMIN"}
+        and not cleaned.get("two_factor_enabled")
+    )
     return UserResponse.model_validate(cleaned)
 
 
@@ -134,6 +140,14 @@ async def get_optional_current_user(
         return None
     return await _resolve_user_from_token(auth.split(" ", 1)[1], db, raise_on_error=False)
 
+def require_non_guest(current_user: UserResponse, action: str = "perform this operation") -> None:
+    if getattr(current_user, "is_guest", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Guest demo accounts cannot {action}. Create a free farmer account to continue.",
+        )
+
+
 def RequireRole(allowed_roles: List[UserRole]):
     async def role_checker(current_user: UserResponse = Depends(get_current_user)):
         if not current_user:
@@ -143,6 +157,12 @@ def RequireRole(allowed_roles: List[UserRole]):
             )
         user_role_str = str(current_user.role.value if hasattr(current_user.role, "value") else current_user.role).upper()
         allowed_values = [str(r.value if hasattr(r, "value") else r).upper() for r in allowed_roles]
+
+        if getattr(current_user, "is_guest", False) and allowed_values != ["FARMER"]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Demo sessions are restricted to read-only farmer demonstration features.",
+            )
 
         is_allowed = user_role_str in allowed_values
         if not is_allowed and UserRole.AGRONOMY_EXPERT.value in allowed_values:
@@ -158,4 +178,10 @@ def RequireRole(allowed_roles: List[UserRole]):
     return role_checker
 
 async def get_current_admin(current_user: UserResponse = Depends(RequireRole([UserRole.ADMIN, UserRole.SUPER_ADMIN]))) -> UserResponse:
+    if (getattr(settings, "REQUIRE_ADMIN_2FA", False) or settings.ENVIRONMENT.lower() == "production") and not getattr(current_user, "two_factor_enabled", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator accounts must enable Two-Factor Authentication (2FA) in Account & Security before using admin endpoints.",
+            headers={"X-MFA-Required": "enroll"},
+        )
     return current_user

@@ -5,7 +5,7 @@ import cloudinary.uploader
 import os
 from app.core.config import settings
 from app.services.delivery_engine import record_status_event, validate_coords, emit_delivery_event
-from app.api.dependencies import get_current_user, get_optional_current_user
+from app.api.dependencies import get_current_user, get_optional_current_user, require_non_guest
 from app.models.user import UserResponse
 from app.models.marketplace import (
     Product,
@@ -1350,6 +1350,7 @@ class OrderRequest(BaseModel):
 @router.post("/orders")
 async def create_order(order: OrderRequest, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
     """Creates a new marketplace order with atomic stock deduction and strictly server-verified pricing."""
+    require_non_guest(current_user, "place marketplace orders")
     if not order.items:
         raise HTTPException(status_code=400, detail="Order must contain at least one item.")
     if not order.shipping_address or len(order.shipping_address.strip()) < 5:

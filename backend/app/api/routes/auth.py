@@ -3,6 +3,7 @@ import base64
 import hashlib
 import inspect
 import json
+import logging
 import os
 import re
 import secrets
@@ -19,7 +20,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, EmailStr, Field
 
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, require_non_guest
+
+logger = logging.getLogger(__name__)
 from app.core.config import settings
 from app.core.database import get_mongo_db
 from app.core.rate_limit import limiter
@@ -149,6 +152,7 @@ async def _issue_session_tokens(
     *,
     remember_me: bool = True,
     family_id: Optional[str] = None,
+    mfa_verified: bool = False,
 ) -> dict:
     user_id = str(user_dict.get("id") or user_dict.get("_id"))
     token_version = int(user_dict.get("token_version") or 0)
@@ -158,7 +162,11 @@ async def _issue_session_tokens(
         if remember_me
         else timedelta(hours=12)
     )
-    access_token = create_access_token(subject=user_id, token_version=token_version)
+    access_token = create_access_token(
+        subject=user_id,
+        token_version=token_version,
+        mfa_verified=mfa_verified,
+    )
     refresh_token = create_refresh_token(subject=user_id, expires_delta=refresh_ttl, family_id=fam_id)
 
     ip, ua = _client_meta(request)
@@ -245,14 +253,51 @@ async def _issue_mfa_challenge(request: Request, db, user_dict: dict, *, remembe
     }
 
 
+def _sms_provider_configured() -> bool:
+    return bool(
+        (settings.TWILIO_ACCOUNT_SID or "").strip()
+        and (settings.TWILIO_AUTH_TOKEN or "").strip()
+        and (settings.TWILIO_FROM_NUMBER or "").strip()
+    )
+
+
+def _email_provider_configured() -> bool:
+    has_sendgrid = bool(
+        (getattr(settings, "SENDGRID_API_KEY", None) or "").strip()
+        and ((getattr(settings, "SENDGRID_FROM_EMAIL", None) or "").strip() or (settings.EMAIL_USER or "").strip())
+    )
+    has_smtp = bool((settings.EMAIL_USER or "").strip() and (settings.EMAIL_PASS or "").strip())
+    return has_sendgrid or has_smtp
+
+
+@router.get("/providers")
+async def list_auth_providers():
+    """Report genuinely configured and enabled authentication methods without exposing credentials."""
+    is_prod = settings.ENVIRONMENT.lower() == "production"
+    google_configured = bool((settings.GOOGLE_CLIENT_ID or "").strip() and (settings.GOOGLE_CLIENT_SECRET or "").strip())
+    return {
+        "password": True,
+        "mobile_otp": _sms_provider_configured(),
+        "email_otp": _email_provider_configured(),
+        "google_oauth": google_configured,
+        "webauthn_passkey": True,
+        "guest_demo": bool(getattr(settings, "ALLOW_DEMO_AUTH", False) or not is_prod),
+        "require_admin_2fa": bool(getattr(settings, "REQUIRE_ADMIN_2FA", False) or is_prod),
+        "is_production": is_prod,
+    }
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 @limiter.limit("5/minute")
 async def register(request: Request, response: Response, user_in: UserCreate, db=Depends(get_mongo_db)) -> Any:
     """Register a new farmer account with enforced password policy and session tracking."""
     if not user_in.email:
         raise HTTPException(status_code=400, detail="Email is required for email registration.")
+    if user_in.accepted_terms is False:
+        raise HTTPException(status_code=400, detail="Please accept the Terms of Service and Privacy Policy to continue.")
 
     normalized_email = user_in.email.strip().lower()
+    normalized_phone = _normalize_phone(user_in.phone) if user_in.phone else None
     try:
         validate_password_policy(user_in.password, email=normalized_email, name=user_in.name)
     except ValueError as err:
@@ -265,20 +310,32 @@ async def register(request: Request, response: Response, user_in: UserCreate, db
             detail="The user with this email already exists in the system.",
         )
 
+    if normalized_phone:
+        existing_phone = await db["users"].find_one({"phone": normalized_phone})
+        if existing_phone:
+            raise HTTPException(
+                status_code=400,
+                detail="An account with this mobile number already exists. Please sign in instead.",
+            )
+
     # Security: Public registration always creates a FARMER account regardless of client payload
+    now = datetime.now(timezone.utc)
     new_user = MongoUser(
         name=user_in.name.strip(),
         email=normalized_email,
-        phone=user_in.phone.strip() if user_in.phone else None,
+        phone=normalized_phone,
         preferred_language=user_in.preferred_language or "en-US",
         role=UserRole.FARMER,
         password_hash=get_password_hash(user_in.password),
         email_verified=False,
         token_version=0,
-        created_at=datetime.now(timezone.utc),
+        created_at=now,
     )
+    user_doc = new_user.model_dump()
+    if user_in.accepted_terms:
+        user_doc["terms_accepted_at"] = now
 
-    await db["users"].insert_one(new_user.model_dump())
+    await db["users"].insert_one(user_doc)
     try:
         from app.services.notification_service import send_notification
         await send_notification(
@@ -692,18 +749,40 @@ class OtpVerifyPayload(BaseModel):
     name: Optional[str] = None
     preferred_language: Optional[str] = "en-US"
     remember_me: bool = True
+    is_registration: bool = False
+    accepted_terms: Optional[bool] = None
 
 
 @router.post("/otp/request")
 @limiter.limit("5/minute")
 async def request_mobile_otp(request: Request, payload: OtpRequestPayload, db=Depends(get_mongo_db)):
-    """Send a 6-digit OTP to a mobile phone number (Twilio if configured, sandbox preview in dev)."""
+    """Send a 6-digit OTP to a mobile phone number cleanly (never faking success on SMS failure)."""
     phone = _normalize_phone(payload.phone)
     if len(re.sub(r"\D", "", phone)) < 10:
-        raise HTTPException(status_code=400, detail="Please enter a valid mobile number.")
+        raise HTTPException(status_code=400, detail="Please enter a valid 10-digit mobile number.")
+
+    now = datetime.now(timezone.utc)
+    existing = await db["otp_codes"].find_one({"phone": phone})
+    if existing and existing.get("created_at"):
+        created_at = _ensure_utc(existing.get("created_at"))
+        expires_at = _ensure_utc(existing.get("expires_at"))
+        if created_at and expires_at and expires_at > now:
+            elapsed = (now - created_at).total_seconds()
+            if elapsed < 30:
+                wait_secs = max(1, int(30 - elapsed))
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Please wait {wait_secs} seconds before requesting another OTP.",
+                )
+
+    sms_configured = _sms_provider_configured()
+    if not sms_configured and settings.ENVIRONMENT.lower() == "production":
+        raise HTTPException(
+            status_code=503,
+            detail="Mobile SMS sign-in is not configured on this server. Use Email & Password or Google Sign-In.",
+        )
 
     otp_code = f"{secrets.randbelow(900000) + 100000}"
-    now = datetime.now(timezone.utc)
 
     # Invalidate older unused OTPs for this phone
     await db["otp_codes"].delete_many({"phone": phone})
@@ -719,16 +798,23 @@ async def request_mobile_otp(request: Request, payload: OtpRequestPayload, db=De
     )
 
     delivery_mode = "sms"
-    if settings.TWILIO_ACCOUNT_SID and settings.TWILIO_AUTH_TOKEN and settings.TWILIO_FROM_NUMBER:
+    if sms_configured:
+        from app.services.notification_service import NotificationService
         try:
-            from app.services.notification_service import NotificationService
-            await NotificationService.send_sms(
+            sms_status = await asyncio.to_thread(
+                NotificationService.send_sms,
                 phone,
                 f"Your Dr Agri AI verification code is {otp_code}. Valid for 5 minutes.",
             )
         except Exception as exc:
-            print(f"[OTP SMS warning] {exc}")
-            delivery_mode = "sandbox_preview"
+            logger.warning("Mobile SMS OTP failed (%s)", type(exc).__name__)
+            sms_status = "failed"
+        if sms_status != "delivered":
+            await db["otp_codes"].delete_many({"phone": phone})
+            raise HTTPException(
+                status_code=503,
+                detail="Failed to send SMS OTP. Please verify your mobile number or try again later.",
+            )
     else:
         delivery_mode = "sandbox_preview"
 
@@ -736,6 +822,7 @@ async def request_mobile_otp(request: Request, payload: OtpRequestPayload, db=De
         "message": "OTP sent successfully.",
         "phone": phone,
         "expires_in_seconds": 300,
+        "resend_after_seconds": 30,
         "delivery_mode": delivery_mode,
     }
     if delivery_mode == "sandbox_preview" and settings.ENVIRONMENT.lower() != "production":
@@ -751,7 +838,10 @@ async def verify_mobile_otp(
     payload: OtpVerifyPayload,
     db=Depends(get_mongo_db),
 ):
-    """Verify mobile OTP, create or fetch farmer account, and issue persistent session."""
+    """Verify mobile OTP, create or fetch farmer account, and issue session."""
+    if payload.is_registration and payload.accepted_terms is False:
+        raise HTTPException(status_code=400, detail="Please accept the Terms of Service and Privacy Policy to continue.")
+
     phone = _normalize_phone(payload.phone)
     record = await db["otp_codes"].find_one({"phone": phone})
     now = datetime.now(timezone.utc)
@@ -776,6 +866,12 @@ async def verify_mobile_otp(
     await db["otp_codes"].delete_one({"phone": phone})
 
     user_dict = await db["users"].find_one({"phone": phone})
+    if user_dict and payload.is_registration:
+        raise HTTPException(
+            status_code=409,
+            detail="An account with this mobile number already exists. Please sign in instead.",
+        )
+
     if not user_dict:
         clean_digits = re.sub(r"\D", "", phone)[-10:]
         synthetic_email = f"farmer_{clean_digits}@mobile.dragri.local"
@@ -789,6 +885,8 @@ async def verify_mobile_otp(
             created_at=now,
         )
         user_dict = user_obj.model_dump()
+        if payload.accepted_terms:
+            user_dict["terms_accepted_at"] = now
         await db["users"].insert_one(user_dict)
 
     if user_dict.get("is_active") is False:
@@ -815,6 +913,8 @@ class EmailOtpVerifyPayload(BaseModel):
     name: Optional[str] = None
     preferred_language: Optional[str] = "en-US"
     remember_me: bool = True
+    is_registration: bool = False
+    accepted_terms: Optional[bool] = None
 
 
 async def _issue_email_otp(
@@ -825,8 +925,28 @@ async def _issue_email_otp(
     ttl_minutes: int = 10,
 ) -> Dict[str, Any]:
     normalized_email = email.strip().lower()
-    otp_code = f"{secrets.randbelow(900000) + 100000}"
     now = datetime.now(timezone.utc)
+    existing = await db["email_otps"].find_one({"email": normalized_email, "purpose": purpose})
+    if existing and existing.get("created_at"):
+        created_at = _ensure_utc(existing.get("created_at"))
+        expires_at = _ensure_utc(existing.get("expires_at"))
+        if created_at and expires_at and expires_at > now:
+            elapsed = (now - created_at).total_seconds()
+            if elapsed < 30:
+                wait_secs = max(1, int(30 - elapsed))
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Please wait {wait_secs} seconds before requesting another email code.",
+                )
+
+    provider_configured = _email_provider_configured()
+    if not provider_configured and settings.ENVIRONMENT.lower() == "production":
+        raise HTTPException(
+            status_code=503,
+            detail="Email OTP delivery is not configured on this server.",
+        )
+
+    otp_code = f"{secrets.randbelow(900000) + 100000}"
     await db["email_otps"].delete_many({"email": normalized_email, "purpose": purpose})
     await db["email_otps"].insert_one(
         {
@@ -841,10 +961,19 @@ async def _issue_email_otp(
     )
     mail_status = await send_auth_otp_email(normalized_email, otp_code, purpose_label, ttl_minutes)
     mail_sent = bool(mail_status.get("sent")) if isinstance(mail_status, dict) else bool(mail_status)
+
+    if provider_configured and not mail_sent:
+        await db["email_otps"].delete_many({"email": normalized_email, "purpose": purpose})
+        raise HTTPException(
+            status_code=503,
+            detail="Could not deliver verification email. Check your email address or try again.",
+        )
+
     resp: Dict[str, Any] = {
         "message": "Verification code sent to your email." if mail_sent else "Email verification code generated.",
         "email": _mask_email(normalized_email),
         "expires_in_seconds": ttl_minutes * 60,
+        "resend_after_seconds": 30,
         "delivery_mode": "email" if mail_sent else "sandbox_preview",
     }
     if not mail_sent and settings.ENVIRONMENT.lower() != "production":
@@ -892,11 +1021,20 @@ async def verify_email_otp(
     db=Depends(get_mongo_db),
 ):
     """Verify email OTP, mark email verified, honor 2FA if active, and create session."""
+    if payload.is_registration and payload.accepted_terms is False:
+        raise HTTPException(status_code=400, detail="Please accept the Terms of Service and Privacy Policy to continue.")
+
     normalized_email = str(payload.email).strip().lower()
     await _verify_email_otp_record(db, normalized_email, payload.otp, purpose="login")
 
     now = datetime.now(timezone.utc)
     user_dict = await db["users"].find_one({"email": normalized_email})
+    if user_dict and payload.is_registration:
+        raise HTTPException(
+            status_code=409,
+            detail="An account with this email already exists. Please sign in instead.",
+        )
+
     if not user_dict:
         fallback_name = (payload.name or normalized_email.split("@")[0]).strip()[:50] or "Farmer"
         user_obj = MongoUser(
@@ -909,6 +1047,8 @@ async def verify_email_otp(
             created_at=now,
         )
         user_dict = user_obj.model_dump()
+        if payload.accepted_terms:
+            user_dict["terms_accepted_at"] = now
         await db["users"].insert_one(user_dict)
     else:
         if user_dict.get("is_active") is False:
@@ -998,6 +1138,7 @@ async def setup_two_factor(
     db=Depends(get_mongo_db),
 ):
     """Generate a new Base32 TOTP authenticator secret and otpauth URI without activating yet."""
+    require_non_guest(current_user, "configure two-factor authentication")
     user_dict = await _find_user_by_identifier(db, current_user.id)
     if not user_dict:
         raise HTTPException(status_code=404, detail="User not found.")
@@ -1021,6 +1162,7 @@ async def enable_two_factor(
     db=Depends(get_mongo_db),
 ):
     """Confirm authenticator 6-digit code, activate 2FA, rotate token_version, and return single-use backup codes."""
+    require_non_guest(current_user, "enable two-factor authentication")
     user_dict = await _find_user_by_identifier(db, current_user.id)
     if not user_dict:
         raise HTTPException(status_code=404, detail="User not found.")
@@ -1247,7 +1389,7 @@ async def verify_two_factor_login(
     except Exception:
         pass
     await _record_security_event(db, uid, "LOGIN_2FA_SUCCESS", request, {"method": method})
-    return await _issue_session_tokens(request, response, db, user_dict, remember_me=remember_me)
+    return await _issue_session_tokens(request, response, db, user_dict, remember_me=remember_me, mfa_verified=True)
 
 
 @router.get("/security-events")
@@ -1304,8 +1446,8 @@ async def start_guest_demo(request: Request, response: Response, db=Depends(get_
         await db["users"].insert_one(user_dict)
 
     uid = str(user_dict.get("id") or user_dict.get("_id"))
-    await _record_security_event(db, uid, "LOGIN_PASSKEY_SUCCESS", request, {"credential_id": payload.credential_id[:24]})
-    return await _issue_session_tokens(request, response, db, user_dict)
+    await _record_security_event(db, uid, "GUEST_DEMO_LOGIN", request)
+    return await _issue_session_tokens(request, response, db, user_dict, remember_me=False)
 
 
 # ─── Optional Passkey / Biometric WebAuthn (Section 03.14) ────────────────────
@@ -1518,12 +1660,19 @@ async def read_users_me(current_user: UserResponse = Depends(get_current_user)) 
 
 
 class OnboardingRequest(BaseModel):
-    location: str
-    crops: List[str]
-    farm_size: str
+    location: Optional[str] = ""
+    crops: List[str] = []
+    farm_size: Optional[str] = "5"
     preferred_language: Optional[str] = None
+    state: Optional[str] = None
     district: Optional[str] = None
     village: Optional[str] = None
+    farm_type: Optional[str] = None
+    soil_type: Optional[str] = None
+    irrigation: Optional[str] = None
+    alert_preferences: Optional[List[str]] = None
+    onboarding_step: Optional[int] = None
+    is_onboarded: Optional[bool] = True
 
 
 @router.post("/onboarding", response_model=UserResponse)
@@ -1532,27 +1681,48 @@ async def complete_onboarding(
     current_user: UserResponse = Depends(get_current_user),
     db=Depends(get_mongo_db),
 ) -> Any:
-    """Complete user onboarding and update profile."""
+    """Save partial or completed 5-step farmer onboarding profile."""
     user_dict = await _find_user_by_identifier(db, current_user.id)
     if not user_dict:
         raise HTTPException(status_code=404, detail="User not found")
 
+    existing_farm = dict(user_dict.get("farm_details") or {})
+    if data.crops:
+        existing_farm["primary_crop"] = data.crops[0]
+        existing_farm["crops"] = data.crops
+    elif "primary_crop" not in existing_farm:
+        existing_farm["primary_crop"] = "Mixed"
+    if data.farm_size:
+        existing_farm["total_acreage"] = data.farm_size
+    if data.farm_type:
+        existing_farm["type"] = data.farm_type
+    if data.soil_type:
+        existing_farm["soil_type"] = data.soil_type
+    if data.irrigation:
+        existing_farm["irrigation"] = data.irrigation
+    if data.alert_preferences is not None:
+        existing_farm["alert_preferences"] = data.alert_preferences
+
     update_fields: Dict[str, Any] = {
-        "location": data.location,
-        "is_onboarded": True,
-        "farm_details": {
-            **(user_dict.get("farm_details") or {}),
-            "primary_crop": data.crops[0] if data.crops else "Mixed",
-            "crops": data.crops,
-            "total_acreage": data.farm_size,
-        },
+        "farm_details": existing_farm,
     }
+    if data.is_onboarded is not None:
+        update_fields["is_onboarded"] = bool(data.is_onboarded)
+    if data.onboarding_step is not None:
+        update_fields["onboarding_step"] = int(data.onboarding_step)
+    loc_val = (data.location or "").strip() or ", ".join(
+        p for p in [(data.village or "").strip(), (data.district or "").strip(), (data.state or "").strip()] if p
+    )
+    if loc_val:
+        update_fields["location"] = loc_val
     if data.preferred_language:
         update_fields["preferred_language"] = data.preferred_language
     if data.district:
         update_fields["district"] = data.district
     if data.village:
         update_fields["village"] = data.village
+    if data.state:
+        existing_farm["state"] = data.state
 
     await db["users"].update_one({"_id": user_dict["_id"]}, {"$set": update_fields})
 
@@ -1643,6 +1813,7 @@ async def change_password(
     db=Depends(get_mongo_db),
 ):
     """Securely change password, enforce policy, and immediately invalidate other sessions via token_version."""
+    require_non_guest(current_user, "modify password settings")
     user_dict = await _find_user_by_identifier(db, current_user.id)
     if not user_dict:
         raise HTTPException(status_code=404, detail="User not found.")
@@ -1744,7 +1915,7 @@ class ResetPasswordRequest(BaseModel):
 
 
 @router.post("/reset-password")
-async def reset_password(data: ResetPasswordRequest, db=Depends(get_mongo_db)):
+async def reset_password(data: ResetPasswordRequest, request: Request = None, db=Depends(get_mongo_db)):
     """Reset password using dedicated single-use reset token and revoke existing sessions."""
     try:
         payload = jwt.decode(data.token, settings.SECRET_KEY, algorithms=[ALGORITHM])
@@ -1788,7 +1959,7 @@ async def reset_password(data: ResetPasswordRequest, db=Depends(get_mongo_db)):
         {"user_id": str(user_id), "revoked_at": None},
         {"$set": {"revoked": True, "revoked_at": now}},
     )
-    await _record_security_event(db, str(user_id), "PASSWORD_RESET", details={"method": "email_reset_token"})
+    await _record_security_event(db, str(user_id), "PASSWORD_RESET", request, {"method": "email_reset_token"})
 
     return {"message": "Password reset successfully. You can now log in."}
 
@@ -1800,6 +1971,7 @@ async def delete_account(
     db=Depends(get_mongo_db),
 ):
     """Permanently delete user account and cascade-remove personal user records."""
+    require_non_guest(current_user, "delete the demonstration account")
     uid = str(current_user.id)
     result = await db["users"].delete_one({"id": uid})
     if result.deleted_count == 0:

@@ -114,7 +114,24 @@ Executed strictly **after final source & test edits**:
   - **Result**: **43 test files passed (43), 210 tests passed (210)**.
   - Newly added suite `frontend/src/__tests__/AuthSecurity.test.jsx` (`5/5` passed): `sessionStorage` vs `localStorage` session scoping & logout cleanup, Password -> 2FA Challenge (`totp`/`backup_code`/`email_otp`), Email OTP tab & OAuth `#mfa_token` resume, client password policy blocking weak passwords before network requests in `Register` & `ResetPassword`, and `AccountSecurityCards` QR 2FA setup + 8 backup codes + security activity timeline.
 - **Frontend Lint (`oxlint`)**:
-  - Modified/added auth files (12 files): **0 errors**, 8 pre-existing warnings in `Register.jsx`/`Settings.jsx`.
-  - Full frontend lint: **0 errors**, 41 warnings (`oxlint`).
+  - Modified/added auth files (15 files): **0 warnings, 0 errors**.
+  - Full frontend lint: **0 errors** (`oxlint`).
 - **Production Build & SEO Pre-render (`cd frontend && npm run build && rm -rf ../dist && cp -R dist ../dist`)**:
-  - **Result**: **`✓ built in 650ms`**, `[SEO AUDIT PASSED] Verified 77 pre-rendered pages, sitemap.xml, robots.txt, JSON-LD & 404.html`, synced cleanly to root `/dist`.
+  - **Result**: **`✓ built in 1.16s`**, `[SEO AUDIT PASSED] Verified 77 pre-rendered pages, sitemap.xml, robots.txt, JSON-LD & 404.html`, synced cleanly to root `/dist`.
+
+
+---
+
+## Auth UX Overhaul & Full-Stack Regression Verification (25 December 2026)
+
+Executed strictly **after final source & test edits**:
+
+- **Backend Automated Suite (`cd backend && ./env/bin/python -m pytest -q`)**:
+  - **Result**: **157 passed, 0 failed** (`12.08s`, 4 dependency deprecation warnings).
+  - Covers `test_auth_enterprise_security.py` including `GET /api/v1/auth/providers`, SMS/Email OTP failure returning `503` without leaking OTPs, 30s resend cooldown `429`, duplicate email/phone registration conflict (`400`/`409`), Admin MFA enforcement (`403` when `REQUIRE_ADMIN_2FA=True`), isolated Guest Demo `403` blocking real checkout/orders, Google OAuth verification & WebAuthn origin checks.
+- **Frontend Automated Suite (`cd frontend && npx vitest run --silent`)**:
+  - **Result**: **43 test files passed (43), 212 tests passed (212)** (`13.16s`).
+  - Covers `AuthSecurity.test.jsx` (`7/7` tests): dual-storage session scoping, default-unchecked `Remember Me` + Password -> 2FA Challenge, expandable `"More sign-in options"` + Email OTP without DOM OTP leakage, Terms consent & client password policy in `Register` & `ResetPassword`, hidden `ChatbotWidget` + Light/Dark toggle + Kannada language switching on `AuthLayout`, 5-step skippable `Onboarding`, and `AccountSecurityCards` TOTP QR + 8 backup codes + security activity timeline.
+- **Targeted Auth Lint (`npx oxlint ...`)**: **0 warnings, 0 errors** across all 15 auth files.
+- **Live Browser Before/After Verification (`http://localhost:5173`, `1440x900` & `390x844`)**:
+  - Confirmed Before state occlusion from floating chatbot and dark-green text contrast issues, verified After removal of chatbot on all auth pages, crisp desktop agricultural banner + dark/light contrast, default-unchecked `Remember Me`, expandable `"More sign-in options"`, functional Kannada live switch, `>=44px` mobile buttons, and `0px` horizontal overflow at `390x844` (followed by mobile header wrapping & dark checkbox polish re-verified cleanly through final build and test suites).

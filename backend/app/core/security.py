@@ -117,6 +117,7 @@ def create_access_token(
     subject: Union[str, Any],
     expires_delta: Optional[timedelta] = None,
     token_version: int = 0,
+    mfa_verified: bool = False,
 ) -> str:
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
@@ -128,6 +129,8 @@ def create_access_token(
         "sub": str(subject),
         "type": "access",
         "tv": int(token_version or 0),
+        "amr": ["pwd", "mfa"] if mfa_verified else ["pwd"],
+        "mfa": bool(mfa_verified),
         "jti": str(uuid.uuid4()),
         "iat": datetime.now(timezone.utc),
     }

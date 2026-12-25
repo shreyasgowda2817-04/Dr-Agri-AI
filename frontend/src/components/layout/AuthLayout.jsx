@@ -1,72 +1,100 @@
-import { useTranslation } from "react-i18next";
+import { useTranslation } from 'react-i18next';
 import { Outlet, Link, Navigate, useLocation } from 'react-router-dom';
 import { useSelector } from 'react-redux';
-import { motion } from 'framer-motion';
 import { LogoIcon } from '../common/AppLogo';
+import { getRoleHomeRoute } from '../../utils/roleRouting';
 
 const AuthLayout = () => {
   const { t } = useTranslation();
-  const { isAuthenticated } = useSelector((state) => state.auth);
+  const { user, isAuthenticated } = useSelector((state) => state.auth);
   const location = useLocation();
 
-
-
-  // Redirect authenticated farmers away from login & registration pages
   if (isAuthenticated) {
-    const from = location.state?.from?.pathname || '/dashboard';
-    return <Navigate to={from} replace />;
+    const from = location.state?.from?.pathname;
+    const target = from && from !== '/login' && from !== '/register'
+      ? from
+      : getRoleHomeRoute(user);
+    return <Navigate to={target} replace />;
   }
 
   return (
-    <div className="min-h-screen flex bg-gray-50 text-gray-900 font-sans">
-      {/* Left side: Branding / Image */}
-      <div className="hidden lg:flex w-1/2 bg-green-900 relative items-center justify-center overflow-hidden">
-        <div className="absolute inset-0 opacity-20">
-          <img 
-            src="https://images.unsplash.com/photo-1625246333195-78d9c38ad449?q=80&w=2070&auto=format&fit=crop" 
-            alt="Agriculture background" 
-            className="w-full h-full object-cover"
-          />
-        </div>
-        <div className="absolute inset-0 bg-gradient-to-br from-green-900/90 to-green-800/80"></div>
-        
-        <div className="relative z-10 p-12 max-w-xl text-white">
-          <Link to="/" className="flex items-center gap-3 mb-12 hover:opacity-90 transition group">
-            <LogoIcon size={52} className="shadow-xl shadow-emerald-950/40" />
+    <div className="min-h-screen flex flex-col lg:flex-row bg-[#F8FAFC] dark:bg-[#071A14] text-[#0F172A] dark:text-white font-sans overflow-x-hidden transition-colors duration-200">
+      {/* Desktop Left Section: Clean brand + compressed agri imagery + high-contrast dark green overlay */}
+      <aside className="hidden lg:flex lg:w-[46%] xl:w-1/2 bg-[#072B1F] relative items-center justify-center overflow-hidden select-none">
+        <img
+          src="/dashboard-banner.webp"
+          alt=" Lush green agricultural field"
+          loading="eager"
+          decoding="async"
+          className="absolute inset-0 w-full h-full object-cover opacity-35"
+        />
+        <div
+          className="absolute inset-0 bg-gradient-to-br from-[#072B1F]/92 via-[#094431]/88 to-[#0B5A40]/82"
+          aria-hidden="true"
+        />
+
+        <div className="relative z-10 p-10 xl:p-16 max-w-xl text-white">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-3 mb-12 hover:opacity-95 transition min-h-[44px]"
+          >
+            <LogoIcon size={48} className="shadow-lg shadow-emerald-950/50" />
             <div className="flex items-center gap-2">
-              <span className="text-3xl font-extrabold tracking-tight text-white">{t("dr_agri")}</span>
-              <span className="px-2 py-0.5 rounded-md text-xs font-bold uppercase tracking-wider bg-emerald-500 text-white shadow-sm">AI</span>
+              <span className="text-3xl font-extrabold tracking-tight text-white">
+                {t('dr_agri', 'Dr Agri AI')}
+              </span>
             </div>
           </Link>
-          
-          <motion.h1 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.2 }}
-            className="text-5xl font-bold mb-6 leading-tight"
-          >{t("empowering_modern_fa")}</motion.h1>
-          <motion.p 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.3 }}
-            className="text-green-100 text-lg text-opacity-90 leading-relaxed"
-          >{t("join_thousands_of_sm")}</motion.p>
-        </div>
-      </div>
 
-      {/* Right side: Form (Outlet) */}
-      <div className="w-full lg:w-1/2 flex flex-col justify-center items-center px-4 py-12 sm:p-8 lg:p-16 xl:p-24 bg-white relative min-w-0">
-        <div className="absolute top-4 left-4 sm:top-8 sm:left-8 lg:hidden">
-          <Link to="/" className="flex items-center gap-2 text-gray-900 font-extrabold text-lg sm:text-xl tracking-tight group">
-            <LogoIcon size={30} />
-            <span>{t("dr_agri")}</span>
-            <span className="px-1.5 py-0.5 rounded text-xs font-bold uppercase bg-emerald-600 text-white">AI</span>
+          <h2 className="text-4xl xl:text-5xl font-bold mb-5 leading-tight text-white tracking-tight">
+            {t('auth_hero_title', 'Your Farm. Smarter Decisions.')}
+          </h2>
+          <p className="text-emerald-50 text-lg leading-relaxed max-w-md font-normal">
+            {t(
+              'auth_hero_desc',
+              'Manage crops, detect diseases early with AI, check real market prices, and boost farm productivity in one trusted place.'
+            )}
+          </p>
+        </div>
+      </aside>
+
+      {/* Right / Mobile Container */}
+      <main className="w-full lg:w-[54%] xl:w-1/2 flex-1 flex flex-col justify-between px-4 py-4 sm:px-8 sm:py-8 lg:px-14 xl:px-20 bg-[#F8FAFC] dark:bg-[#071A14] min-w-0 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        {/* Mobile Brand Header (hidden on desktop where left panel is shown) */}
+        <header className="lg:hidden flex items-center justify-between mb-4">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-2.5 text-[#103D32] dark:text-white font-extrabold text-lg tracking-tight min-h-[44px]"
+          >
+            <LogoIcon size={34} />
+            <span>{t('dr_agri', 'Dr Agri AI')}</span>
           </Link>
+        </header>
+
+        {/* Centered Form Card */}
+        <div className="flex-1 flex items-center justify-center w-full py-2 sm:py-4">
+          <div className="w-full max-w-md bg-white dark:bg-[#0F2920] border border-slate-200/90 dark:border-emerald-900/60 rounded-2xl sm:rounded-3xl p-5 sm:p-8 shadow-xs">
+            <Outlet />
+          </div>
         </div>
-        <div className="w-full max-w-md mt-6 sm:mt-0">
-          <Outlet />
-        </div>
-      </div>
+
+        {/* Minimal Footer Legal Links */}
+        <footer className="mt-4 pt-2 text-center text-xs text-slate-600 dark:text-emerald-100/75 flex items-center justify-center gap-4">
+          <Link
+            to="/privacy"
+            className="min-h-[44px] inline-flex items-center hover:text-[#096B50] dark:hover:text-[#D3F881] underline-offset-4 hover:underline font-medium"
+          >
+            {t('reg_privacy_policy', 'Privacy Policy')}
+          </Link>
+          <span aria-hidden="true">•</span>
+          <Link
+            to="/terms"
+            className="min-h-[44px] inline-flex items-center hover:text-[#096B50] dark:hover:text-[#D3F881] underline-offset-4 hover:underline font-medium"
+          >
+            {t('reg_terms_service', 'Terms of Service')}
+          </Link>
+        </footer>
+      </main>
     </div>
   );
 };

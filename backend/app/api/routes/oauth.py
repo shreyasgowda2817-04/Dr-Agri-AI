@@ -75,6 +75,20 @@ async def login_google(request: Request):
 
 @router.get("/google/callback")
 async def auth_google_callback(request: Request, db=Depends(get_mongo_db)):
+    default_front = (
+        f"https://{os.environ['VERCEL_URL']}"
+        if os.environ.get("VERCEL_URL")
+        else getattr(settings, "FRONTEND_URL", "http://localhost:5173")
+    )
+    session_origin = request.session.get("oauth_frontend_url")
+    frontend_url = session_origin if _is_allowed_origin(session_origin or "") else default_front
+
+    # Handle user-cancelled or errored consent cleanly without raw server trace/error page
+    if request.query_params.get("error"):
+        err_code = str(request.query_params.get("error"))[:40]
+        return RedirectResponse(url=f"{frontend_url.rstrip('/')}/login?oauth_error={err_code}")
+
+    google_sub: str | None = None
     if request.query_params.get("demo") == "true" and settings.ALLOW_DEMO_AUTH and settings.ENVIRONMENT.lower() != "production":
         email = "google_demo@dragri.ai"
         name = "Google Demo User"
@@ -86,21 +100,20 @@ async def auth_google_callback(request: Request, db=Depends(get_mongo_db)):
             )
         try:
             token = await oauth.google.authorize_access_token(request)
-        except OAuthError as error:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"Could not validate credentials: {error.error}",
-            )
+        except OAuthError:
+            return RedirectResponse(url=f"{frontend_url.rstrip('/')}/login?oauth_error=oauth_failed")
 
         user_info = token.get("userinfo")
         if not user_info or not user_info.get("email"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Failed to retrieve user information from Google.",
-            )
+            return RedirectResponse(url=f"{frontend_url.rstrip('/')}/login?oauth_error=missing_email")
+
+        # Prevent account pre-hijacking: require Google-verified email before auto-linking existing accounts
+        if user_info.get("email_verified") is not True:
+            return RedirectResponse(url=f"{frontend_url.rstrip('/')}/login?oauth_error=email_unverified")
 
         email = str(user_info["email"]).strip().lower()
         name = user_info.get("name") or email.split("@")[0]
+        google_sub = str(user_info.get("sub") or "") or None
 
     user_dict = await db["users"].find_one({"email": email})
     if not user_dict:
@@ -109,21 +122,26 @@ async def auth_google_callback(request: Request, db=Depends(get_mongo_db)):
             email=email,
             role="FARMER",
             password_hash="oauth2_managed",
+            email_verified=True,
             created_at=datetime.now(timezone.utc),
         )
-        await db["users"].insert_one(new_user.model_dump())
-        user_dict = new_user.model_dump()
+        doc = new_user.model_dump()
+        if google_sub:
+            doc["google_sub"] = google_sub
+        await db["users"].insert_one(doc)
+        user_dict = doc
+    else:
+        existing_sub = user_dict.get("google_sub")
+        if existing_sub and google_sub and existing_sub != google_sub:
+            return RedirectResponse(url=f"{frontend_url.rstrip('/')}/login?oauth_error=account_conflict")
+        if google_sub and not existing_sub:
+            try:
+                await db["users"].update_one({"_id": user_dict["_id"]}, {"$set": {"google_sub": google_sub}})
+            except Exception:
+                pass
 
     if user_dict.get("is_active") is False:
-        raise HTTPException(status_code=403, detail="Account is deactivated.")
-
-    default_front = (
-        f"https://{os.environ['VERCEL_URL']}"
-        if os.environ.get("VERCEL_URL")
-        else getattr(settings, "FRONTEND_URL", "http://localhost:5173")
-    )
-    session_origin = request.session.get("oauth_frontend_url")
-    frontend_url = session_origin if _is_allowed_origin(session_origin or "") else default_front
+        return RedirectResponse(url=f"{frontend_url.rstrip('/')}/login?oauth_error=account_disabled")
 
     user_id = str(user_dict.get("id") or user_dict.get("_id"))
 
@@ -145,7 +163,7 @@ async def auth_google_callback(request: Request, db=Depends(get_mongo_db)):
         return RedirectResponse(url=f"{frontend_url.rstrip('/')}/login#mfa_token={mfa_token}")
 
     token_version = int(user_dict.get("token_version") or 0)
-    access_token = create_access_token(subject=user_id, token_version=token_version)
+    access_token = create_access_token(subject=user_id, token_version=token_version, mfa_verified=False)
     refresh_token = create_refresh_token(subject=user_id)
 
     now = datetime.now(timezone.utc)

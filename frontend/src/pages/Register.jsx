@@ -1,56 +1,144 @@
 import { useTranslation } from 'react-i18next';
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link, Navigate, useLocation } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { loginSuccess } from '../store/slices/authSlice';
 import api from '../services/api';
-import { motion } from 'framer-motion';
-import { User, Mail, Lock, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
+import {
+  User,
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  Loader2,
+  ShieldCheck,
+  Phone,
+  KeyRound,
+  AlertTriangle,
+  Clock,
+} from 'lucide-react';
+import { toast } from 'react-toastify';
 import SEO from '../seo/SEO.jsx';
+import AuthControlsHeader from '../components/auth/AuthControlsHeader';
 import PasswordPolicyChecklist from '../components/PasswordPolicyChecklist.jsx';
 import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
+import { applyDocumentLanguage } from '../utils/languageUtils';
+import useAuthProviders from '../hooks/useAuthProviders';
+import { getRoleHomeRoute } from '../utils/roleRouting';
+
+function formatMMSS(totalSeconds) {
+  const s = Math.max(0, Number(totalSeconds) || 0);
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
 
 const Register = () => {
   const { t, i18n } = useTranslation();
   const location = useLocation();
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
+  const providers = useAuthProviders();
+  const { user, isAuthenticated, isInitializing, authLoading } = useSelector((state) => state.auth);
+
+  const [regMode, setRegMode] = useState('email'); // 'email' | 'mobile_otp'
+  const userSelectedModeRef = useRef(false);
+
   const [formData, setFormData] = useState({
     name: '',
     email: '',
     password: '',
     confirmPassword: '',
   });
+  const [phoneDigits, setPhoneDigits] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpExpirySecs, setOtpExpirySecs] = useState(0);
+  const [otpResendCooldown, setOtpResendCooldown] = useState(0);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
-  const dispatch = useDispatch();
-  const navigate = useNavigate();
-  const { isAuthenticated, isInitializing, authLoading } = useSelector((state) => state.auth);
+
+  // Prioritize Mobile OTP registration on mobile when SMS delivery is active
+  useEffect(() => {
+    if (
+      !userSelectedModeRef.current &&
+      providers.mobile_otp &&
+      typeof window !== 'undefined' &&
+      window.innerWidth < 1024
+    ) {
+      setRegMode('mobile_otp');
+    }
+  }, [providers.mobile_otp]);
+
+  useEffect(() => {
+    if (otpExpirySecs <= 0 && otpResendCooldown <= 0) return undefined;
+    const timer = setInterval(() => {
+      setOtpExpirySecs((s) => (s > 0 ? s - 1 : 0));
+      setOtpResendCooldown((s) => (s > 0 ? s - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [otpExpirySecs, otpResendCooldown]);
 
   if (isInitializing || authLoading) {
     return (
-      <div className="flex h-64 items-center justify-center">
+      <div className="flex h-48 items-center justify-center" role="status" aria-live="polite">
         <div className="flex flex-col items-center gap-3">
-          <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-[#096B50]"></div>
-          <p className="text-sm font-medium text-gray-500">Verifying session...</p>
+          <div className="animate-spin rounded-full h-9 w-9 border-2 border-[#096B50]/20 border-t-[#096B50]" />
+          <p className="text-sm font-medium text-slate-600 dark:text-emerald-100/80">
+            Verifying session...
+          </p>
         </div>
       </div>
     );
   }
 
   if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={getRoleHomeRoute(user)} replace />;
   }
 
-  const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
+  const currentLang = String(i18n?.language || 'en');
+
+  const handleLangSelect = (code) => {
+    applyDocumentLanguage(code);
+    try {
+      localStorage.setItem('selectedLanguage', code);
+    } catch {}
+    i18n?.changeLanguage?.(code);
+  };
+
+  const handleChange = (e) => {
+    setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+  };
 
   const passwordEval = evaluatePasswordPolicy(formData.password, {
     email: formData.email,
     name: formData.name,
   });
 
-  const handleSubmit = async (e) => {
+  const completeSignup = (resData) => {
+    if (resData?.access_token) {
+      dispatch(loginSuccess({ ...resData, remember_me: true }));
+      let redirectTarget = location.state?.from?.pathname || '/dashboard';
+      try {
+        redirectTarget = sessionStorage.getItem('post_auth_redirect') || redirectTarget;
+      } catch {}
+      navigate('/onboarding', { state: { from: { pathname: redirectTarget } }, replace: true });
+    } else {
+      navigate('/login');
+    }
+  };
+
+  const handleEmailSubmit = async (e) => {
     e.preventDefault();
     if (isLoading) return;
+    setError('');
+
+    if (!formData.name.trim()) {
+      setError('Please enter your full name.');
+      return;
+    }
     if (!passwordEval.valid) {
       setError(passwordEval.errorMessage || 'Please choose a stronger password.');
       return;
@@ -59,183 +147,566 @@ const Register = () => {
       setError('Passwords do not match.');
       return;
     }
-    setError('');
+    if (!acceptedTerms) {
+      setError('Please accept the Terms of Service and Privacy Policy to continue.');
+      return;
+    }
+
     setIsLoading(true);
     try {
-      const { confirmPassword, ...payload } = formData;
+      const langLocale = currentLang.startsWith('kn')
+        ? 'kn-IN'
+        : currentLang.startsWith('hi')
+          ? 'hi-IN'
+          : 'en-US';
       const response = await api.post('/auth/register', {
-        ...payload,
-        preferred_language: i18n?.language || 'en-US',
+        name: formData.name.trim(),
+        email: formData.email.trim(),
+        password: formData.password,
+        preferred_language: langLocale,
+        accepted_terms: true,
       });
-      if (response.data?.access_token) {
-        dispatch(loginSuccess(response.data));
-        let redirectTarget = location.state?.from?.pathname || '/dashboard';
-        try {
-          redirectTarget = sessionStorage.getItem('post_auth_redirect') || redirectTarget;
-        } catch {}
-        navigate('/onboarding', { state: { from: { pathname: redirectTarget } }, replace: true });
-      } else {
-        navigate('/login');
-      }
+      completeSignup(response.data);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Registration failed. Please try again.');
+      setError(err.response?.data?.detail || 'Registration failed. Please check your details and try again.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleLangChange = (code) => {
-    try {
-      localStorage.setItem('selectedLanguage', code);
-    } catch {}
-    i18n?.changeLanguage?.(code);
+  const normalizedPhone = () => {
+    const clean = phoneDigits.replace(/\D/g, '');
+    return clean.length === 10 ? `+91${clean}` : phoneDigits.trim();
   };
 
+  const handleRequestMobileSignupOtp = async () => {
+    if (isLoading || otpResendCooldown > 0) return;
+    if (!formData.name.trim()) {
+      setError('Please enter your full name first.');
+      return;
+    }
+    if (phoneDigits.replace(/\D/g, '').length !== 10) {
+      setError('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+    if (!acceptedTerms) {
+      setError('Please accept the Terms of Service and Privacy Policy to continue.');
+      return;
+    }
+
+    setError('');
+    setIsLoading(true);
+    try {
+      const res = await api.post('/auth/otp/request', {
+        phone: normalizedPhone(),
+        preferred_language: i18n?.language || 'en-US',
+      });
+      setOtpSent(true);
+      setOtp('');
+      setOtpExpirySecs(Number(res.data?.expires_in_seconds || 300));
+      setOtpResendCooldown(Number(res.data?.resend_after_seconds || 30));
+      toast.success('6-digit OTP sent to your mobile number.');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not send mobile OTP. Try email registration.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleVerifyMobileSignup = async (e) => {
+    e.preventDefault();
+    if (isLoading || !otp.trim()) return;
+    setError('');
+    setIsLoading(true);
+    try {
+      const langLocale = currentLang.startsWith('kn')
+        ? 'kn-IN'
+        : currentLang.startsWith('hi')
+          ? 'hi-IN'
+          : 'en-US';
+      const res = await api.post('/auth/otp/verify', {
+        phone: normalizedPhone(),
+        otp: otp.trim(),
+        name: formData.name.trim(),
+        preferred_language: langLocale,
+        remember_me: true,
+        is_registration: true,
+        accepted_terms: true,
+      });
+      completeSignup(res.data);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Invalid or expired OTP code.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const inputBase =
+    'w-full pl-11 pr-4 py-3 min-h-[48px] bg-slate-50 dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/70 rounded-xl text-slate-900 dark:text-white focus:bg-white dark:focus:bg-[#0A221A] focus:ring-2 focus:ring-[#096B50] dark:focus:ring-[#D3F881] outline-none transition font-medium placeholder:text-slate-400 dark:placeholder:text-emerald-200/40';
+
   return (
-    <motion.div className="w-full" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
-      <SEO title="Register | Dr Agri AI" pathname="/register" noindex nofollow trackView={false} />
-      <div className="flex items-start justify-between gap-2 mb-6">
-        <div>
-          <h2 className="text-2xl sm:text-3xl font-bold text-[#103D32] tracking-tight leading-tight mb-1">{t('create_account')}</h2>
-          <p className="text-gray-500 text-sm">Create your farmer profile in seconds.</p>
-        </div>
-        <div className="inline-flex bg-gray-100 rounded-xl p-1 shrink-0">
-          {['en', 'kn', 'hi'].map((l) => (
-            <button
-              key={l}
-              type="button"
-              onClick={() => handleLangChange(l)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                (i18n?.language || 'en').startsWith(l) ? 'bg-[#096B50] text-white' : 'text-gray-600'
-              }`}
-            >
-              {l === 'en' ? 'EN' : l === 'kn' ? 'ಕನ್ನಡ' : 'हिंदी'}
-            </button>
-          ))}
-        </div>
-      </div>
+    <div className="w-full">
+      <SEO title="Create Account | Dr Agri AI" pathname="/register" noindex nofollow trackView={false} />
+
+      <AuthControlsHeader
+        title={t('reg_create_account', 'Create Your Farmer Account')}
+        subtitle={t('reg_subtitle', 'Get started in under a minute — basic details only.')}
+      />
 
       {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 p-3.5 rounded-2xl mb-5 text-sm font-medium flex items-center gap-2.5">
-          <div className="w-1.5 h-1.5 rounded-full bg-red-600 shrink-0" />
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/80 text-red-800 dark:text-red-200 p-3.5 rounded-xl mb-5 text-sm font-medium flex items-start gap-2.5"
+        >
+          <AlertTriangle size={18} className="text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
           <span>{error}</span>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label className="block text-gray-700 text-sm font-bold mb-1.5">{t('full_name')}</label>
-          <div className="relative">
-            <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
-              <User size={18} />
-            </div>
-            <input
-              type="text"
-              name="name"
-              required
-              placeholder="Enter your full name"
-              className="w-full pl-11 pr-4 py-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-gray-900 focus:bg-white focus:ring-2 focus:ring-[#096B50] outline-none transition font-medium"
-              value={formData.name}
-              onChange={handleChange}
-            />
-          </div>
+      {providers.mobile_otp && (
+        <div
+          className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/60 rounded-xl mb-5"
+          role="tablist"
+          aria-label="Registration method"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={regMode === 'mobile_otp'}
+            onClick={() => {
+              userSelectedModeRef.current = true;
+              setRegMode('mobile_otp');
+              setError('');
+            }}
+            className={`min-h-[44px] px-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
+              regMode === 'mobile_otp'
+                ? 'bg-white dark:bg-[#096B50] text-[#103D32] dark:text-white shadow-2xs'
+                : 'text-slate-600 dark:text-emerald-100/80'
+            }`}
+          >
+            {t('auth_mobile_otp', 'Mobile OTP')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={regMode === 'email'}
+            onClick={() => {
+              userSelectedModeRef.current = true;
+              setRegMode('email');
+              setError('');
+            }}
+            className={`min-h-[44px] px-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
+              regMode === 'email'
+                ? 'bg-white dark:bg-[#096B50] text-[#103D32] dark:text-white shadow-2xs'
+                : 'text-slate-600 dark:text-emerald-100/80'
+            }`}
+          >
+            {t('auth_email_password', 'Email & Password')}
+          </button>
         </div>
+      )}
 
-        <div>
-          <label className="block text-gray-700 text-sm font-bold mb-1.5">{t('email_address')}</label>
-          <div className="relative">
-            <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
-              <Mail size={18} />
+      {regMode === 'mobile_otp' && providers.mobile_otp ? (
+        <form onSubmit={handleVerifyMobileSignup} className="space-y-4">
+          <div>
+            <label
+              htmlFor="reg-mobile-name"
+              className="block text-slate-700 dark:text-emerald-100 text-sm font-bold mb-1.5"
+            >
+              {t('reg_full_name', 'Full Name')}
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+                <User size={18} />
+              </div>
+              <input
+                id="reg-mobile-name"
+                name="name"
+                type="text"
+                required
+                autoComplete="name"
+                placeholder="Enter your full name"
+                className={inputBase}
+                value={formData.name}
+                onChange={handleChange}
+              />
             </div>
-            <input
-              type="email"
-              name="email"
-              required
-              placeholder="Enter your email"
-              className="w-full pl-11 pr-4 py-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-gray-900 focus:bg-white focus:ring-2 focus:ring-[#096B50] outline-none transition font-medium"
-              value={formData.email}
-              onChange={handleChange}
-            />
           </div>
-        </div>
 
-        <div>
-          <label className="block text-gray-700 text-sm font-bold mb-1.5">{t('password')}</label>
-          <div className="relative">
-            <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
-              <Lock size={18} />
+          <div>
+            <label
+              htmlFor="reg-mobile-phone"
+              className="block text-slate-700 dark:text-emerald-100 text-sm font-bold mb-1.5"
+            >
+              {t('auth_mobile_number', 'Mobile Number')}
+            </label>
+            <div className="flex items-stretch gap-2">
+              <div className="px-3.5 min-h-[48px] rounded-xl bg-slate-100 dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/70 flex items-center gap-1.5 text-sm font-bold text-[#103D32] dark:text-white shrink-0">
+                <Phone size={15} className="text-[#096B50] dark:text-[#D3F881]" />
+                <span>+91</span>
+              </div>
+              <input
+                id="reg-mobile-phone"
+                type="tel"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="tel-national"
+                maxLength={10}
+                required
+                disabled={otpSent}
+                placeholder="9876543210"
+                className="flex-1 min-w-0 px-4 py-3 min-h-[48px] bg-slate-50 dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/70 rounded-xl text-slate-900 dark:text-white focus:bg-white dark:focus:bg-[#0A221A] focus:ring-2 focus:ring-[#096B50] outline-none font-medium disabled:opacity-70"
+                value={phoneDigits}
+                onChange={(e) => setPhoneDigits(e.target.value.replace(/\D/g, '').slice(0, 10))}
+              />
             </div>
+            {otpSent && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOtpSent(false);
+                  setOtp('');
+                  setOtpExpirySecs(0);
+                  setOtpResendCooldown(0);
+                  setError('');
+                }}
+                className="mt-1.5 min-h-[44px] text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline cursor-pointer"
+              >
+                {t('auth_change_mobile', 'Change mobile number')}
+              </button>
+            )}
+          </div>
+
+          <div>
+            <label
+              htmlFor="reg-mobile-lang"
+              className="block text-slate-700 dark:text-emerald-100 text-sm font-bold mb-1.5"
+            >
+              {t('reg_preferred_language', 'Preferred Language')}
+            </label>
+            <select
+              id="reg-mobile-lang"
+              value={currentLang.startsWith('kn') ? 'kn' : currentLang.startsWith('hi') ? 'hi' : 'en'}
+              onChange={(e) => handleLangSelect(e.target.value)}
+              className="w-full px-4 py-3 min-h-[48px] bg-slate-50 dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/70 rounded-xl text-slate-900 dark:text-white font-medium outline-none focus:ring-2 focus:ring-[#096B50]"
+            >
+              <option value="en">English</option>
+              <option value="kn">ಕನ್ನಡ (Kannada)</option>
+              <option value="hi">हिंदी (Hindi)</option>
+            </select>
+          </div>
+
+          <label className="min-h-[44px] flex items-start gap-2.5 cursor-pointer py-1">
             <input
-              type={showPassword ? 'text' : 'password'}
-              name="password"
-              required
-              placeholder="Minimum 8 characters"
-              className="w-full pl-11 pr-12 py-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-gray-900 focus:bg-white focus:ring-2 focus:ring-[#096B50] outline-none transition font-medium"
-              value={formData.password}
-              onChange={handleChange}
+              type="checkbox"
+              checked={acceptedTerms}
+              onChange={(e) => setAcceptedTerms(e.target.checked)}
+              className="w-4 h-4 mt-1 accent-[#096B50] dark:accent-[#D3F881] rounded shrink-0 dark:[color-scheme:dark]"
             />
+            <span className="text-xs text-slate-600 dark:text-emerald-100/85 leading-relaxed">
+              {t('reg_terms_prefix', 'I agree to the')}{' '}
+              <Link to="/terms" className="font-bold text-[#096B50] dark:text-[#D3F881] hover:underline">
+                {t('reg_terms_service', 'Terms of Service')}
+              </Link>{' '}
+              &{' '}
+              <Link to="/privacy" className="font-bold text-[#096B50] dark:text-[#D3F881] hover:underline">
+                {t('reg_privacy_policy', 'Privacy Policy')}
+              </Link>
+            </span>
+          </label>
+
+          {!otpSent ? (
             <button
               type="button"
-              onClick={() => setShowPassword(!showPassword)}
-              className="absolute inset-y-0 right-0 pr-4 flex items-center text-gray-400 hover:text-[#096B50]"
+              onClick={handleRequestMobileSignupOtp}
+              disabled={isLoading}
+              className="w-full min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3 rounded-xl font-bold transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
             >
-              {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              {isLoading ? (
+                <Loader2 className="animate-spin" size={18} />
+              ) : (
+                t('auth_send_otp', 'Send 6-Digit Code')
+              )}
             </button>
-          </div>
-          <PasswordPolicyChecklist
-            password={formData.password}
-            email={formData.email}
-            name={formData.name}
-          />
-        </div>
+          ) : (
+            <>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="reg-mobile-otp-code"
+                    className="text-slate-700 dark:text-emerald-100 text-sm font-bold"
+                  >
+                    Enter 6-Digit OTP
+                  </label>
+                  {otpExpirySecs > 0 && (
+                    <span className="text-xs font-semibold text-slate-500 dark:text-emerald-200/80 inline-flex items-center gap-1">
+                      <Clock size={12} />
+                      {formatMMSS(otpExpirySecs)}
+                    </span>
+                  )}
+                </div>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+                    <KeyRound size={18} />
+                  </div>
+                  <input
+                    id="reg-mobile-otp-code"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    required
+                    placeholder="000000"
+                    className={`${inputBase} tracking-widest font-bold`}
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  />
+                </div>
+              </div>
 
-        <div>
-          <label className="block text-gray-700 text-sm font-bold mb-1.5">{t('confirm_password')}</label>
-          <div className="relative">
-            <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
-              <Lock size={18} />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRequestMobileSignupOtp}
+                  disabled={isLoading || otpResendCooldown > 0}
+                  className="min-h-[48px] px-4 rounded-xl border border-slate-200 dark:border-emerald-900/70 text-xs font-bold text-slate-700 dark:text-emerald-100 disabled:opacity-60 cursor-pointer shrink-0"
+                >
+                  {otpResendCooldown > 0
+                    ? t('auth_resend_in', {
+                        seconds: otpResendCooldown,
+                        defaultValue: `Resend in ${otpResendCooldown}s`,
+                      })
+                    : t('auth_resend_code', 'Resend code')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isLoading || otp.length < 4}
+                  className="flex-1 min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3 rounded-xl font-bold transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                >
+                  {isLoading ? (
+                    <Loader2 className="animate-spin" size={18} />
+                  ) : (
+                    t('reg_complete_signup', 'Complete Registration')
+                  )}
+                </button>
+              </div>
+            </>
+          )}
+        </form>
+      ) : (
+        <form onSubmit={handleEmailSubmit} className="space-y-3">
+          <div>
+            <label
+              htmlFor="reg-name"
+              className="block text-slate-700 dark:text-emerald-100 text-sm font-bold mb-1.5"
+            >
+              {t('reg_full_name', 'Full Name')}
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+                <User size={18} />
+              </div>
+              <input
+                id="reg-name"
+                type="text"
+                name="name"
+                required
+                autoComplete="name"
+                placeholder="Enter your full name"
+                className={inputBase}
+                value={formData.name}
+                onChange={handleChange}
+              />
             </div>
-            <input
-              type={showPassword ? 'text' : 'password'}
-              name="confirmPassword"
-              required
-              placeholder="Confirm your password"
-              className="w-full pl-11 pr-4 py-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-gray-900 focus:bg-white focus:ring-2 focus:ring-[#096B50] outline-none transition font-medium"
-              value={formData.confirmPassword}
-              onChange={handleChange}
+          </div>
+
+          <div>
+            <label
+              htmlFor="reg-email"
+              className="block text-slate-700 dark:text-emerald-100 text-sm font-bold mb-1.5"
+            >
+              {t('email_address', 'Email Address')}
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+                <Mail size={18} />
+              </div>
+              <input
+                id="reg-email"
+                type="email"
+                name="email"
+                required
+                autoComplete="email"
+                placeholder="Enter your email"
+                className={inputBase}
+                value={formData.email}
+                onChange={handleChange}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="reg-lang"
+              className="block text-slate-700 dark:text-emerald-100 text-sm font-bold mb-1.5"
+            >
+              {t('reg_preferred_language', 'Preferred Language')}
+            </label>
+            <select
+              id="reg-lang"
+              value={currentLang.startsWith('kn') ? 'kn' : currentLang.startsWith('hi') ? 'hi' : 'en'}
+              onChange={(e) => handleLangSelect(e.target.value)}
+              className="w-full px-4 py-3 min-h-[48px] bg-slate-50 dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/70 rounded-xl text-slate-900 dark:text-white font-medium outline-none focus:ring-2 focus:ring-[#096B50]"
+            >
+              <option value="en">English</option>
+              <option value="kn">ಕನ್ನಡ (Kannada)</option>
+              <option value="hi">हिंदी (Hindi)</option>
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="reg-password"
+              className="block text-slate-700 dark:text-emerald-100 text-sm font-bold mb-1.5"
+            >
+              {t('password', 'Password')}
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+                <Lock size={18} />
+              </div>
+              <input
+                id="reg-password"
+                type={showPassword ? 'text' : 'password'}
+                name="password"
+                required
+                autoComplete="new-password"
+                placeholder="Minimum 8 characters"
+                className={`${inputBase} pr-12`}
+                value={formData.password}
+                onChange={handleChange}
+              />
+              <button
+                type="button"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute inset-y-0 right-0 min-w-[44px] min-h-[44px] px-3 flex items-center justify-center text-slate-500 hover:text-[#096B50] dark:hover:text-[#D3F881] cursor-pointer"
+              >
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
+            <PasswordPolicyChecklist
+              password={formData.password}
+              email={formData.email}
+              name={formData.name}
             />
           </div>
+
+          <div>
+            <label
+              htmlFor="reg-confirm-password"
+              className="block text-slate-700 dark:text-emerald-100 text-sm font-bold mb-1.5"
+            >
+              {t('confirm_password', 'Confirm Password')}
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+                <Lock size={18} />
+              </div>
+              <input
+                id="reg-confirm-password"
+                type={showPassword ? 'text' : 'password'}
+                name="confirmPassword"
+                required
+                autoComplete="new-password"
+                placeholder="Confirm your password"
+                className={inputBase}
+                value={formData.confirmPassword}
+                onChange={handleChange}
+              />
+            </div>
+          </div>
+
+          <label className="min-h-[44px] flex items-start gap-2.5 cursor-pointer py-1">
+            <input
+              type="checkbox"
+              checked={acceptedTerms}
+              onChange={(e) => setAcceptedTerms(e.target.checked)}
+              className="w-4 h-4 mt-1 accent-[#096B50] dark:accent-[#D3F881] rounded shrink-0 dark:[color-scheme:dark]"
+            />
+            <span className="text-xs text-slate-600 dark:text-emerald-100/85 leading-relaxed">
+              {t('reg_terms_prefix', 'I agree to the')}{' '}
+              <Link to="/terms" className="font-bold text-[#096B50] dark:text-[#D3F881] hover:underline">
+                {t('reg_terms_service', 'Terms of Service')}
+              </Link>{' '}
+              &{' '}
+              <Link to="/privacy" className="font-bold text-[#096B50] dark:text-[#D3F881] hover:underline">
+                {t('reg_privacy_policy', 'Privacy Policy')}
+              </Link>
+            </span>
+          </label>
+
+          <button
+            type="submit"
+            disabled={isLoading}
+            className="w-full min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3 rounded-xl font-bold transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+          >
+            {isLoading ? (
+              <Loader2 className="animate-spin" size={18} />
+            ) : (
+              <>
+                <ShieldCheck size={18} />
+                <span>{t('create_account', 'Create Account')}</span>
+              </>
+            )}
+          </button>
+        </form>
+      )}
+
+      {providers.google_oauth && (
+        <div className="mt-5">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="h-px flex-1 bg-slate-200 dark:bg-emerald-900/60" />
+            <span className="text-xs font-semibold text-slate-500 dark:text-emerald-200/70 uppercase tracking-wider">
+              {t('or continue with', 'or')}
+            </span>
+            <div className="h-px flex-1 bg-slate-200 dark:bg-emerald-900/60" />
+          </div>
+          <a
+            href={`${import.meta.env.VITE_API_URL || 'https://dr-agri-ai.onrender.com/api/v1'}/oauth/login/google`}
+            className="w-full min-h-[48px] flex items-center justify-center gap-2.5 py-3 px-4 bg-white dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/70 rounded-xl hover:bg-slate-50 dark:hover:bg-[#103D32] transition font-bold text-slate-800 dark:text-white text-sm"
+          >
+            <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+              <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+              <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
+              <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+            </svg>
+            <span>{t('auth_continue_google', 'Continue with Google')}</span>
+          </a>
         </div>
+      )}
 
-        <button
-          type="submit"
-          disabled={isLoading}
-          className="w-full min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3.5 rounded-2xl font-bold transition shadow-md flex items-center justify-center gap-2 mt-2 disabled:opacity-70 cursor-pointer"
+      <p className="mt-4 text-xs text-slate-500 dark:text-emerald-200/75 leading-relaxed">
+        {t(
+          'reg_farmer_note',
+          'Public sign-up creates a Farmer account. Sellers, Experts & Delivery Partners apply inside their portal after sign-in.'
+        )}
+      </p>
+
+      <p className="mt-4 pt-4 border-t border-slate-100 dark:border-emerald-900/50 text-center text-slate-600 dark:text-emerald-100/80 font-medium text-sm">
+        {t('auth_already_account', 'Already have an account?')}{' '}
+        <Link
+          to="/login"
+          className="inline-flex items-center min-h-[44px] text-[#096B50] dark:text-[#D3F881] font-bold hover:underline"
         >
-          {isLoading ? <Loader2 className="animate-spin" size={20} /> : <><ShieldCheck size={18} />{t('create_account')}</>}
-        </button>
-      </form>
-
-      <div className="mt-6 flex items-center gap-4 before:h-px before:flex-1 before:bg-gray-200 after:h-px after:flex-1 after:bg-gray-200">
-        <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">{t('or continue with')}</span>
-      </div>
-
-      <div className="mt-4">
-        <a
-          href={`${import.meta.env.VITE_API_URL || 'https://dr-agri-ai.onrender.com/api/v1'}/oauth/login/google`}
-          className="w-full min-h-[46px] flex items-center justify-center gap-2 py-3 px-4 bg-white border border-gray-200 rounded-2xl hover:bg-gray-50 transition font-bold text-gray-700 shadow-2xs text-sm"
-        >
-          <span>{t('continue_with_google') || 'Continue with Google'}</span>
-        </a>
-      </div>
-
-      <p className="mt-8 text-center text-gray-500 font-medium text-sm">
-        {t('already_have_an_acco')}{' '}
-        <Link to="/login" className="text-[#096B50] font-bold hover:underline">
-          {t('sign_in_here') || 'Sign in here'}
+          {t('auth_sign_in', 'Sign In')}
         </Link>
       </p>
-    </motion.div>
+    </div>
   );
 };
 

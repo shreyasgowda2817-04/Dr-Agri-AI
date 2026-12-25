@@ -1,16 +1,15 @@
-import { useTranslation } from "react-i18next";
+import { useTranslation } from 'react-i18next';
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import api from '../services/api';
-import { motion } from 'framer-motion';
-import { Lock, Eye, EyeOff, Loader2, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { Lock, Eye, EyeOff, Loader2, ShieldCheck, CheckCircle2, AlertTriangle } from 'lucide-react';
 import SEO from '../seo/SEO.jsx';
+import AuthControlsHeader from '../components/auth/AuthControlsHeader';
 import PasswordPolicyChecklist from '../components/PasswordPolicyChecklist.jsx';
 import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
 
 const ResetPassword = () => {
   const { t } = useTranslation();
-  
 
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token');
@@ -23,10 +22,9 @@ const ResetPassword = () => {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
 
-  // If no token in URL, redirect or show error immediately
   useEffect(() => {
     if (!token) {
-      setError("Invalid or missing password reset link.");
+      setError('Invalid or missing password reset link.');
     }
   }, [token]);
 
@@ -34,12 +32,13 @@ const ResetPassword = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isLoading) return;
     if (!passwordEval.valid) {
-      setError(passwordEval.errorMessage || "Please choose a stronger password.");
+      setError(passwordEval.errorMessage || 'Please choose a stronger password.');
       return;
     }
     if (password !== confirmPassword) {
-      setError("Passwords do not match.");
+      setError('Passwords do not match.');
       return;
     }
     setError('');
@@ -47,15 +46,15 @@ const ResetPassword = () => {
 
     try {
       await api.post('/auth/reset-password', {
-        token: token,
-        new_password: password
+        token,
+        new_password: password,
       });
       setSuccess(true);
       setTimeout(() => {
-        navigate('/login');
-      }, 3000);
+        navigate('/login', { replace: true });
+      }, 2500);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to reset password. The link might be expired.');
+      setError(err.response?.data?.detail || 'Failed to reset password. The link may be expired or already used.');
     } finally {
       setIsLoading(false);
     }
@@ -63,108 +62,137 @@ const ResetPassword = () => {
 
   if (!token) {
     return (
-      <div className="w-full text-center">
-        <h2 className="text-2xl font-bold text-gray-900 mb-4">{t("invalid_link")}</h2>
-        <p className="text-gray-500 mb-6">{t("this_password_reset_")}</p>
-        <Link to="/forgot-password" className="text-green-600 font-bold hover:underline">{t("request_a_new_link")}</Link>
+      <div className="w-full text-center space-y-4">
+        <AuthControlsHeader title={t('invalid_link', 'Invalid Reset Link')} />
+        <p className="text-slate-600 dark:text-emerald-100/80 text-sm">
+          This password reset link is invalid or incomplete.
+        </p>
+        <Link
+          to="/forgot-password"
+          className="inline-flex items-center justify-center min-h-[44px] text-[#096B50] dark:text-[#D3F881] font-bold hover:underline"
+        >
+          {t('request_a_new_link', 'Request a new link')}
+        </Link>
       </div>
     );
   }
 
+  const inputBase =
+    'w-full pl-11 pr-12 py-3 min-h-[48px] bg-slate-50 dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/70 rounded-xl text-slate-900 dark:text-white focus:bg-white dark:focus:bg-[#0A221A] focus:ring-2 focus:ring-[#096B50] dark:focus:ring-[#D3F881] outline-none transition font-medium placeholder:text-slate-400 dark:placeholder:text-emerald-200/40';
+
   return (
-    <motion.div 
-      className="w-full max-w-md mx-auto"
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4 }}
-    >
+    <div className="w-full">
       <SEO title="Reset Password | Dr Agri AI" pathname="/reset-password" noindex nofollow trackView={false} />
-      <div className="mb-10 text-center lg:text-left">
-        <h2 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight leading-tight mb-3">{t("create_new_password")}</h2>
-        <p className="text-gray-500 text-base leading-relaxed">{t("your_new_password_mu")}</p>
-      </div>
+
+      <AuthControlsHeader
+        title={t('rec_reset_title', 'Create New Password')}
+        subtitle={t('rec_reset_subtitle', 'Choose a strong unique password you have not used before.')}
+      />
 
       {error && (
-        <motion.div 
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="bg-red-50 border border-red-200 text-red-700 p-4 rounded-xl mb-6 text-sm font-medium shadow-sm flex items-center gap-3"
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/80 text-red-800 dark:text-red-200 p-3.5 rounded-xl mb-5 text-sm font-medium flex items-start gap-2.5"
         >
-          <div className="w-1.5 h-1.5 rounded-full bg-red-600 shrink-0"></div>
-          {error}
-        </motion.div>
+          <AlertTriangle size={18} className="text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+          <span>{error}</span>
+        </div>
       )}
 
       {success ? (
-        <motion.div 
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="bg-green-50 border border-green-200 text-green-800 p-6 rounded-2xl mb-6 text-center shadow-sm"
-        >
-          <div className="w-12 h-12 bg-green-100 text-green-600 rounded-full flex items-center justify-center mx-auto mb-4">
+        <div className="bg-emerald-50/80 dark:bg-[#071A14] border border-emerald-200 dark:border-emerald-800 text-[#103D32] dark:text-emerald-100 p-6 rounded-2xl text-center">
+          <div className="w-12 h-12 bg-emerald-100 dark:bg-[#096B50] text-[#096B50] dark:text-[#D3F881] rounded-full flex items-center justify-center mx-auto mb-4">
             <CheckCircle2 size={24} />
           </div>
-          <h3 className="text-lg font-bold mb-2">{t("password_updated_")}</h3>
-          <p className="text-green-700 text-sm mb-6">{t("your_password_has_be")}</p>
-        </motion.div>
+          <h2 className="text-lg font-bold mb-2">{t('password_updated_', 'Password Updated')}</h2>
+          <p className="text-sm text-slate-600 dark:text-emerald-100/80 mb-4">
+            All older sessions were signed out. Redirecting you to sign in...
+          </p>
+          <Link
+            to="/login"
+            className="inline-flex items-center justify-center min-h-[44px] text-sm font-bold text-[#096B50] dark:text-[#D3F881] hover:underline"
+          >
+            Sign in now
+          </Link>
+        </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-5">
+        <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-gray-700 text-sm font-bold mb-2">{t("new_password")}</label>
+            <label
+              htmlFor="reset-password"
+              className="block text-slate-700 dark:text-emerald-100 text-sm font-bold mb-1.5"
+            >
+              {t('rec_new_password', 'New Password')}
+            </label>
             <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
-                <Lock size={20} />
+              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+                <Lock size={18} />
               </div>
-              <input 
-                type={showPassword ? "text" : "password"} 
-                required 
+              <input
+                id="reset-password"
+                type={showPassword ? 'text' : 'password'}
+                required
+                autoComplete="new-password"
                 placeholder="Enter new password"
-                className="w-full pl-11 pr-12 py-3.5 bg-gray-50 border border-gray-200 rounded-xl text-gray-900 focus:bg-white focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none transition font-medium placeholder-gray-400"
+                className={inputBase}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
-              <button 
+              <button
                 type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute inset-y-0 right-0 pr-4 flex items-center text-gray-400 hover:text-green-600 transition"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute inset-y-0 right-0 min-w-[44px] min-h-[44px] px-3 flex items-center justify-center text-slate-500 hover:text-[#096B50] dark:hover:text-[#D3F881] cursor-pointer"
               >
-                {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
-            
             <PasswordPolicyChecklist password={password} />
           </div>
-          
+
           <div>
-            <label className="block text-gray-700 text-sm font-bold mb-2">{t("confirm_password")}</label>
+            <label
+              htmlFor="reset-confirm-password"
+              className="block text-slate-700 dark:text-emerald-100 text-sm font-bold mb-1.5"
+            >
+              {t('rec_confirm_password', 'Confirm New Password')}
+            </label>
             <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
-                <Lock size={20} />
+              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+                <Lock size={18} />
               </div>
-              <input 
-                type={showPassword ? "text" : "password"} 
-                required 
+              <input
+                id="reset-confirm-password"
+                type={showPassword ? 'text' : 'password'}
+                required
+                autoComplete="new-password"
                 placeholder="Confirm new password"
-                className="w-full pl-11 pr-4 py-3.5 bg-gray-50 border border-gray-200 rounded-xl text-gray-900 focus:bg-white focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none transition font-medium placeholder-gray-400"
+                className={inputBase}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
               />
             </div>
           </div>
 
-          <button 
-            type="submit" 
+          <button
+            type="submit"
             disabled={isLoading || !password}
-            className="w-full bg-green-600 hover:bg-green-700 text-white py-4 rounded-xl font-bold transition shadow-lg shadow-green-600/20 flex items-center justify-center gap-2 mt-4 disabled:opacity-70 disabled:cursor-not-allowed"
+            className="w-full min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3 rounded-xl font-bold transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
           >
-            {isLoading ? <Loader2 className="animate-spin" size={20} /> : (
+            {isLoading ? (
+              <Loader2 className="animate-spin" size={18} />
+            ) : (
               <>
-                <ShieldCheck size={20} />{t("reset_password")}</>
+                <ShieldCheck size={18} />
+                <span>{t('rec_save_password', 'Save New Password')}</span>
+              </>
             )}
           </button>
         </form>
       )}
-    </motion.div>
+    </div>
   );
 };
 

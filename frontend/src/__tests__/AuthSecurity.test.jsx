@@ -3,14 +3,19 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import authReducer, { loginSuccess, logout } from '../store/slices/authSlice';
 import Login from '../pages/Login';
 import Register from '../pages/Register';
 import ResetPassword from '../pages/ResetPassword';
+import Onboarding from '../pages/Onboarding';
+import AuthLayout from '../components/layout/AuthLayout';
+import RoleRoute from '../components/layout/RoleRoute';
+import ChatbotWidget from '../components/chat/ChatbotWidget';
 import AccountSecurityCards from '../components/settings/AccountSecurityCards';
+import { clearAuthProvidersCache } from '../hooks/useAuthProviders';
 import { clearAuthStorage, readAuthStorage, readPendingMfa, storePendingMfa } from '../utils/authStorage';
-import '../i18n';
+import i18n from '../i18n';
 
 const mockApi = vi.hoisted(() => ({
   get: vi.fn(),
@@ -52,11 +57,29 @@ const makeStore = (preloadedAuth = {}) =>
     },
   });
 
+const fullProviders = {
+  password: true,
+  mobile_otp: true,
+  email_otp: true,
+  google_oauth: true,
+  webauthn_passkey: false,
+  guest_demo: true,
+};
+
 describe('Enterprise Authentication & Security Flows', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearAuthProvidersCache();
     localStorage.clear();
     sessionStorage.clear();
+    document.documentElement.classList.remove('dark');
+    i18n.changeLanguage('en');
+    mockApi.get.mockImplementation((url) => {
+      if (url === '/auth/providers') {
+        return Promise.resolve({ data: fullProviders });
+      }
+      return Promise.resolve({ data: {} });
+    });
   });
 
   it('stores tokens in sessionStorage when remember_me is false and wipes both storages on logout', () => {
@@ -80,7 +103,7 @@ describe('Enterprise Authentication & Security Flows', () => {
     clearAuthStorage();
   });
 
-  it('handles Password -> 2FA Challenge (TOTP / Email Fallback) on Login page', async () => {
+  it('renders unchecked Remember Me by default and completes Password -> 2FA Challenge cleanly', async () => {
     mockApi.post.mockImplementation((url) => {
       if (url === '/auth/login') {
         return Promise.resolve({
@@ -113,23 +136,20 @@ describe('Enterprise Authentication & Security Flows', () => {
       </Provider>
     );
 
+    const rememberBox = screen.getByRole('checkbox');
+    expect(rememberBox.checked).toBe(false);
+
     const emailInput = screen.getByPlaceholderText('Enter your email');
     const passInput = screen.getByPlaceholderText('Enter your password');
 
     fireEvent.change(emailInput, { target: { value: 'ramesh@farm.in' } });
     fireEvent.change(passInput, { target: { value: 'StrongFarm@2026' } });
-
-    // Uncheck Remember Me
-    const rememberBox = screen.getByRole('checkbox');
-    fireEvent.click(rememberBox);
-
     fireEvent.submit(emailInput.closest('form'));
 
     await waitFor(() => {
       expect(screen.getByText('Two-Factor Verification')).toBeTruthy();
     });
 
-    // Verify step-up code entry completes sign-in
     const codeInput = screen.getByPlaceholderText('000000');
     fireEvent.change(codeInput, { target: { value: '123456' } });
     fireEvent.submit(codeInput.closest('form'));
@@ -147,10 +167,10 @@ describe('Enterprise Authentication & Security Flows', () => {
     expect(readPendingMfa()).toBeNull();
   });
 
-  it('supports Email OTP tab and resumes pending OAuth MFA token cleanly', async () => {
+  it('reveals Email OTP inside More sign-in options, hides OTP values, and resumes OAuth MFA tokens', async () => {
     mockApi.post.mockImplementation((url) => {
       if (url === '/auth/email-otp/request') {
-        return Promise.resolve({ data: { dev_otp_preview: '654321' } });
+        return Promise.resolve({ data: { message: 'Verification code sent.', expires_in_seconds: 600, resend_after_seconds: 30 } });
       }
       if (url === '/auth/email-otp/verify') {
         return Promise.resolve({
@@ -173,28 +193,40 @@ describe('Enterprise Authentication & Security Flows', () => {
       </Provider>
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Email OTP' }));
-    const emailInput = screen.getByPlaceholderText('Enter your registered email');
-    fireEvent.change(emailInput, { target: { value: 'kavya@farm.in' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send Sign-In Code to Email' }));
-
     await waitFor(() => {
-      expect(screen.getByPlaceholderText('6-digit code')).toBeTruthy();
+      expect(screen.getByRole('button', { name: /More sign-in options/i })).toBeTruthy();
     });
 
-    const otpInput = screen.getByPlaceholderText('6-digit code');
+    fireEvent.click(screen.getByRole('button', { name: /More sign-in options/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Email OTP/i }));
+
+    const emailInput = screen.getByPlaceholderText('Enter your registered email');
+    fireEvent.change(emailInput, { target: { value: 'kavya@farm.in' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send 6-Digit Code/i }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Enter 6-Digit Email Code/i)).toBeTruthy();
+    });
+
+    // Must never render OTP value in UI
+    expect(screen.queryByText(/Sandbox Preview/i)).toBeNull();
+
+    const otpInput = screen.getByLabelText(/Enter 6-Digit Email Code/i);
     fireEvent.change(otpInput, { target: { value: '654321' } });
     fireEvent.submit(otpInput.closest('form'));
 
     await waitFor(() => {
-      expect(mockApi.post).toHaveBeenCalledWith('/auth/email-otp/verify', expect.objectContaining({
-        email: 'kavya@farm.in',
-        otp: '654321',
-      }));
+      expect(mockApi.post).toHaveBeenCalledWith(
+        '/auth/email-otp/verify',
+        expect.objectContaining({
+          email: 'kavya@farm.in',
+          otp: '654321',
+        })
+      );
     });
     unmount();
 
-    // Simulate OAuth callback stashing pending_mfa_token into sessionStorage
+    // Resume OAuth MFA token
     localStorage.clear();
     sessionStorage.clear();
     storePendingMfa({ mfa_token: 'oauth-mfa-jwt', email_hint: 'o***@farm.in' });
@@ -210,10 +242,9 @@ describe('Enterprise Authentication & Security Flows', () => {
     expect(screen.getByText('Two-Factor Verification')).toBeTruthy();
   });
 
-  it('enforces client password policy in Register and ResetPassword before network calls', () => {
-    const store = makeStore();
+  it('requires Terms consent and enforces client password policy in Register and ResetPassword', async () => {
     render(
-      <Provider store={store}>
+      <Provider store={makeStore()}>
         <MemoryRouter initialEntries={['/register']}>
           <Register />
         </MemoryRouter>
@@ -224,14 +255,20 @@ describe('Enterprise Authentication & Security Flows', () => {
     fireEvent.change(screen.getByPlaceholderText('Enter your email'), { target: { value: 'suresh@farm.in' } });
     fireEvent.change(screen.getByPlaceholderText('Minimum 8 characters'), { target: { value: 'password123' } });
     fireEvent.change(screen.getByPlaceholderText('Confirm your password'), { target: { value: 'password123' } });
-
     fireEvent.submit(screen.getByPlaceholderText('Minimum 8 characters').closest('form'));
 
     expect(screen.getByText(/too common/i)).toBeTruthy();
     expect(mockApi.post).not.toHaveBeenCalled();
 
+    // Strong password without accepting Terms must still block submission
+    fireEvent.change(screen.getByPlaceholderText('Minimum 8 characters'), { target: { value: 'FarmSecure@2026' } });
+    fireEvent.change(screen.getByPlaceholderText('Confirm your password'), { target: { value: 'FarmSecure@2026' } });
+    fireEvent.submit(screen.getByPlaceholderText('Minimum 8 characters').closest('form'));
+    expect(screen.getByText(/accept the Terms/i)).toBeTruthy();
+    expect(mockApi.post).not.toHaveBeenCalled();
+
     render(
-      <Provider store={store}>
+      <Provider store={makeStore()}>
         <MemoryRouter initialEntries={['/reset-password?token=valid-reset-tok']}>
           <ResetPassword />
         </MemoryRouter>
@@ -242,6 +279,90 @@ describe('Enterprise Authentication & Security Flows', () => {
     fireEvent.change(screen.getByPlaceholderText('Confirm new password'), { target: { value: '12345678' } });
     fireEvent.submit(screen.getByPlaceholderText('Enter new password').closest('form'));
     expect(mockApi.post).not.toHaveBeenCalled();
+  });
+
+  it('hides ChatbotWidget on /login and supports language + dark mode toggling on auth layout', () => {
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/login']}>
+          <Routes>
+            <Route element={<AuthLayout />}>
+              <Route path="/login" element={<Login />} />
+            </Route>
+          </Routes>
+          <ChatbotWidget />
+        </MemoryRouter>
+      </Provider>
+    );
+
+    expect(screen.queryByRole('button', { name: /Open AI Assistant/i })).toBeNull();
+    expect(screen.getByText('Your Farm. Smarter Decisions.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Switch to dark mode/i }));
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kannada' }));
+    expect(screen.getByText('ಮತ್ತೆ ಸ್ವಾಗತ')).toBeTruthy();
+  });
+
+  it('renders 5-step skippable Onboarding wizard and redirects Admin lacking MFA to security setup', async () => {
+    mockApi.post.mockResolvedValue({ data: { is_onboarded: true } });
+
+    const farmerStore = makeStore({
+      isAuthenticated: true,
+      token: 'farmer-tok',
+      user: { id: 'f1', name: 'Asha', role: 'FARMER', is_onboarded: false },
+    });
+
+    render(
+      <Provider store={farmerStore}>
+        <MemoryRouter initialEntries={['/onboarding']}>
+          <Routes>
+            <Route path="/onboarding" element={<Onboarding />} />
+            <Route path="/dashboard" element={<div>FARMER DASHBOARD</div>} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>
+    );
+
+    expect(screen.getByText('Step 1 of 5')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Continue/i }));
+    expect(screen.getByText('Step 2 of 5')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Skip step/i }));
+    expect(screen.getByText('Step 3 of 5')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Skip step/i }));
+    expect(screen.getByText('Step 4 of 5')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Skip step/i }));
+    expect(screen.getByText('Step 5 of 5')).toBeTruthy();
+
+    // Admin needing MFA enrollment is redirected from RoleRoute
+    const adminStore = makeStore({
+      isAuthenticated: true,
+      token: 'adm-tok',
+      user: { id: 'a1', role: 'ADMIN', mfa_enrollment_required: true },
+    });
+
+    render(
+      <Provider store={adminStore}>
+        <MemoryRouter initialEntries={['/admin/overview']}>
+          <Routes>
+            <Route
+              path="/admin/overview"
+              element={
+                <RoleRoute allowedRoles={['ADMIN']}>
+                  <div>ADMIN PANEL</div>
+                </RoleRoute>
+              }
+            />
+            <Route path="/settings/security" element={<div>MFA ENROLLMENT PAGE</div>} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>
+    );
+
+    expect(screen.getByText('MFA ENROLLMENT PAGE')).toBeTruthy();
+    expect(screen.queryByText('ADMIN PANEL')).toBeNull();
   });
 
   it('renders 2FA setup QR, reveals 8 backup codes, and renders security timeline in AccountSecurityCards', async () => {

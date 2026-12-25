@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useSelector } from 'react-redux';
-import { ArrowRightLeft, ChevronDown, ShieldCheck, Sprout, Store, Check } from 'lucide-react';
+import { ArrowRightLeft, ChevronDown, ShieldCheck, Sprout, Store, Check, Video, Megaphone } from 'lucide-react';
 import { ADMIN_PORTALS, normalizeUserRole } from '../../config/navigationConfig';
 
 /**
@@ -21,6 +21,8 @@ const WorkspaceSwitcher = ({ currentPortal = 'admin' }) => {
   const isAdmin = role === 'ADMIN' || role === 'SUPER_ADMIN';
   const isWarehouse = role === 'WAREHOUSE_MANAGER';
   const isSeller = role === 'SELLER' || role === 'NURSERY_MANAGER';
+  const isExpert = role === 'AGRONOMY_EXPERT';
+  const isAdvertiser = role === 'ADVERTISER';
 
   let options = [];
   if (isAdmin) {
@@ -42,7 +44,7 @@ const WorkspaceSwitcher = ({ currentPortal = 'admin' }) => {
         icon: Sprout,
       },
     ];
-  } else if (isSeller && currentPortal === 'seller') {
+  } else if (isSeller) {
     options = [
       {
         id: 'seller',
@@ -56,6 +58,40 @@ const WorkspaceSwitcher = ({ currentPortal = 'admin' }) => {
         label: 'Farmer Platform',
         to: '/dashboard',
         desc: 'Marketplace & farm dashboard',
+        icon: Sprout,
+      },
+    ];
+  } else if (isExpert) {
+    options = [
+      {
+        id: 'expert',
+        label: 'Expert Portal',
+        to: '/expert-dashboard',
+        desc: 'Consultations & review queue',
+        icon: Video,
+      },
+      {
+        id: 'farmer',
+        label: 'Farmer Platform',
+        to: '/dashboard',
+        desc: 'Disease scans & crop tools',
+        icon: Sprout,
+      },
+    ];
+  } else if (isAdvertiser) {
+    options = [
+      {
+        id: 'advertiser',
+        label: 'Advertiser Portal',
+        to: '/advertiser',
+        desc: 'Sponsored campaign analytics',
+        icon: Megaphone,
+      },
+      {
+        id: 'farmer',
+        label: 'Farmer Platform',
+        to: '/dashboard',
+        desc: 'Browse marketplace & feeds',
         icon: Sprout,
       },
     ];
