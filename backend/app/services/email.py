@@ -88,7 +88,8 @@ def _resolve_email_config() -> Dict[str, Any]:
     rs_from = _clean_secret("RESEND_FROM_EMAIL", "RESEND_FROM_EMAIL") or sg_from or smtp_user
 
     sendgrid_ready = bool(sg_key and _is_valid_sender(sg_from))
-    brevo_ready = bool(brevo_key and _is_valid_sender(brevo_from))
+    brevo_is_smtp_key = bool(brevo_key and brevo_key.lower().startswith("xsmtpsib-"))
+    brevo_ready = bool(brevo_key and not brevo_is_smtp_key and _is_valid_sender(brevo_from))
     resend_ready = bool(rs_key and _is_valid_sender(rs_from))
     smtp_ready = bool(_is_valid_sender(smtp_user) and smtp_pass)
 
@@ -99,7 +100,11 @@ def _resolve_email_config() -> Dict[str, Any]:
     config_issues: List[str] = []
     if sg_key and not _is_valid_sender(sg_from):
         config_issues.append("SENDGRID_API_KEY is set without a valid SENDGRID_FROM_EMAIL.")
-    if brevo_key and not _is_valid_sender(brevo_from):
+    if brevo_is_smtp_key:
+        config_issues.append(
+            "BREVO_API_KEY starts with 'xsmtpsib-' (a Brevo SMTP key, not a REST API key). Generate an API key starting with 'xkeysib-' under Brevo -> SMTP & API -> API Keys."
+        )
+    elif brevo_key and not _is_valid_sender(brevo_from):
         config_issues.append("BREVO_API_KEY is set without a valid BREVO_FROM_EMAIL.")
     if rs_key and not _is_valid_sender(rs_from):
         config_issues.append("RESEND_API_KEY is set without a valid RESEND_FROM_EMAIL.")

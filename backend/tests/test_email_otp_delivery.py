@@ -437,3 +437,9 @@ def test_resend_sandbox_flags_warning_sanitizes_403_and_prioritizes_brevo(monkey
     assert brevo_calls[0][2]["sender"]["email"] == "owner@gmail.com"
     assert brevo_calls[0][2]["to"] == [{"email": "other@gmail.com"}]
     assert "778899" in brevo_calls[0][2]["htmlContent"]
+
+    # Reject accidental xsmtpsib- SMTP key pasted into BREVO_API_KEY cleanly with clear diagnostic
+    monkeypatch.setenv("BREVO_API_KEY", "xsmtpsib-accidental-smtp-key-1234567890")
+    bad_brevo_status = email_svc.get_email_service_status()
+    assert bad_brevo_status["providers"]["brevo"]["configured"] is False
+    assert any("xsmtpsib-" in issue for issue in bad_brevo_status["config_issues"])

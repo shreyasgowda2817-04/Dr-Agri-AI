@@ -113,10 +113,9 @@ describe('Enhanced Sponsored Ads, Advertiser Portal & Admin Ads Moderation', () 
 
     await waitFor(() => {
       expect(screen.getByText('Tomato Micronutrient Mix')).toBeTruthy();
+      // Only active slide ad-1 logged impression initially
+      expect(api.post).toHaveBeenCalledWith('/ads/ad-1/impression?placement=dashboard');
     });
-
-    // Only active slide ad-1 logged impression initially
-    expect(api.post).toHaveBeenCalledWith('/ads/ad-1/impression?placement=dashboard');
     expect(api.post).not.toHaveBeenCalledWith('/ads/ad-2/impression?placement=dashboard');
 
     // Why this ad? toggle reveals contextual reason

@@ -357,15 +357,18 @@ describe('Admin Portal Navigation, 2FA Enrollment UX & Cross-Tab Auth Sync', () 
     expect(store.getState().auth.user.mfa_enrollment_required).toBe(false);
     expect(store.getState().auth.token).toBe('rotated-admin-token');
 
-    // Retry server /auth/me verification succeeds -> unlocks Step 5 Continue to Admin Dashboard
+    // Retry server /auth/me verification succeeds -> wait for verification & enabled Continue button
     fireEvent.click(screen.getAllByRole('button', { name: /Retry Profile Verification/i })[0]);
 
     await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: /Continue to Admin Dashboard/i }).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/Admin authorization verified/i).length).toBeGreaterThan(0);
+      const continueButtons = screen.getAllByRole('button', { name: /Continue to Admin Dashboard/i });
+      expect(continueButtons.length).toBeGreaterThan(0);
+      expect(continueButtons[0].disabled).toBe(false);
     });
 
     fireEvent.click(screen.getAllByRole('button', { name: /Continue to Admin Dashboard/i })[0]);
-    expect(screen.getByText('VERIFIED ADMIN DASHBOARD')).toBeTruthy();
+    expect(await screen.findByText('VERIFIED ADMIN DASHBOARD')).toBeTruthy();
   });
 
   it('handles expired session cleanly on 2FA setup and keeps page refresh valid after enrollment', async () => {
@@ -631,17 +634,14 @@ describe('Admin Portal Navigation, 2FA Enrollment UX & Cross-Tab Auth Sync', () 
     fireEvent.click(screen.getAllByRole('button', { name: /Set Up Authentication/i })[0]);
     await waitFor(() => expect(screen.getAllByPlaceholderText('000000').length).toBeGreaterThan(0));
 
-    vi.useFakeTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const input = screen.getAllByPlaceholderText('000000')[0];
     fireEvent.change(input, { target: { value: '123456' } });
-    await act(async () => {
-      fireEvent.submit(input.closest('form'));
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    fireEvent.submit(input.closest('form'));
 
-    expect(screen.getAllByText(/Admin authorization verified/i).length).toBeGreaterThan(0);
+    await waitFor(() => {
+      expect(screen.getAllByText(/Admin authorization verified\. Redirecting in 3s/i).length).toBeGreaterThan(0);
+    });
 
     for (let tick = 0; tick < 4; tick += 1) {
       await act(async () => {
@@ -651,6 +651,6 @@ describe('Admin Portal Navigation, 2FA Enrollment UX & Cross-Tab Auth Sync', () 
     }
     vi.useRealTimers();
 
-    expect(screen.getByText('AUTO NAVIGATED ADMIN')).toBeTruthy();
+    expect(await screen.findByText('AUTO NAVIGATED ADMIN')).toBeTruthy();
   });
 });

@@ -579,10 +579,9 @@ const AccountSecurityCards = ({
                         Stay &amp; Save Codes
                       </button>
                     )}
-                    {onContinueToDestination && (
+                    {onContinueToDestination && profileVerificationState !== 'verifying' && (
                       <button
                         type="button"
-                        disabled={profileVerificationState === 'verifying'}
                         onClick={onContinueToDestination}
                         className="min-h-[44px] px-5 py-2 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                       >

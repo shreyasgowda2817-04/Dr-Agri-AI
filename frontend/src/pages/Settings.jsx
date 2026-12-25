@@ -182,6 +182,7 @@ const Settings = () => {
   const { section } = useParams();
   const [searchParams] = useSearchParams();
   const twoFaSectionRef = useRef(null);
+  const verifyingProfileRef = useRef(false);
   const [highlightTwoFa, setHighlightTwoFa] = useState(false);
   const [profileVerificationState, setProfileVerificationState] = useState('idle');
   const [autoRedirectSeconds, setAutoRedirectSeconds] = useState(null);
@@ -292,6 +293,8 @@ const Settings = () => {
   }, [autoRedirectSeconds, postMfaDestination, navigate]);
 
   const confirmServerAuthAfterMfa = async (fallbackUser = null) => {
+    if (verifyingProfileRef.current) return;
+    verifyingProfileRef.current = true;
     setProfileVerificationState('verifying');
     try {
       const verifiedUser = await dispatch(fetchUser()).unwrap();
@@ -309,6 +312,8 @@ const Settings = () => {
       setProfileVerificationState('error');
     } catch {
       setProfileVerificationState('error');
+    } finally {
+      verifyingProfileRef.current = false;
     }
   };
 
