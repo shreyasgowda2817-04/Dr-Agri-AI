@@ -647,3 +647,67 @@ def test_forgot_password_rejects_placeholder_frontend_url(monkeypatch):
         settings.FRONTEND_URL = orig_front
         settings.ENVIRONMENT = orig_env
         app.dependency_overrides.clear()
+
+
+def test_password_signup_requires_brevo_verified_otp_and_rejects_unconfigured_delivery(monkeypatch):
+    limiter.reset()
+    _clear_email_settings(monkeypatch)
+    db = _MemDB()
+    app.dependency_overrides[get_mongo_db] = lambda: db
+    client = TestClient(app)
+
+    orig_env = settings.ENVIRONMENT
+    try:
+        settings.ENVIRONMENT = "test"
+        signup_payload = {
+            "name": "Kisan Proof",
+            "email": "verified.signup@gmail.com",
+            "password": "HarvestSecure#2026",
+            "accepted_terms": True,
+        }
+
+        # Password signup refuses code generation without real email delivery proof even in non-production
+        unconf_res = client.post("/api/v1/auth/register/request-otp", json=signup_payload)
+        assert unconf_res.status_code == 503
+        assert len(db["users"].docs) == 0
+
+        # Configure Brevo primary provider -> sends 6-digit OTP and verifies registration
+        monkeypatch.setenv("EMAIL_PROVIDER", "auto")
+        monkeypatch.setenv("BREVO_API_KEY", "xkeysib-signup-test-key-1234567890")
+        monkeypatch.setenv("BREVO_FROM_EMAIL", "alerts@dragri.in")
+        delivered_html = []
+
+        class _SignupBrevoClient:
+            def __init__(self, *a, **kw):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def post(self, url, headers=None, json=None):
+                delivered_html.append(json["htmlContent"])
+                return MagicMock(status_code=201, json=lambda: {"messageId": "<signup-1>"})
+
+        with patch("app.services.email.httpx.AsyncClient", _SignupBrevoClient):
+            req_res = client.post("/api/v1/auth/register/request-otp", json=signup_payload)
+        assert req_res.status_code == 200
+        assert req_res.json()["resend_after_seconds"] == 60
+        import re
+        otp_code = re.search(r">(\d{6})<", delivered_html[0]).group(1)
+
+        # Wrong OTP rejects cleanly before user creation
+        bad_reg = client.post("/api/v1/auth/register", json={**signup_payload, "otp": "000000"})
+        assert bad_reg.status_code == 401
+        assert len(db["users"].docs) == 0
+
+        # Valid OTP creates verified account
+        ok_reg = client.post("/api/v1/auth/register", json={**signup_payload, "otp": otp_code})
+        assert ok_reg.status_code == 201
+        assert ok_reg.json()["user"]["email_verified"] is True
+        assert len(db["users"].docs) == 1
+    finally:
+        settings.ENVIRONMENT = orig_env
+        app.dependency_overrides.clear()

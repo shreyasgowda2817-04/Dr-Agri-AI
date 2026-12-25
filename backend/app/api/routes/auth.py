@@ -334,14 +334,14 @@ async def list_auth_providers():
     }
 
 
-@router.post("/register", status_code=status.HTTP_201_CREATED)
-@limiter.limit("5/minute")
-async def register(request: Request, response: Response, user_in: UserCreate, db=Depends(get_mongo_db)) -> Any:
-    """Register a new farmer account with enforced password policy and session tracking."""
-    require_mongo_db(db)
+class VerifiedRegistration(UserCreate):
+    otp: str = Field(..., pattern=r"^[0-9]{6}$")
+
+
+def _validate_registration(user_in: UserCreate):
     if not user_in.email:
         raise HTTPException(status_code=400, detail="Email is required for email registration.")
-    if user_in.accepted_terms is False:
+    if user_in.accepted_terms is not True:
         raise HTTPException(status_code=400, detail="Please accept the Terms of Service and Privacy Policy to continue.")
 
     normalized_email = user_in.email.strip().lower()
@@ -350,6 +350,35 @@ async def register(request: Request, response: Response, user_in: UserCreate, db
         validate_password_policy(user_in.password, email=normalized_email, name=user_in.name)
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err))
+
+    return normalized_email, normalized_phone
+
+
+@router.post("/register/request-otp")
+@limiter.limit("5/minute")
+async def request_signup_code(request: Request, user_in: UserCreate, db=Depends(get_mongo_db)):
+    require_mongo_db(db)
+    email, normalized_phone = _validate_registration(user_in)
+    if await db["users"].find_one({"email": email}):
+        raise HTTPException(status_code=409, detail="An account with this email already exists. Please sign in instead.")
+    if normalized_phone and await db["users"].find_one({"phone": normalized_phone}):
+        raise HTTPException(status_code=400, detail="An account with this mobile number already exists. Please sign in instead.")
+    return await _issue_email_otp(
+        db,
+        email,
+        purpose="password_signup",
+        purpose_label="Create your Dr Agri AI account",
+        request_id=getattr(request.state, "request_id", None),
+    )
+
+
+@router.post("/register", status_code=status.HTTP_201_CREATED)
+@limiter.limit("5/minute")
+async def register(request: Request, response: Response, user_in: VerifiedRegistration, db=Depends(get_mongo_db)) -> Any:
+    """Register a new farmer account with enforced password policy and session tracking."""
+    require_mongo_db(db)
+    normalized_email, normalized_phone = _validate_registration(user_in)
+    await _verify_email_otp_record(db, normalized_email, user_in.otp, purpose="password_signup")
 
     try:
         existing_user = await db["users"].find_one({"email": normalized_email})
@@ -376,7 +405,7 @@ async def register(request: Request, response: Response, user_in: UserCreate, db
             preferred_language=user_in.preferred_language or "en-US",
             role=UserRole.FARMER,
             password_hash=get_password_hash(user_in.password),
-            email_verified=False,
+            email_verified=True,
             token_version=0,
             created_at=now,
         )
@@ -1110,7 +1139,7 @@ async def _issue_email_otp(
         )
         mail_sent = bool(mail_status.get("sent")) if isinstance(mail_status, dict) else bool(mail_status)
 
-        if provider_configured and not mail_sent:
+        if (provider_configured or purpose == "password_signup") and not mail_sent:
             await db["email_otps"].delete_many({"email": normalized_email, "purpose": purpose})
             raise HTTPException(
                 status_code=503,

@@ -14,8 +14,10 @@ from app.api.routes.auth import (
     OtpRequestPayload,
     OtpVerifyPayload,
     ResetPasswordRequest,
+    VerifiedRegistration,
     register,
     request_mobile_otp,
+    request_signup_code,
     reset_password,
     verify_mobile_otp,
 )
@@ -66,16 +68,41 @@ def _farmer_user(uid="farmer_1"):
 
 @pytest.mark.asyncio
 async def test_public_register_blocks_admin_role_escalation():
+    stored_otps = []
     mock_db = _make_mock_db()
     mock_db["users"].find_one = AsyncMock(return_value=None)
     mock_db["users"].insert_one = AsyncMock()
     mock_db["refresh_tokens"].insert_one = AsyncMock()
+    mock_db["email_otps"].delete_many = AsyncMock()
+    mock_db["email_otps"].insert_one = AsyncMock(side_effect=lambda doc: stored_otps.append(doc))
+    mock_db["email_otps"].find_one = AsyncMock(side_effect=lambda q: stored_otps[-1] if stored_otps else None)
+    mock_db["email_otps"].find_one_and_delete = AsyncMock(side_effect=lambda q: stored_otps.pop() if stored_otps else None)
+    mock_db["email_otp_rate_limits"].find_one = AsyncMock(return_value=None)
+    mock_db["email_otp_rate_limits"].delete_many = AsyncMock()
+    mock_db["email_otp_rate_limits"].insert_one = AsyncMock()
+    mock_db["security_audit_logs"].insert_one = AsyncMock()
 
-    payload = UserCreate(
+    sent_mock = AsyncMock(return_value={"sent": True, "channel": "email"})
+    challenge_payload = UserCreate(
         name="Sneaky User",
         email="sneaky@example.com",
         password="StrongPassword123",
         role=UserRole.ADMIN,
+        accepted_terms=True,
+    )
+    with patch("app.api.routes.auth._email_provider_configured", return_value=True), patch(
+        "app.api.routes.auth.send_auth_otp_email", new=sent_mock
+    ):
+        await request_signup_code(_make_request(), challenge_payload, db=mock_db)
+    sent_otp = sent_mock.call_args.args[1]
+
+    payload = VerifiedRegistration(
+        name="Sneaky User",
+        email="sneaky@example.com",
+        password="StrongPassword123",
+        role=UserRole.ADMIN,
+        accepted_terms=True,
+        otp=sent_otp,
     )
     res = await register(_make_request(), Response(), payload, db=mock_db)
     assert res["user"].role == UserRole.FARMER

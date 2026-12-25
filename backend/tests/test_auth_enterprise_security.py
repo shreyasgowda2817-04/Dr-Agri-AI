@@ -185,35 +185,67 @@ def stateful_auth_client():
     app.dependency_overrides.clear()
 
 
+def _signup_code(client, data):
+    sender = AsyncMock(return_value={"sent": True, "channel": "email"})
+    with patch("app.api.routes.auth._email_provider_configured", return_value=True), patch(
+        "app.api.routes.auth.send_auth_otp_email", new=sender
+    ):
+        response = client.post("/api/v1/auth/register/request-otp", json=data)
+    assert response.status_code == 200
+    assert "dev_otp_preview" not in response.json()
+    return sender.call_args.args[1]
+
+
+def _signup(client, json):
+    data = {**json, "accepted_terms": True}
+    code = _signup_code(client, data)
+    return client.post("/api/v1/auth/register", json={**data, "otp": code})
+
+
+def test_password_signup_requires_email_proof(stateful_auth_client):
+    client, db = stateful_auth_client
+    data = dict(name="Field User", email="proof@farm.in", password="HarvestSecure#2026", accepted_terms=True)
+    url = "/api/v1/auth/register"
+    assert client.post(url, json=data).status_code == 422
+    code = _signup_code(client, data)
+    assert client.post(url, json={**data, "otp": "000000"}).status_code == 401
+    assert client.post(url, json={**data, "email": "other@farm.in", "otp": code}).status_code == 400
+    assert not db["users"].docs
+    assert client.post(url, json={**data, "otp": code}).status_code == 201
+    assert db["users"].docs[0]["email_verified"] is True
+    assert client.post(url, json={**data, "otp": code}).status_code == 400
+    assert len(db["users"].docs) == 1
+
+
 def test_password_policy_rejects_weak_and_personal_passwords(stateful_auth_client):
     client, _ = stateful_auth_client
 
     # Common weak password rejected
     res_common = client.post(
-        "/api/v1/auth/register",
-        json={"name": "Ramesh Gowda", "email": "ramesh@farm.in", "password": "password123"},
+        "/api/v1/auth/register/request-otp",
+        json={"accepted_terms": True, "name": "Ramesh Gowda", "email": "ramesh@farm.in", "password": "password123"},
     )
     assert res_common.status_code == 400
     assert "common" in res_common.json()["detail"].lower()
 
     # Personal email prefix reused in password rejected
     res_personal = client.post(
-        "/api/v1/auth/register",
-        json={"name": "Ramesh Gowda", "email": "ramesh@farm.in", "password": "Ramesh@2026"},
+        "/api/v1/auth/register/request-otp",
+        json={"accepted_terms": True, "name": "Ramesh Gowda", "email": "ramesh@farm.in", "password": "Ramesh@2026"},
     )
     assert res_personal.status_code == 400
     assert "email" in res_personal.json()["detail"].lower()
 
     # Too few character classes (only lowercase + digit = 2 classes)
     res_classes = client.post(
-        "/api/v1/auth/register",
-        json={"name": "Suresh", "email": "suresh@farm.in", "password": "farmer2026"},
+        "/api/v1/auth/register/request-otp",
+        json={"accepted_terms": True, "name": "Suresh", "email": "suresh@farm.in", "password": "farmer2026"},
     )
     assert res_classes.status_code == 400
 
     # Compliant 3-of-4 password succeeds cleanly
-    res_ok = client.post(
-        "/api/v1/auth/register",
+    res_ok = _signup(
+        client,
         json={"name": "Basavaraj", "email": "basavaraj@farm.in", "password": "KisanCrop@2026"},
     )
     assert res_ok.status_code in (200, 201)
@@ -223,8 +255,8 @@ def test_password_policy_rejects_weak_and_personal_passwords(stateful_auth_clien
 
 def test_bruteforce_lockout_and_success_reset(stateful_auth_client):
     client, db = stateful_auth_client
-    client.post(
-        "/api/v1/auth/register",
+    _signup(
+        client,
         json={"name": "Lock Test", "email": "locktest@farm.in", "password": "ValidCrop@2026"},
     )
 
@@ -261,8 +293,8 @@ def test_bruteforce_lockout_and_success_reset(stateful_auth_client):
 
 def test_token_version_instant_revocation_and_refresh_replay_theft(stateful_auth_client):
     client, db = stateful_auth_client
-    reg = client.post(
-        "/api/v1/auth/register",
+    reg = _signup(
+        client,
         json={"name": "Session Owner", "email": "owner@farm.in", "password": "FirstCrop@2026"},
     )
     assert reg.status_code in (200, 201)
@@ -318,8 +350,8 @@ def test_token_version_instant_revocation_and_refresh_replay_theft(stateful_auth
 
 def test_remember_me_session_vs_persistent_lifetime(stateful_auth_client):
     client, db = stateful_auth_client
-    reg = client.post(
-        "/api/v1/auth/register",
+    reg = _signup(
+        client,
         json={"name": "Brief Window", "email": "brief@farm.in", "password": "KisanCrop@2026"},
     )
     assert reg.status_code in (200, 201)
@@ -411,8 +443,8 @@ def test_email_otp_signin_attempt_limit_and_verification(stateful_auth_client):
 
 def test_totp_2fa_setup_challenge_replay_backup_codes_and_email_fallback(stateful_auth_client):
     client, db = stateful_auth_client
-    reg = client.post(
-        "/api/v1/auth/register",
+    reg = _signup(
+        client,
         json={"name": "Two Factor User", "email": "mfa@farm.in", "password": "MfaFarmer@2026"},
     )
     token = reg.json()["access_token"]
@@ -666,8 +698,8 @@ def test_cross_device_sessions_db_outage_503_and_structured_request_id(stateful_
     from app.core.security import redact_sensitive_text
 
     client, db = stateful_auth_client
-    reg = client.post(
-        "/api/v1/auth/register",
+    reg = _signup(
+        client,
         json={"name": "Device Farmer", "email": "devices@farm.in", "password": "HarvestSecure#2026"},
     )
     assert reg.status_code == 201

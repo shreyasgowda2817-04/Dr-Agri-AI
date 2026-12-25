@@ -254,4 +254,83 @@ describe('Email OTP Error Handling, Technical Details Toggle, Multilingual & Sig
       );
     });
   });
+
+  it('requires 6-digit email OTP proof during Password Signup and supports incorrect code feedback and Change email', async () => {
+    mockApi.post.mockImplementation((url, payload) => {
+      if (url === '/auth/register/request-otp') {
+        return Promise.resolve({ data: { message: 'Sent', expires_in_seconds: 300, resend_after_seconds: 60 } });
+      }
+      if (url === '/auth/register' && payload?.otp === '000000') {
+        return Promise.reject({
+          response: { status: 401, data: { detail: 'Incorrect verification code. Please try again.' } },
+        });
+      }
+      if (url === '/auth/register' && payload?.otp === '778899') {
+        return Promise.resolve({
+          data: {
+            access_token: 'pw-otp-jwt',
+            user: { id: 'u-pw-1', name: 'Basava', email: 'basava@farm.in', role: 'FARMER', email_verified: true },
+          },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    render(
+      <Provider store={makeStore()}>
+        <MemoryRouter initialEntries={['/register']}>
+          <Register />
+        </MemoryRouter>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('Enter your full name')).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText('Enter your full name'), { target: { value: 'Basava' } });
+    fireEvent.change(screen.getByPlaceholderText('Enter your email'), { target: { value: 'basava@farm.in' } });
+    fireEvent.change(screen.getByPlaceholderText('Minimum 8 characters'), { target: { value: 'HarvestSecure#2026' } });
+    fireEvent.change(screen.getByPlaceholderText('Confirm your password'), { target: { value: 'HarvestSecure#2026' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+
+    fireEvent.click(screen.getByRole('button', { name: /Send verification code/i }));
+
+    await waitFor(() => {
+      expect(mockApi.post).toHaveBeenCalledWith(
+        '/auth/register/request-otp',
+        expect.objectContaining({
+          email: 'basava@farm.in',
+          accepted_terms: true,
+        })
+      );
+      expect(screen.getByLabelText(/Enter the 6-digit email code/i)).toBeTruthy();
+    });
+
+    // Email is locked read-only once challenge is issued
+    expect(screen.getByPlaceholderText('Enter your email').readOnly).toBe(true);
+
+    // Wrong OTP shows clear incorrect code alert (not "session expired")
+    const codeInput = screen.getByLabelText(/Enter the 6-digit email code/i);
+    fireEvent.change(codeInput, { target: { value: '000000' } });
+    fireEvent.click(screen.getByRole('button', { name: /Verify and create account/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Incorrect verification code. Please try again.')).toBeTruthy();
+    });
+
+    // Correct OTP creates verified account
+    fireEvent.change(codeInput, { target: { value: '778899' } });
+    fireEvent.click(screen.getByRole('button', { name: /Verify and create account/i }));
+
+    await waitFor(() => {
+      expect(mockApi.post).toHaveBeenCalledWith(
+        '/auth/register',
+        expect.objectContaining({
+          email: 'basava@farm.in',
+          otp: '778899',
+        })
+      );
+    });
+  });
 });

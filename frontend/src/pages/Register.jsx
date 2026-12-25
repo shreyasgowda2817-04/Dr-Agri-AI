@@ -133,7 +133,7 @@ const Register = () => {
     }
   };
 
-  const handleEmailSubmit = async (e) => {
+  const handleEmailSubmit = async (e, resend = false) => {
     e.preventDefault();
     if (isLoading) return;
     setErrorInfo(null);
@@ -159,7 +159,10 @@ const Register = () => {
       return;
     }
 
-    lastRetryRef.current = () => handleEmailSubmit({ preventDefault: () => {} });
+    const requesting = !otpSent || resend;
+    if (resend && otpResendCooldown > 0) return;
+    if (!requesting && (otp.length !== 6 || !otpExpirySecs)) return;
+    lastRetryRef.current = null;
     setIsLoading(true);
     try {
       const langLocale = currentLang.startsWith('kn')
@@ -167,16 +170,27 @@ const Register = () => {
         : currentLang.startsWith('hi')
           ? 'hi-IN'
           : 'en-US';
-      const response = await api.post('/auth/register', {
+      const data = {
         name: formData.name.trim(),
         email: formData.email.trim(),
         password: formData.password,
         preferred_language: langLocale,
         accepted_terms: true,
-      });
+      };
+      if (requesting) {
+        const { data: challenge } = await api.post('/auth/register/request-otp', data);
+        setOtp('');
+        setOtpSent(true);
+        setOtpExpirySecs(Number(challenge.expires_in_seconds || 300));
+        setOtpResendCooldown(Number(challenge.resend_after_seconds || 60));
+        toast.success(t('auth_otp_sent_toast', 'Verification code sent to your email.'));
+        return;
+      }
+      const response = await api.post('/auth/register', { ...data, otp });
       completeSignup(response.data);
     } catch (err) {
-      setErrorInfo(parseAuthError(err, t, { context: 'register' }));
+      const errCtx = otpSent || err?.response?.status === 429 ? 'otp' : 'register';
+      setErrorInfo(parseAuthError(err, t, { context: errCtx }));
     } finally {
       setIsLoading(false);
     }
@@ -333,7 +347,7 @@ const Register = () => {
 
       <AuthErrorAlert
         errorInfo={errorInfo}
-        onRetry={errorInfo?.retryable ? () => lastRetryRef.current?.() : null}
+        onRetry={errorInfo?.retryable && lastRetryRef.current ? () => lastRetryRef.current?.() : null}
       />
 
       {(providers.mobile_otp || providers.email_otp) && (
@@ -346,12 +360,15 @@ const Register = () => {
             <button
               type="button"
               role="tab"
+              disabled={isLoading}
               aria-selected={regMode === 'mobile_otp'}
               onClick={() => {
                 userSelectedModeRef.current = true;
                 setRegMode('mobile_otp');
                 setOtpSent(false);
                 setOtp('');
+                setOtpExpirySecs(0);
+                setOtpResendCooldown(0);
                 setErrorInfo(null);
               }}
               className={`min-h-[44px] px-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
@@ -366,12 +383,15 @@ const Register = () => {
           <button
             type="button"
             role="tab"
+            disabled={isLoading}
             aria-selected={regMode === 'email'}
             onClick={() => {
               userSelectedModeRef.current = true;
               setRegMode('email');
               setOtpSent(false);
               setOtp('');
+              setOtpExpirySecs(0);
+              setOtpResendCooldown(0);
               setErrorInfo(null);
             }}
             className={`min-h-[44px] px-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
@@ -386,12 +406,15 @@ const Register = () => {
             <button
               type="button"
               role="tab"
+              disabled={isLoading}
               aria-selected={regMode === 'email_otp'}
               onClick={() => {
                 userSelectedModeRef.current = true;
                 setRegMode('email_otp');
                 setOtpSent(false);
                 setOtp('');
+                setOtpExpirySecs(0);
+                setOtpResendCooldown(0);
                 setErrorInfo(null);
               }}
               className={`min-h-[44px] px-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
@@ -794,6 +817,7 @@ const Register = () => {
               </div>
               <input
                 id="reg-email"
+                readOnly={isLoading || otpSent}
                 type="email"
                 name="email"
                 required
@@ -908,9 +932,75 @@ const Register = () => {
             </span>
           </label>
 
+          {otpSent && (
+            <>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="password-signup-code" className="text-slate-700 dark:text-emerald-100 text-sm font-bold">
+                    {otpExpirySecs ? t('signup_enter_code', 'Enter the 6-digit email code') : t('signup_expired', 'Code expired. Request another code.')}
+                  </label>
+                  {otpExpirySecs > 0 && (
+                    <span className="text-xs font-semibold text-slate-500 dark:text-emerald-200/80 inline-flex items-center gap-1">
+                      <Clock size={12} />
+                      {formatMMSS(otpExpirySecs)}
+                    </span>
+                  )}
+                </div>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+                    <KeyRound size={18} />
+                  </div>
+                  <input
+                    id="password-signup-code"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    disabled={isLoading || !otpExpirySecs}
+                    placeholder="000000"
+                    className={`${inputBase} tracking-widest font-bold`}
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-between gap-3 text-sm font-semibold">
+                <button
+                  type="button"
+                  disabled={isLoading || otpResendCooldown > 0}
+                  className="min-h-[44px] disabled:opacity-60 text-[#096B50] dark:text-[#D3F881] cursor-pointer"
+                  onClick={(e) => handleEmailSubmit(e, true)}
+                >
+                  {otpResendCooldown > 0
+                    ? t('auth_resend_in', {
+                        seconds: otpResendCooldown,
+                        defaultValue: `Resend in ${otpResendCooldown}s`,
+                      })
+                    : t('signup_resend', 'Resend code')}
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  className="min-h-[44px] text-slate-600 dark:text-emerald-100/85 hover:underline cursor-pointer"
+                  onClick={() => {
+                    setOtpSent(false);
+                    setOtp('');
+                    setOtpExpirySecs(0);
+                    setOtpResendCooldown(0);
+                    setErrorInfo(null);
+                  }}
+                >
+                  {t('signup_change_email', 'Change email')}
+                </button>
+              </div>
+            </>
+          )}
+
           <button
             type="submit"
-            disabled={isLoading}
+            disabled={isLoading || (otpSent && (otp.length !== 6 || !otpExpirySecs))}
             className="w-full min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3 rounded-xl font-bold transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
           >
             {isLoading ? (
@@ -918,7 +1008,7 @@ const Register = () => {
             ) : (
               <>
                 <ShieldCheck size={18} />
-                <span>{t('create_account', 'Create Account')}</span>
+                <span>{otpSent ? t('signup_verify_create', 'Verify and create account') : t('signup_send_code', 'Send verification code')}</span>
               </>
             )}
           </button>
