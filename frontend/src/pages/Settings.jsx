@@ -1628,7 +1628,6 @@ const Settings = () => {
                       <span>Open Helpdesk & Tickets</span>
                     </Link>
                   </div>
-                </div>
               </div>
 
               {/* Direct Support Cards */}
