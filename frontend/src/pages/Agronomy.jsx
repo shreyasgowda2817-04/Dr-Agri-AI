@@ -1,3 +1,7 @@
+import { useSelector } from 'react-redux';
+import { routes, translate, hydrate, plainText } from '../components/chat/actions';
+import { Cards } from '../components/chat/Cards';
+import { MarkdownRenderer as MarkdownMessage } from '../components/chat/MarkdownRenderer';
 import { useTranslation } from "react-i18next";
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
@@ -8,13 +12,14 @@ import { compressCropImage } from '../utils/imageUtils';
 import { normalizeLangCode, speakText, stopSpeaking } from '../utils/languageUtils';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Send, Bot, User, Sparkles, Sprout, CloudRain, Tractor, ChevronDown,
-  Plus, MessageSquare, Trash2, Menu, Edit2, Check, X, ChartArea,
+  Send, Bot, User, Sprout, CloudRain, Tractor, ChevronDown,
+  Plus, MessageSquare, Trash2, Edit2, Check, X, ChartArea,
   RadioTower, Thermometer, Wind, Droplets, Umbrella, MapPin, Clock,
   Mic, MicOff, RotateCcw, Copy, Volume2, VolumeX, AlertTriangle, ShieldCheck,
   ThumbsUp, ThumbsDown, ImagePlus, PhoneCall
 } from 'lucide-react';
 
+const EMPTY_MESSAGES = [];
 const SUGGESTION_ICONS = [Sprout, CloudRain, Tractor, ChartArea, RadioTower];
 
 const SUGGESTIONS_BY_LANG = {
@@ -67,144 +72,14 @@ const makeWelcomeMsg = (rawLang = 'en') => {
 };
 
 // ─── RICH MARKDOWN RENDERER ──────────────────────────────────────────
-const MarkdownMessage = ({ content }) => {
-  if (!content) return null;
-
-  const lines = content.split('\n');
-  const elements = [];
-  let currentList = [];
-  let listType = null; // 'ul' or 'ol'
-
-  const flushList = () => {
-    if (currentList.length > 0) {
-      if (listType === 'ol') {
-        elements.push(
-          <ol key={`ol-${elements.length}`} className="list-decimal pl-5 space-y-1.5 my-2">
-            {currentList.map((item, idx) => (
-              <li key={idx} className="text-gray-800 dark:text-gray-200 leading-relaxed">{renderInline(item)}</li>
-            ))}
-          </ol>
-        );
-      } else {
-        elements.push(
-          <ul key={`ul-${elements.length}`} className="space-y-1.5 my-2">
-            {currentList.map((item, idx) => (
-              <li key={idx} className="flex items-start gap-2 text-gray-800 dark:text-gray-200 leading-relaxed">
-                <span className="text-emerald-500 font-bold shrink-0 mt-0.5">•</span>
-                <span className="flex-1">{renderInline(item)}</span>
-              </li>
-            ))}
-          </ul>
-        );
-      }
-      currentList = [];
-      listType = null;
-    }
-  };
-
-  const renderInline = (str) => {
-    if (!str) return null;
-    // Replace bold **text**
-    const parts = str.split(/(\*\*.*?\*\*|`.*?`)/g);
-    return parts.map((part, index) => {
-      if (part.startsWith('**') && part.endsWith('**')) {
-        return <strong key={index} className="font-bold text-gray-900 dark:text-white">{part.slice(2, -2)}</strong>;
-      }
-      if (part.startsWith('`') && part.endsWith('`')) {
-        return <code key={index} className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-mono text-xs border border-emerald-200/50 dark:border-emerald-800/40">{part.slice(1, -1)}</code>;
-      }
-      return <span key={index}>{part}</span>;
-    });
-  };
-
-  lines.forEach((rawLine, lineIdx) => {
-    const line = rawLine.trim();
-
-    if (!line) {
-      flushList();
-      elements.push(<div key={`blank-${lineIdx}`} className="h-2" />);
-      return;
-    }
-
-    // Headers
-    if (line.startsWith('### ')) {
-      flushList();
-      elements.push(
-        <h4 key={`h4-${lineIdx}`} className="text-base font-bold text-gray-900 dark:text-white mt-3 mb-1.5 flex items-center gap-1.5">
-          {renderInline(line.slice(4))}
-        </h4>
-      );
-      return;
-    }
-    if (line.startsWith('## ')) {
-      flushList();
-      elements.push(
-        <h3 key={`h3-${lineIdx}`} className="text-lg font-bold text-gray-900 dark:text-white mt-4 mb-2">
-          {renderInline(line.slice(3))}
-        </h3>
-      );
-      return;
-    }
-    if (line.startsWith('# ')) {
-      flushList();
-      elements.push(
-        <h2 key={`h2-${lineIdx}`} className="text-xl font-black text-gray-900 dark:text-white mt-4 mb-2">
-          {renderInline(line.slice(2))}
-        </h2>
-      );
-      return;
-    }
-
-    // Numbered lists (e.g. "1. ", "2. ")
-    const numMatch = line.match(/^(\d+)\.\s+(.*)/);
-    if (numMatch) {
-      if (listType !== 'ol') flushList();
-      listType = 'ol';
-      currentList.push(numMatch[2]);
-      return;
-    }
-
-    // Bullet points (e.g. "• ", "- ", "* ")
-    if (line.startsWith('• ') || line.startsWith('- ') || line.startsWith('* ')) {
-      if (listType !== 'ul') flushList();
-      listType = 'ul';
-      currentList.push(line.slice(2));
-      return;
-    }
-
-    // Callout/Alert lines (starting with 🌱, ⚠️, ✅, 🌦️)
-    if (line.startsWith('🌱') || line.startsWith('⚠️') || line.startsWith('✅') || line.startsWith('🌦️')) {
-      flushList();
-      elements.push(
-        <div key={`callout-${lineIdx}`} className="p-3 my-2 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-800/40 text-emerald-950 dark:text-emerald-100 text-sm font-medium leading-relaxed">
-          {renderInline(line)}
-        </div>
-      );
-      return;
-    }
-
-    // Regular paragraph
-    flushList();
-    elements.push(
-      <p key={`p-${lineIdx}`} className="text-gray-800 dark:text-gray-200 leading-relaxed my-1">
-        {renderInline(line)}
-      </p>
-    );
-  });
-
-  flushList();
-  return <div className="space-y-1 text-[15px]">{elements}</div>;
-};
-
-// ─── MAIN AGRONOMY COMPONENT ─────────────────────────────────────────
-const Agronomy = ({ embedded = false }) => {
+const Agronomy = ({ embedded = false, owner }) => {
   const { t, i18n } = useTranslation();
 
   // State for History
   const [sessions, setSessions] = useState(() => {
     const initialWelcome = makeWelcomeMsg(i18n?.language || 'en');
     try {
-      const saved = localStorage.getItem('agrivision_chat_history');
+      const saved = localStorage.getItem('agrivision_chat_history:' + owner);
       let parsed = saved ? JSON.parse(saved) : [];
       parsed = parsed.filter(s => !(s.title === 'New Chat' && s.messages.length <= 1));
       return [{ id: Date.now().toString(), title: 'New Chat', messages: [initialWelcome] }, ...parsed];
@@ -223,7 +98,7 @@ const Agronomy = ({ embedded = false }) => {
   const [copiedMsgId, setCopiedMsgId] = useState(null);
   const [speakingMsgId, setSpeakingMsgId] = useState(null);
   const [answerMode, setAnswerMode] = useState('short');
-  const [useFarmContext, setUseFarmContext] = useState(true);
+  const [useFarmContext, setUseFarmContext] = useState(false);
   const [attachedImage, setAttachedImage] = useState(null); // { dataUrl, name }
   const [feedbackByMsg, setFeedbackByMsg] = useState({});
   const [voiceDraftReady, setVoiceDraftReady] = useState(false);
@@ -231,7 +106,7 @@ const Agronomy = ({ embedded = false }) => {
   const imageInputRef = useRef(null);
 
   const activeSession = sessions.find(s => s.id === activeSessionId) || sessions[0];
-  const messages = activeSession?.messages || [];
+  const messages = activeSession?.messages || EMPTY_MESSAGES;
 
   // Speech Recognition Hook
   const { 
@@ -262,9 +137,9 @@ const Agronomy = ({ embedded = false }) => {
   // Sync sessions to localStorage
   useEffect(() => {
     try {
-      localStorage.setItem('agrivision_chat_history', JSON.stringify(sessions));
+      localStorage.setItem('agrivision_chat_history:' + owner, JSON.stringify(sessions, (key, value) => ['rows','imageDataUrl','params'].includes(key) ? undefined : value));
     } catch {}
-  }, [sessions]);
+  }, [sessions, owner]);
 
   // Auto scroll to bottom
   const scrollToBottom = useCallback(() => {
@@ -305,7 +180,7 @@ const Agronomy = ({ embedded = false }) => {
       return;
     }
 
-    speakText(msg.text, language || i18n?.language || 'en', {
+    speakText(plainText(msg.text), language || i18n?.language || 'en', {
       rate: 0.95,
       onStart: () => setSpeakingMsgId(msg.id),
       onEnd: () => setSpeakingMsgId(null),
@@ -402,14 +277,12 @@ const Agronomy = ({ embedded = false }) => {
     e.target.value = '';
   };
 
-  const handleFeedback = async (msg, rating, prevUserQuery = '') => {
+  const handleFeedback = async (msg, rating) => {
     setFeedbackByMsg((prev) => ({ ...prev, [msg.id]: rating }));
     try {
       await api.post('/chat/feedback', {
         message_id: msg.id,
         rating,
-        query: prevUserQuery,
-        reply: msg.text,
       });
     } catch {
       // non-blocking
@@ -431,11 +304,11 @@ const Agronomy = ({ embedded = false }) => {
 
     // Prepare multi-turn history from current session messages
     const historyPayload = messages
-      .filter(m => m.id !== 'welcome' && m.text && !m.isError)
+      .filter((m,i) => m.id !== 'welcome' && m.text && !m.isError && (m.sender==='user' ? (!messages[i+1]?.intent || messages[i+1].intent==='agronomy') : (!m.intent || m.intent==='agronomy')))
       .slice(-8)
       .map(m => ({
         role: m.sender === 'user' ? 'user' : 'model',
-        content: m.text
+        content: m.text.slice(0,4000)
       }));
 
     const userMsg = {
@@ -458,13 +331,16 @@ const Agronomy = ({ embedded = false }) => {
         message: trimmedText,
         language: language,
         history: historyPayload,
+        thread: activeSessionId,
         answer_mode: answerMode,
         use_farm_context: useFarmContext,
         ...(imageToSubmit ? { image_base64: imageToSubmit } : {}),
       });
 
+      const result = await hydrate(response.data);
       const aiMsg = {
-        id: (Date.now() + 1).toString(),
+        ...result,
+        id: crypto.randomUUID(),
         sender: 'ai',
         text: response.data.reply,
         source: response.data?.source,
@@ -622,7 +498,7 @@ const Agronomy = ({ embedded = false }) => {
           </div>
           
           <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-            <label className="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 px-2.5 py-1.5 rounded-xl cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 px-2.5 py-1.5 rounded-xl cursor-pointer">
               <input
                 type="checkbox"
                 checked={useFarmContext}
@@ -642,6 +518,7 @@ const Agronomy = ({ embedded = false }) => {
               >
                 {t('short_mode', 'Short')}
               </button>
+              <button type="button" onClick={() => setAnswerMode('normal')} className={answerMode === 'normal' ? 'bg-emerald-800 text-white p-2 rounded-lg' : 'p-2'}>Normal</button>
               <button
                 type="button"
                 onClick={() => setAnswerMode('detailed')}
@@ -761,7 +638,10 @@ const Agronomy = ({ embedded = false }) => {
                           <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{msg.text}</p>
                         </div>
                       ) : (
-                        <MarkdownMessage content={msg.text} />
+                        <>
+                          <MarkdownMessage content={msg.text} />
+                          {msg.intent && msg.intent !== 'agronomy' && <Cards msg={msg} lang={translate(language)} member={owner !== 'guest'} active={false} />}
+                        </>
                       )}
 
                       {/* Error State with Retry Button */}
@@ -880,7 +760,7 @@ const Agronomy = ({ embedded = false }) => {
                         )}
                         {msg.quick_actions?.length > 0 && (
                           <div className="flex flex-wrap gap-2">
-                            {msg.quick_actions.map((qa, qi) => (
+                            {msg.quick_actions.filter(qa => Object.values(routes).some(([path]) => path === qa.path)).map((qa, qi) => (
                               <Link
                                 key={qi}
                                 to={qa.path}
@@ -949,8 +829,8 @@ const Agronomy = ({ embedded = false }) => {
 
             {/* Editable Transcript Review Banner */}
             {voiceDraftReady && input.trim() && !isListening && (
-              <div className="mb-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
-                <span>{t('voice_captured_review', 'Voice transcript captured — review or edit below before sending.')}</span>
+              <div className="mb-1 px-2 text-sm text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-2">
+                <span>{translate(language)('Ready to send|ಕಳುಹಿಸಲು ಸಿದ್ಧ|भेजने के लिए तैयार')}</span>
                 <button
                   type="button"
                   onClick={() => { setInput(''); setVoiceDraftReady(false); }}
@@ -1045,4 +925,7 @@ const Agronomy = ({ embedded = false }) => {
   );
 };
 
-export default Agronomy;
+export default function ScopedAgronomy(props) {
+  const owner = useSelector(state => state.auth?.user?.id) || 'guest';
+  return <Agronomy key={owner} {...props} owner={owner}/>;
+}

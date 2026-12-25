@@ -1,630 +1,964 @@
-import { useTranslation } from "react-i18next";
-import { useState, useRef, useEffect } from "react";
-import api from "../../services/api";
-import { fetchWithCache } from "../../hooks/useFetchWithCache";
-import useSpeechRecognition from "../../hooks/useSpeechRecognition";
-import { normalizeLangCode, speakText, stopSpeaking } from "../../utils/languageUtils";
-import { motion, AnimatePresence } from "framer-motion";
+import { Component, useEffect, useState, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useLocation } from 'react-router-dom';
+import { useSelector } from 'react-redux';
 import {
+  Camera,
+  ImagePlus,
   MessageCircle,
-  X,
   Mic,
-  MicOff,
+  Square,
   Send,
+  Copy,
+  ThumbsUp,
+  ThumbsDown,
   Volume2,
-  VolumeX,
-  Sparkles,
-  RotateCcw
-} from "lucide-react";
-import { useSelector } from "react-redux";
-import { useLocation } from "react-router-dom";
+  X,
+  History,
+  Plus,
+  ArrowDown,
+  Expand,
+  Shrink,
+  Trash2,
+  CloudSun,
+  Store,
+  Package,
+  ChartColumn,
+  Sprout,
+  Wallet,
+  Headphones,
+  Ticket,
+  ScanLine,
+  UserRound,
+  RotateCcw,
+  Settings2,
+} from 'lucide-react';
+import api from '../../services/api';
+import { compressCropImage } from '../../utils/imageUtils';
+import { speakText, stopSpeaking } from '../../utils/languageUtils';
+import useSpeechRecognition from '../../hooks/useSpeechRecognition';
+import { Cards, pill } from './Cards';
+import {
+  locale,
+  translate,
+  readReply,
+  hydrate,
+  plainText,
+  routes,
+} from './actions';
+import { MarkdownRenderer, ExpandableResponse } from './MarkdownRenderer';
 
-const toWidgetLocale = (raw) => {
-  const code = normalizeLangCode(raw);
-  if (code === "kn") return "kn-IN";
-  if (code === "hi") return "hi-IN";
-  if (code === "te") return "te-IN";
-  if (code === "ta") return "ta-IN";
-  return "en-US";
-};
-
-const GREETING_TEMPLATES = {
-  en: {
-    morning: "Good morning",
-    afternoon: "Good afternoon",
-    evening: "Good evening",
-    night: "Good night",
-    defaultBot: "Hello! I am your AI Agriculture Expert. Ask me anything.",
-    alertPrefix: "Your last scan detected",
-    alertSuffix: "Please review the recommended treatment.",
-    helpLine: "How can I assist you with your farm today?",
-  },
-  kn: {
-    morning: "ಶುಭೋದಯ",
-    afternoon: "ಶುಭ ಮಧ್ಯಾಹ್ನ",
-    evening: "ಶುಭ ಸಂಜೆ",
-    night: "ಶುಭ ರಾತ್ರಿ",
-    defaultBot: "ನಮಸ್ಕಾರ! ನಾನು ನಿಮ್ಮ AI ಕೃಷಿ ಸಹಾಯಕ. ಬೆಳೆಗಳ ಬಗ್ಗೆ ಏನು ಬೇಕಾದರೂ ಕೇಳಿ.",
-    alertPrefix: "ನಿಮ್ಮ ಕೊನೆಯ ಸ್ಕ್ಯಾನ್‌ನಲ್ಲಿ ಪತ್ತೆಯಾಗಿದೆ:",
-    alertSuffix: "ದಯವಿಟ್ಟು ಸೂಚಿಸಿದ ಆರೈಕೆ ಕ್ರಮಗಳನ್ನು ಪರಿಶೀಲಿಸಿ.",
-    helpLine: "ಇಂದು ನಿಮ್ಮ ತೋಟಕ್ಕೆ ನಾನು ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?",
-  },
-  hi: {
-    morning: "सुप्रभात",
-    afternoon: "नमस्कार",
-    evening: "शुभ संध्या",
-    night: "शुभ रात्रि",
-    defaultBot: "नमस्ते! मैं आपका AI कृषि विशेषज्ञ हूँ। फसल से जुड़ा कोई भी सवाल पूछें।",
-    alertPrefix: "आपके पिछले स्कैन में पाया गया:",
-    alertSuffix: "कृपया सुझाए गए उपचार की जांच करें।",
-    helpLine: "आज मैं आपके खेत की क्या मदद कर सकता हूँ?",
-  },
-};
-
-const ChatbotWidget = () => {
-  const { t, i18n } = useTranslation();
-  const { user } = useSelector((state) => state.auth);
-  const location = useLocation();
-
-  const isHiddenWorkspace =
-    location.pathname.startsWith("/login") ||
-    location.pathname.startsWith("/register") ||
-    location.pathname.startsWith("/forgot-password") ||
-    location.pathname.startsWith("/reset-password") ||
-    location.pathname.startsWith("/agronomy") ||
-    location.pathname.startsWith("/admin") ||
-    location.pathname.startsWith("/deliveries") ||
-    location.pathname.startsWith("/seller") ||
-    location.pathname.startsWith("/marketplace") ||
-    location.pathname.startsWith("/onboarding");
-
-  const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState(() => {
-    try {
-      if (sessionStorage.getItem("chat_session_active") === "true") {
-        return JSON.parse(
-          sessionStorage.getItem("chatbot_widget_messages") || "[]"
-        );
-      }
-    } catch (error) {
-      console.error("Could not restore chat history:", error);
-    }
-    return [];
-  });
-
-  const [input, setInput] = useState("");
-  const [language, setLanguage] = useState(() =>
-    toWidgetLocale(i18n?.language || user?.preferred_language || "en")
+const uid = () => crypto.randomUUID();
+const icon =
+  'inline-grid place-items-center min-w-11 min-h-11 rounded-full hover:bg-black/10 disabled:opacity-40';
+const quick = [
+  ['scan', ScanLine, 'Scan my crop'],
+  ['shop', Store, 'Explore marketplace'],
+  ['orders', Package, 'Track my order', 'Track My Order|ಆರ್ಡರ್ ಸ್ಥಿತಿ|ऑर्डर ट्रैक करें'],
+  ['weather', CloudSun, 'Weather'],
+  ['prices', ChartColumn, 'Market prices'],
+  ['crops', Sprout, 'My crops'],
+  ['finance', Wallet, 'Farm finance'],
+  ['expert', UserRound, 'Talk to expert'],
+  ['support', Headphones, 'App support', 'App Support|ಆ್ಯಪ್ ಸಹಾಯ|ऐप सहायता'],
+  [
+    'complaint',
+    Ticket,
+    'Raise a complaint',
+    'Raise a Complaint|ದೂರು ನೀಡಿ|शिकायत करें',
+  ],
+];
+function read(key, fallback) {
+  try {
+    return JSON.parse(sessionStorage.getItem(key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+function write(key, value) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* Storage may be disabled */
+  }
+}
+function TypingIndicator() {
+  return (
+    <p
+      className="motion-safe:animate-pulse font-bold text-emerald-700 dark:text-emerald-200"
+      role="status"
+    >
+      •••
+    </p>
   );
-  const [answerMode, setAnswerMode] = useState("short");
-  const [voiceTranscriptReady, setVoiceTranscriptReady] = useState(false);
-  const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const [speakingIdx, setSpeakingIdx] = useState(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [showProactiveBubble, setShowProactiveBubble] = useState(false);
-  const [proactiveGreeting, setProactiveGreeting] = useState("");
-
-  const messagesEndRef = useRef(null);
-  const loadingRef = useRef(false);
-  const requestIdRef = useRef(0);
-  const greetedKeyRef = useRef(null);
-
+}
+function ChatMessage({
+  msg,
+  send,
+  active,
+  close,
+  member,
+  transcript,
+  speak,
+  speaking,
+  busy,
+}) {
+  const [rated, rate] = useState(null),
+    [status, set] = useState('');
+  const lang = translate(msg.language || 'en');
+  const mine = msg.sender === 'user';
+  const text = plainText(msg.text);
+  async function feedback(value) {
+    rate(value);
+    try {
+      await api.post('/chat/feedback', { rating: value, message_id: msg.id });
+      set('Thank you');
+    } catch {
+      rate(null);
+      set('Please retry');
+    }
+  }
+  return (
+    <article
+      className={
+        'mb-4 min-w-0 [overflow-wrap:anywhere] ' +
+        (mine ? 'ml-auto w-fit max-w-[88%]' : 'w-full')
+      }
+    >
+      <div
+        className={
+          'p-4 rounded-2xl shadow-sm text-base leading-relaxed ' +
+          (mine
+            ? 'rounded-br-sm bg-emerald-800 text-white'
+            : 'rounded-bl-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700')
+        }
+      >
+        {mine ? (
+          <p className="whitespace-pre-wrap">{msg.text}</p>
+        ) : (
+          <>
+            <ExpandableResponse content={msg.text} lang={lang} />
+            <Cards
+              {...{ msg, lang, close, member, transcript, active }}
+              allow={() => send(msg.query, true, true)}
+            />
+          </>
+        )}
+        {msg.error && (
+          <button
+            className={pill}
+            disabled={busy}
+            onClick={() => send(msg.query, false, true)}
+          >
+            Retry
+          </button>
+        )}
+      </div>
+      <div className="flex items-center flex-wrap text-slate-600 dark:text-slate-300">
+        {msg.time && (
+          <time className="text-xs px-1">
+            {new Date(msg.time).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </time>
+        )}
+        {!mine && !msg.error && (
+          <>
+            <button
+              className={icon}
+              aria-label={speaking ? 'Stop speaking' : 'Listen'}
+              onClick={() => speak(msg, text)}
+            >
+              {speaking ? <Square size={17} /> : <Volume2 size={18} />}
+            </button>
+            <button
+              className={icon}
+              aria-label="Copy answer"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(text);
+                  set('Copied');
+                } catch {
+                  set('Select the text to copy');
+                }
+              }}
+            >
+              <Copy size={16} />
+            </button>
+            {active && msg.query && (
+              <button
+                className={icon}
+                disabled={busy}
+                aria-label="Regenerate"
+                onClick={() => send(msg.query, false, true)}
+              >
+                <RotateCcw size={16} />
+              </button>
+            )}
+            {['up', 'down'].map((r, i) => (
+              <button
+                key={r}
+                aria-label={i ? 'Not helpful' : 'Helpful'}
+                className={icon}
+                disabled={!!rated}
+                aria-pressed={rated === r}
+                onClick={() => feedback(r)}
+              >
+                {i ? <ThumbsDown size={16} /> : <ThumbsUp size={16} />}
+              </button>
+            ))}
+            <small role="status">{status}</small>
+          </>
+        )}
+      </div>
+    </article>
+  );
+}
+function Widget({ owner, hidden, preferred }) {
+  const key = 'dr-assistant:' + owner,
+    member = owner !== 'guest';
+  const [threads, save] = useState(() => read(key, []));
+  const [thread, select] = useState(() => threads[0]?.id || uid());
+  const messages = threads.find((x) => x.id === thread)?.messages || [];
+  const [open, show] = useState(false),
+    [big, expand] = useState(false),
+    [menu, panel] = useState('');
+  const [mode, modeSet] = useState(() => read(key + ':mode', 'short'));
+  const [language, choose] = useState(() => read(key + ':language', 'auto'));
+  const [context, permit] = useState(false),
+    [hint, greet] = useState(false);
+  const [input, type] = useState(''),
+    [busy, wait] = useState(false),
+    [partial, stream] = useState('');
+  const [photo, attach] = useState(null),
+    [warning, warn] = useState(''),
+    [speaking, talking] = useState('');
+  const [scrollDown, down] = useState(false),
+    [ready, review] = useState(false);
+  const lock = useRef(false),
+    area = useRef(null),
+    picker = useRef(null),
+    camera = useRef(null),
+    launcher = useRef(null),
+    dialog = useRef(null);
+  const base = language === 'auto' ? preferred : language;
+  const lang = translate(base);
   const {
     isListening,
     transcript,
     interimTranscript,
-    resetTranscript,
     toggleListening,
     stopListening,
-    error: speechError,
+    resetTranscript,
     hasSupport,
-  } = useSpeechRecognition(language, { continuous: false });
-
-  // Sync widget voice language with global UI language changes
-  useEffect(() => {
-    setLanguage(toWidgetLocale(i18n?.language || user?.preferred_language || "en"));
-  }, [i18n?.language, user?.preferred_language]);
-
-  // Populate editable input as voice recognition captures speech
+    error,
+  } = useSpeechRecognition(base, { continuous: false });
   useEffect(() => {
     if (transcript) {
-      setInput(transcript);
-      if (!isListening) {
-        setVoiceTranscriptReady(true);
-      }
+      type(transcript);
+      review(!isListening);
     }
   }, [transcript, isListening]);
-
   useEffect(() => {
-    if (sessionStorage.getItem("chat_session_active") === "true") {
-      sessionStorage.setItem("chatbot_widget_messages", JSON.stringify(messages));
+    if (!read('chatbot_greeting_dismissed', false)) {
+      const timer = setTimeout(() => greet(true), 1600),
+        end = setTimeout(() => greet(false), 7500);
+      return () => {
+        clearTimeout(timer);
+        clearTimeout(end);
+      };
     }
-  }, [messages]);
-
+  }, []);
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
-
+    write(
+      key,
+      threads.map((t) => ({
+        ...t,
+        messages: t.messages.map((m) => ({
+          ...m,
+          rows: undefined,
+          params: undefined,
+          state: undefined,
+        })),
+      })),
+    );
+  }, [threads, key]);
   useEffect(() => {
-    return () => {
-      stopListening?.();
+    write(key + ':language', language);
+    write(key + ':mode', mode);
+  }, [language, mode, key]);
+  useEffect(
+    () => () => {
       stopSpeaking();
-    };
-  }, [stopListening]);
-
+    },
+    [],
+  );
   useEffect(() => {
-    const generateGreeting = async () => {
-      if (isHiddenWorkspace) return;
-      const saved = sessionStorage.getItem("chatbot_widget_messages");
-      if (
-        sessionStorage.getItem("chat_session_active") === "true" &&
-        saved &&
-        JSON.parse(saved).length > 0
-      ) {
-        return;
-      }
-
-      const uiCode = normalizeLangCode(i18n?.language || language);
-      const dict = GREETING_TEMPLATES[uiCode] || GREETING_TEMPLATES.en;
-
-      const isDismissed = sessionStorage.getItem("chatbot_greeting_dismissed") === "true";
-
-      if (!user) {
-        greetedKeyRef.current = null;
-        setProactiveGreeting(dict.defaultBot);
-        setMessages((prev) => (prev.length ? prev : [{ text: dict.defaultBot, sender: "bot" }]));
-        if (!isDismissed) {
-          setTimeout(() => setShowProactiveBubble(true), 2000);
-          setTimeout(() => setShowProactiveBubble(false), 8000);
-        }
-        return;
-      }
-
-      const greetKey = `${user.id || user._id || user.email}:${uiCode}`;
-      if (greetedKeyRef.current === greetKey) return;
-      greetedKeyRef.current = greetKey;
-
-      try {
-        const histRes = await fetchWithCache("/reports/history").catch(() => ({ data: [] }));
-        const hour = new Date().getHours();
-        let timeGreeting = dict.morning;
-        if (hour >= 12 && hour < 17) timeGreeting = dict.afternoon;
-        else if (hour >= 17 && hour < 20) timeGreeting = dict.evening;
-        else if (hour >= 20) timeGreeting = dict.night;
-
-        let greeting = `${timeGreeting}, ${user.name || "Farmer"}!\n`;
-        let hasAlert = false;
-
-        if (histRes.data?.length > 0) {
-          const latest = histRes.data[0];
-          if (latest.severity === "High") {
-            const diseaseLabel = (latest.disease_name || "a crop issue").replace(/___/g, " ");
-            greeting += `\n${dict.alertPrefix} ${diseaseLabel}. ${dict.alertSuffix}`;
-            hasAlert = true;
-          }
-        }
-        if (!hasAlert) {
-          greeting += `\n${dict.helpLine}`;
-        }
-
-        setProactiveGreeting(greeting);
-        setMessages((prev) =>
-          prev.some((m) => m.sender === "user") || prev.length > 1
-            ? prev
-            : [{ text: greeting, sender: "bot" }]
+    if (!photo) return;
+    return () => URL.revokeObjectURL(photo.url);
+  }, [photo]);
+  useEffect(() => {
+    if (open && !hidden) {
+      const el = dialog.current;
+      const resize = () => {
+        el.style.setProperty(
+          '--vh',
+          (window.visualViewport?.height || window.innerHeight) + 'px',
         );
-        if (!isDismissed) {
-          setTimeout(() => setShowProactiveBubble(true), 2000);
-          setTimeout(() => setShowProactiveBubble(false), 8000);
-        }
-      } catch (error) {
-        console.error("Greeting error:", error);
-      }
-    };
-
-    generateGreeting();
-  }, [user, isHiddenWorkspace, i18n?.language, language]);
-
-  const handleToggleMessageSpeak = async (idx, text) => {
-    if (speakingIdx === idx) {
-      stopSpeaking();
-      setSpeakingIdx(null);
+        el.style.setProperty(
+          '--top',
+          (window.visualViewport?.offsetTop || 0) + 'px',
+        );
+      };
+      resize();
+      el.focus();
+      window.visualViewport?.addEventListener('resize', resize);
+      const old = document.body.style.overflow;
+      if (innerWidth < 640) document.body.style.overflow = 'hidden';
+      return () => {
+        document.body.style.overflow = old;
+        window.visualViewport?.removeEventListener('resize', resize);
+      };
+    }
+  }, [open, hidden]);
+  function bottom() {
+    if (area.current) area.current.scrollTop = area.current.scrollHeight;
+    down(false);
+  }
+  useEffect(() => {
+    bottom();
+  }, [thread, open, messages.length, menu, busy]);
+  useEffect(() => {
+    if (!scrollDown && partial) bottom();
+  }, [partial, scrollDown]);
+  function dismiss() {
+    greet(false);
+    write('chatbot_greeting_dismissed', true);
+  }
+  function close() {
+    show(false);
+    panel('');
+    stopSpeaking();
+    talking('');
+    stopListening?.();
+    setTimeout(() => launcher.current?.focus(), 0);
+  }
+  function speak(m, text) {
+    stopSpeaking();
+    talking('');
+    if (speaking === m.id) return;
+    talking(m.id);
+    speakText(text, m.language || base, {
+      onEnd: () => talking(''),
+      onError: () => talking(''),
+    });
+  }
+  function switchTo(id) {
+    select(id);
+    panel('');
+    type('');
+    attach(null);
+    warn('');
+    resetTranscript?.();
+    review(false);
+    stopSpeaking();
+    talking('');
+  }
+  function update(list) {
+    save((old) =>
+      [
+        { id: thread, messages: list.slice(-60) },
+        ...old.filter((t) => t.id !== thread),
+      ].slice(0, 12),
+    );
+  }
+  async function pick(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      if (
+        !/^(image\/jpeg|image\/webp|image\/png)$/.test(file.type) ||
+        file.size > 10 * 1024 * 1024
+      )
+        throw Error();
+      const result = await compressCropImage(file);
+      if (!result.width || !result.height || result.file.size > 4 * 1024 * 1024)
+        throw Error();
+      attach({
+        file: result.file,
+        url: URL.createObjectURL(result.file),
+        key: uid(),
+      });
+      warn('');
+    } catch {
+      warn('Choose a clear JPEG, PNG or WebP photo under 10 MB.');
+    }
+  }
+  async function send(
+    raw,
+    once = false,
+    redo = false,
+    scan = false,
+    fixed = false,
+  ) {
+    const query = raw.trim();
+    if (lock.current || (!query && !scan) || isListening || raw.length > 2400)
+      return;
+    if (
+      /(?:otp|pin|password|passcode|secret|token)\s*(?:is|:|=)?\s*[\w-]*\d{3,}|(?:password|secret|token)\s*(?:is |:|=)\s*\S+|\b\d{6}\b|(?:\d[ -]?){13,19}|xkeysib-/i.test(
+        query,
+      )
+    ) {
+      warn('Remove private codes, card details or passwords.');
       return;
     }
-    setSpeakingIdx(idx);
-    await speakText(text, language, {
-      onEnd: () => setSpeakingIdx(null),
-      onError: () => setSpeakingIdx(null),
-    });
-  };
-
-  const handleSend = async (text = input) => {
-    const trimmedText = String(text || "").trim();
-    if (!trimmedText || loadingRef.current) return;
-
-    if (isListening) stopListening?.();
-    loadingRef.current = true;
-    setIsLoading(true);
-
-    const requestId = ++requestIdRef.current;
-
-    const historyPayload = messages
-      .filter((m) => !m.isTyping && m.text && m.text !== "..." && !m.isError)
-      .slice(-8)
-      .map((m) => ({
-        role: m.sender === "user" ? "user" : "model",
-        content: m.text,
-      }));
-
-    setMessages((prev) => [
+    const languageCode =
+      language === 'auto' && redo
+        ? messages.at(-1)?.language || base
+        : language === 'auto' && !fixed
+          ? locale(query, base)
+          : base;
+    const t = translate(languageCode);
+    const prev = redo ? messages.slice(0, -2) : messages;
+    const list = [
       ...prev,
-      { text: trimmedText, sender: "user" },
-      { text: "...", sender: "bot", isTyping: true },
-    ]);
-
-    setInput("");
-    setVoiceTranscriptReady(false);
+      {
+        sender: 'user',
+        text: query || t('Crop photo|ಬೆಳೆ ಫೋಟೋ|फसल की तस्वीर'),
+        time: Date.now(),
+        id: uid(),
+        language: languageCode,
+      },
+    ];
+    lock.current = true;
+    wait(true);
+    warn('');
+    update(list);
+    panel('');
+    stream('');
+    review(false);
     resetTranscript?.();
-
+    type('');
     try {
-      const payload = {
-        message: trimmedText,
-        language,
-        history: historyPayload,
-      };
-      if (answerMode !== "short") {
-        payload.answer_mode = answerMode;
-      }
-      const res = await api.post("/chat/message", payload);
-      if (requestId !== requestIdRef.current) return;
-
-      const reply = res.data?.reply;
-      if (!reply) {
-        throw new Error("The chatbot returned an empty response.");
-      }
-
-      setMessages((prev) => {
-        const withoutTyping = prev.filter((m) => !m.isTyping);
-        return [
-          ...withoutTyping,
-          { text: reply, sender: "bot", source: res.data?.source },
-        ];
-      });
-
-      if (voiceEnabled) {
-        await speakText(reply, language, {
-          onEnd: () => setSpeakingIdx(null),
+      let result;
+      if (scan) {
+        const body = new FormData();
+        body.append('file', photo.file);
+        body.append('language', languageCode.slice(0, 2));
+        body.append('symptoms', query);
+        body.append('idempotency_key', photo.key);
+        const { data } = await api.post('/ml/predict', body);
+        result = {
+          intent: 'history',
+          reply: t(
+            'Scan saved. Review the report for symptoms and next steps.|ವರದಿ ಉಳಿಸಲಾಗಿದೆ.|रिपोर्ट सहेजी गई।',
+          ),
+          rows: [data],
+          actions: ['history', 'expert'],
+        };
+        attach(null);
+      } else {
+        const history = prev
+          .filter(
+            (m, i) =>
+              !m.error &&
+              (m.sender === 'user'
+                ? !prev[i + 1]?.intent ||
+                  ['agronomy', 'weather', 'products', 'prices'].includes(
+                    prev[i + 1]?.intent,
+                  )
+                : m.intent === 'agronomy'),
+          )
+          .slice(-8)
+          .map((m) => ({
+            role: m.sender === 'user' ? 'user' : 'model',
+            content: m.text.slice(0, 4000),
+          }));
+        const { data } = await api.post('/chat/message', {
+          message: query,
+          language: languageCode,
+          history,
+          answer_mode: mode,
+          use_farm_context: context || once,
+          thread,
+          stream: typeof ReadableStream !== 'undefined',
         });
+        const answer = await readReply(data, stream);
+        if (!answer?.reply) throw Error();
+        result = await hydrate(answer);
       }
-    } catch (error) {
-      console.error("Chat API error:", error);
-      if (requestId !== requestIdRef.current) return;
-
-      setMessages((prev) => [
-        ...prev.filter((m) => !m.isTyping),
+      update([
+        ...list,
         {
-          text:
-            "I'm sorry, I'm having trouble connecting to my AI brain right now. Please tap Retry to try again.",
-          sender: "bot",
-          isError: true,
-          failedText: trimmedText,
+          ...result,
+          id: uid(),
+          text: result.reply,
+          query: scan ? null : query,
+          sender: 'bot',
+          time: Date.now(),
+          language: languageCode,
         },
       ]);
+    } catch (e) {
+      if (scan) {
+        update(prev);
+        type(query);
+        warn(
+          'Scan could not be confirmed. Check Scan History before retrying.',
+        );
+      } else
+        update([
+          ...list,
+          {
+            id: uid(),
+            error: true,
+            query,
+            sender: 'bot',
+            language: languageCode,
+            text:
+              e.response?.status === 429
+                ? 'Too many requests. Wait a minute and try again.'
+                : t(
+                    'I couldn’t connect. Check your connection and try again.|ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.|कनेक्शन जाँचें और फिर कोशिश करें।',
+                  ),
+            actions: ['support'],
+          },
+        ]);
     } finally {
-      if (requestId === requestIdRef.current) {
-        loadingRef.current = false;
-        setIsLoading(false);
-      }
+      lock.current = false;
+      wait(false);
+      stream('');
     }
-  };
-
-  const handleClose = () => {
-    setIsOpen(false);
-    setInput("");
-    stopListening?.();
-    stopSpeaking();
-    setSpeakingIdx(null);
-
-    try {
-      sessionStorage.setItem("chat_session_active", "false");
-      sessionStorage.setItem("chatbot_greeting_dismissed", "true");
-      sessionStorage.removeItem("chatbot_widget_messages");
-    } catch {}
-
-    setTimeout(() => {
-      setMessages(
-        proactiveGreeting
-          ? [{ text: proactiveGreeting, sender: "bot" }]
-          : []
-      );
-    }, 300);
-  };
-
-  if (isHiddenWorkspace) {
-    return null;
   }
-
+  if (hidden) return null;
   return (
-    <div className={`fixed bottom-20 mb-4 md:mb-0 pb-[env(safe-area-inset-bottom,0px)] md:bottom-6 md:pb-0 right-3 sm:right-6 ${isOpen ? 'z-50' : 'z-30'} max-w-[calc(100vw-1.5rem)] sm:max-w-[calc(100vw-2rem)]`}>
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: 50, scale: 0.9 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 50, scale: 0.9 }}
-            className="bg-white dark:bg-[#13261F] w-[calc(100vw-1.5rem)] max-w-sm sm:w-96 rounded-2xl shadow-2xl border border-gray-200 dark:border-[#1E3B2F] overflow-hidden mb-2 sm:mb-4 flex flex-col h-[75vh] max-h-[520px]"
-          >
-            <div className="bg-gradient-to-r from-[#047857] to-[#096B50] p-3.5 sm:p-4 text-white flex justify-between items-center shadow-md">
-              <div>
-                <h3 className="font-bold text-lg flex items-center gap-2">
-                  <Sparkles size={18} className="text-yellow-300" />
-                  {t("ai_assistant", "AI Assistant")}
-                </h3>
-                <p className="text-xs text-emerald-100 font-medium">
-                  {t("proactive_farm_intel", "Dr Agri Assistant")}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextValue = !voiceEnabled;
-                    setVoiceEnabled(nextValue);
-                    if (!nextValue) {
-                      stopSpeaking();
-                      setSpeakingIdx(null);
-                    }
-                  }}
-                  className="text-emerald-100 hover:text-white transition cursor-pointer"
-                  title={voiceEnabled ? t("voice_auto_read_on", "Voice replies on") : t("voice_auto_read_off", "Voice replies off")}
-                  aria-label={voiceEnabled ? "Mute voice replies" : "Enable voice replies"}
-                >
-                  {voiceEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleClose}
-                  className="text-emerald-100 hover:text-white transition cursor-pointer"
-                  aria-label="Close chatbot"
-                >
-                  <X size={20} />
-                </button>
-              </div>
-            </div>
-
-            <div className="bg-emerald-50 dark:bg-[#0D1A15] p-2 border-b border-emerald-100 dark:border-[#1E3B2F] flex items-center justify-between gap-2 px-3">
-              <select
-                className="bg-transparent text-xs sm:text-sm font-medium text-emerald-950 dark:text-emerald-200 outline-none cursor-pointer"
-                value={language}
-                onChange={(e) => setLanguage(e.target.value)}
-                aria-label="Select voice language"
-              >
-                <option value="en-US">English</option>
-                <option value="hi-IN">हिंदी (Hindi)</option>
-                <option value="kn-IN">ಕನ್ನಡ (Kannada)</option>
-                <option value="te-IN">తెలుగు (Telugu)</option>
-                <option value="ta-IN">தமிழ் (Tamil)</option>
-              </select>
+    <div
+      className={
+        'fixed bottom-20 mb-4 md:mb-0 md:bottom-6 right-3 sm:right-6 ' +
+        (open ? 'z-[200]' : 'z-30')
+      }
+    >
+      {!open ? (
+        <>
+          {hint && (
+            <div className="absolute right-0 bottom-16 shadow-lg bg-white dark:bg-slate-900 dark:text-white rounded-2xl flex items-center pl-4 w-max max-w-[80vw]">
               <button
-                type="button"
-                onClick={() => setAnswerMode((m) => (m === "short" ? "detailed" : "short"))}
-                className="text-xs font-bold px-2.5 py-1 rounded-lg bg-white dark:bg-[#13261F] text-[#047857] dark:text-[#D3F881] border border-[#047857]/20 hover:bg-[#047857]/10 cursor-pointer"
-              >
-                {answerMode === "short" ? t("short_mode", "Short") : t("detailed_mode", "Detailed")}
-              </button>
-            </div>
-
-            {speechError && (
-              <div className="px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
-                <span>{speechError}</span>
-                <button type="button" onClick={resetTranscript} aria-label="Dismiss speech notice" className="p-0.5">
-                  <X size={13} />
-                </button>
-              </div>
-            )}
-
-            <div className="flex-1 p-4 overflow-y-auto bg-gray-50 dark:bg-[#0D1A15] flex flex-col gap-3">
-              {messages.map((msg, idx) => (
-                <div
-                  key={idx}
-                  className={`max-w-[86%] flex flex-col gap-1 ${
-                    msg.sender === "user" ? "self-end items-end" : "self-start items-start"
-                  }`}
-                >
-                  <div
-                    className={`p-3 rounded-2xl text-sm shadow-xs whitespace-pre-wrap ${
-                      msg.sender === "user"
-                        ? "bg-[#047857] text-white rounded-br-none"
-                        : msg.isError
-                        ? "bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-200 border border-red-200 dark:border-red-800 rounded-bl-none"
-                        : "bg-white dark:bg-[#13261F] text-gray-800 dark:text-gray-100 border border-gray-100 dark:border-[#1E3B2F] rounded-bl-none"
-                    }`}
-                  >
-                    {msg.text}
-
-                    {msg.isError && msg.failedText && (
-                      <button
-                        type="button"
-                        onClick={() => handleSend(msg.failedText)}
-                        className="mt-2 text-xs font-semibold text-[#047857] bg-white hover:bg-emerald-50 border border-emerald-300 px-2.5 py-1 rounded-lg flex items-center gap-1.5 transition cursor-pointer"
-                      >
-                        <RotateCcw size={12} /> {t("retry", "Retry")}
-                      </button>
-                    )}
-                  </div>
-
-                  {msg.sender === "bot" && !msg.isError && !msg.isTyping && (
-                    <button
-                      type="button"
-                      onClick={() => handleToggleMessageSpeak(idx, msg.text)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-gray-500 dark:text-gray-400 hover:text-[#047857] dark:hover:text-[#D3F881] cursor-pointer"
-                    >
-                      {speakingIdx === idx ? (
-                        <>
-                          <VolumeX size={12} className="text-rose-500" />
-                          <span>{t("voice_stop", "Stop")}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Volume2 size={12} />
-                          <span>{t("voice_listen", "Listen")}</span>
-                        </>
-                      )}
-                    </button>
-                  )}
-                </div>
-              ))}
-              <div ref={messagesEndRef} />
-            </div>
-
-            {isListening && interimTranscript && (
-              <div className="px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 border-t border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 truncate">
-                {t("hearing_voice", "Hearing")}: <em>"{interimTranscript}"</em>
-              </div>
-            )}
-
-            {voiceTranscriptReady && input.trim() && !isListening && (
-              <div className="px-3 py-1.5 bg-amber-50 dark:bg-amber-950/30 border-t border-amber-200 dark:border-amber-800 text-xs font-semibold text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
-                <span>{t("voice_captured_review", "Voice transcript captured — review or edit below before sending.")}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInput("");
-                    setVoiceTranscriptReady(false);
-                  }}
-                  className="underline shrink-0 cursor-pointer"
-                >
-                  {t("clear_text", "Clear")}
-                </button>
-              </div>
-            )}
-
-            <div className="p-3 bg-white dark:bg-[#13261F] border-t border-gray-100 dark:border-[#1E3B2F] flex items-center gap-2">
-              {hasSupport && (
-                <button
-                  type="button"
-                  onClick={toggleListening}
-                  disabled={isLoading}
-                  className={`p-2.5 rounded-full transition cursor-pointer ${
-                    isListening
-                      ? "bg-rose-500 text-white animate-pulse"
-                      : "bg-emerald-50 dark:bg-emerald-950/40 text-[#047857] dark:text-[#D3F881] hover:bg-emerald-100"
-                  } disabled:opacity-50`}
-                  title={isListening ? t("stop_listening", "Stop listening") : t("speak_symptoms", "Speak")}
-                  aria-label={isListening ? "Stop voice recognition" : "Start voice recognition"}
-                >
-                  {isListening ? <MicOff size={19} /> : <Mic size={19} />}
-                </button>
-              )}
-
-              <input
-                type="text"
-                className="flex-1 min-w-0 bg-gray-100 dark:bg-[#0D1A15] text-gray-900 dark:text-white border-none rounded-full px-4 py-2 text-sm focus:ring-2 focus:ring-[#047857] outline-none disabled:opacity-60"
-                placeholder={
-                  isListening
-                    ? t("listening_speak_now", "Listening... Speak now")
-                    : isLoading
-                    ? t("analyzing_context", "Analyzing...")
-                    : t("Type or speak", "Type or speak in English, ಕನ್ನಡ, or हिंदी...")
-                }
-                value={input}
-                disabled={isLoading}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && !isLoading && handleSend()}
-              />
-
-              <button
-                type="button"
-                onClick={() => handleSend()}
-                disabled={!input.trim() || isLoading}
-                className="p-2.5 bg-[#047857] text-white rounded-full hover:bg-[#065f46] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                aria-label="Send message"
-              >
-                <Send size={18} />
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {!isOpen && (
-        <div className="relative flex flex-col items-end">
-          <AnimatePresence>
-            {showProactiveBubble && proactiveGreeting && (
-              <motion.div
-                initial={{ opacity: 0, y: 20, scale: 0.9 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.9 }}
-                className="hidden sm:block mb-4 bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-xl border border-gray-100 dark:border-gray-700 max-w-xs relative cursor-pointer text-left"
                 onClick={() => {
-                  if (sessionStorage.getItem("chat_session_active") !== "true") {
-                    setMessages(
-                      proactiveGreeting
-                        ? [{ text: proactiveGreeting, sender: "bot" }]
-                        : []
-                    );
-                  }
-                  sessionStorage.setItem("chat_session_active", "true");
-                  setIsOpen(true);
-                  setShowProactiveBubble(false);
+                  dismiss();
+                  show(true);
                 }}
               >
-                <button
-                  type="button"
-                  className="absolute right-2 top-2 p-1"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    try { sessionStorage.setItem("chatbot_greeting_dismissed", "true"); } catch {}
-                    setShowProactiveBubble(false);
-                  }}
-                  aria-label="Dismiss greeting"
-                >
-                  <X size={14} className="text-gray-400" />
-                </button>
-
-                <div className="flex items-start gap-3">
-                  <div className="bg-green-100 dark:bg-green-900/50 p-2 rounded-full text-green-600 shrink-0">
-                    <Sparkles size={16} />
-                  </div>
-                  <p className="text-xs sm:text-sm font-medium text-gray-800 dark:text-gray-100 pr-4">
-                    {proactiveGreeting.split("\n")[0]}
-                    <br />
-                    <span className="text-xs text-gray-500">
-                      {t("click_to_chat___", "Click to open AI assistant")}
-                    </span>
-                  </p>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            onClick={() => {
-              if (sessionStorage.getItem("chat_session_active") !== "true") {
-                setMessages(
-                  proactiveGreeting
-                    ? [{ text: proactiveGreeting, sender: "bot" }]
-                    : []
-                );
-              }
-              sessionStorage.setItem("chat_session_active", "true");
-              setIsOpen(true);
-              setShowProactiveBubble(false);
-            }}
-            className="bg-gradient-to-r from-[#047857] to-[#096B50] text-white p-3 sm:p-4 rounded-full shadow-2xl hover:shadow-green-500/50 transition flex items-center justify-center border-2 sm:border-4 border-green-50 dark:border-gray-800 cursor-pointer"
+                {lang('Need help?|ಸಹಾಯ ಬೇಕೇ?|सहायता चाहिए?')}
+              </button>
+              <button
+                className={icon}
+                aria-label="Dismiss greeting"
+                onClick={dismiss}
+              >
+                <X size={16} />
+              </button>
+            </div>
+          )}
+          <button
+            ref={launcher}
             aria-label="Open AI Assistant"
+            className="size-14 rounded-full bg-emerald-700 text-white grid place-items-center shadow-lg ring-2 ring-white"
+            onClick={() => {
+              dismiss();
+              show(true);
+            }}
           >
-            <MessageCircle className="w-6 h-6 sm:w-7 sm:h-7" />
-          </motion.button>
-        </div>
+            <MessageCircle />
+          </button>
+        </>
+      ) : (
+        <section
+          role="dialog"
+          ref={dialog}
+          tabIndex={-1}
+          aria-label="Dr Agri AI Assistant"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') close();
+            if (e.key === 'Tab' && window.innerWidth < 640) {
+              const controls = [
+                ...dialog.current.querySelectorAll(
+                  'button:not(:disabled),select,a[href],textarea:not(:disabled),input:not([hidden])',
+                ),
+              ].filter((el) => el.offsetWidth);
+              const first = controls[0],
+                last = controls.at(-1);
+              if (
+                e.shiftKey &&
+                (document.activeElement === first ||
+                  document.activeElement === dialog.current)
+              ) {
+                e.preventDefault();
+                last?.focus();
+              } else if (!e.shiftKey && document.activeElement === last) {
+                e.preventDefault();
+                first?.focus();
+              }
+            }
+          }}
+          className={
+            'fixed overflow-hidden flex flex-col bg-[#f4f8f6] dark:bg-slate-950 dark:text-slate-100 text-slate-900 inset-x-0 top-[var(--top)] h-[var(--vh)] shadow-2xl outline-none sm:top-auto sm:left-auto sm:right-6 sm:bottom-6 sm:rounded-3xl sm:max-h-[calc(var(--vh)-3rem)] ' +
+            (big
+              ? 'sm:w-[min(760px,94vw)] sm:h-[92dvh]'
+              : 'sm:h-[740px] sm:w-[460px]')
+          }
+        >
+          <header className="bg-emerald-800 text-white pt-[env(safe-area-inset-top)] shrink-0">
+            <div className="flex items-center py-2 px-2">
+              <Sprout className="mx-2 shrink-0" />
+              <strong className="flex-1 leading-tight">
+                Dr Agri AI Assistant
+              </strong>
+              <button
+                className={icon}
+                disabled={busy}
+                aria-label="New conversation"
+                onClick={() => switchTo(uid())}
+              >
+                <Plus size={20} />
+              </button>
+              <button
+                className={icon}
+                disabled={busy}
+                aria-label="Chat history"
+                onClick={() => panel(menu === 'history' ? '' : 'history')}
+              >
+                <History size={19} />
+              </button>
+              <button
+                className="hidden sm:inline-grid place-items-center min-w-11 min-h-11"
+                aria-label="Resize"
+                onClick={() => expand(!big)}
+              >
+                {big ? <Shrink size={18} /> : <Expand size={18} />}
+              </button>
+              <button className={icon} aria-label="Minimize" onClick={close}>
+                <X />
+              </button>
+            </div>
+          </header>
+          <div className="flex justify-between items-center px-3 border-b border-emerald-800/10 bg-white dark:bg-slate-900 shrink-0">
+            <select
+              className="min-h-11 max-w-[48%] bg-transparent"
+              aria-label="Language"
+              value={language}
+              onChange={(e) => choose(e.target.value)}
+            >
+              {['Auto', 'English', 'ಕನ್ನಡ', 'हिंदी', 'తెలుగు', 'தமிழ்'].map(
+                (l, i) => (
+                  <option
+                    className="dark:bg-slate-900"
+                    key={l}
+                    value={
+                      ['auto', 'en-US', 'kn-IN', 'hi-IN', 'te-IN', 'ta-IN'][i]
+                    }
+                  >
+                    {l}
+                  </option>
+                ),
+              )}
+            </select>
+            <select
+              className="min-h-11 bg-transparent"
+              aria-label="Answer length"
+              value={mode}
+              onChange={(e) => modeSet(e.target.value)}
+            >
+              {['Short', 'Normal', 'Detailed'].map((l) => (
+                <option
+                  className="dark:bg-slate-900"
+                  key={l}
+                  value={l.toLowerCase()}
+                >
+                  {l}
+                </option>
+              ))}
+            </select>
+            <button
+              className={icon}
+              aria-label="Privacy settings"
+              onClick={() => panel(menu === 'privacy' ? '' : 'privacy')}
+            >
+              <Settings2 size={19} />
+            </button>
+          </div>
+          <div
+            className="overflow-y-auto overscroll-contain min-h-0 flex-1 p-3 sm:p-4"
+            ref={area}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              down(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
+            }}
+          >
+            {menu === 'history' ? (
+              <>
+                <h3 className="font-bold mb-4">Recent chats in this tab</h3>
+                {threads.map((t) => (
+                  <div className="flex items-center" key={t.id}>
+                    <button
+                      className="flex-1 text-left truncate min-h-11"
+                      onClick={() => switchTo(t.id)}
+                    >
+                      {t.messages[0]?.text}
+                    </button>
+                    <button
+                      aria-label="Delete conversation"
+                      className={icon}
+                      onClick={() => {
+                        save(threads.filter((x) => x.id !== t.id));
+                        if (t.id === thread) switchTo(uid());
+                      }}
+                    >
+                      <Trash2 size={17} />
+                    </button>
+                  </div>
+                ))}
+                <button className={pill} onClick={() => panel('')}>
+                  Back to chat
+                </button>
+              </>
+            ) : menu === 'privacy' ? (
+              <div className="space-y-4 leading-relaxed">
+                <p>
+                  Your chats stay in this tab for this account. Delete them in
+                  History. Live cards are not stored.
+                </p>
+                {member && (
+                  <label className="block">
+                    <input
+                      type="checkbox"
+                      checked={context}
+                      onChange={(e) => permit(e.target.checked)}
+                    />{' '}
+                    Use my records for answers and include farm details and
+                    local weather in AI advice for this session.
+                  </label>
+                )}
+                <button className={pill} onClick={() => panel('')}>
+                  Done
+                </button>
+              </div>
+            ) : (
+              <>
+                {!messages.length && (
+                  <div className="pt-3">
+                    <p className="text-emerald-800 dark:text-emerald-300 font-medium">
+                      {lang(
+                        "Namaste! I'm your Dr Agri AI Assistant.|ನಮಸ್ಕಾರ! ನಾನು ನಿಮ್ಮ Dr Agri AI ಸಹಾಯಕ.|नमस्ते! मैं आपका Dr Agri AI सहायक हूँ।",
+                      )}
+                    </p>
+                    <h2 className="text-xl font-bold mt-1 mb-5">
+                      {lang(
+                        'How can I help you today?|ಇಂದು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?|आज मैं आपकी कैसे मदद करूँ?',
+                      )}
+                    </h2>
+                    <div className="grid grid-cols-2 gap-2">
+                      {quick.map(([id, Icon, q, label]) => (
+                        <button
+                          key={id}
+                          className="flex items-center gap-2 text-left p-3 min-h-16 rounded-2xl border border-emerald-800/10 bg-white dark:bg-slate-800 hover:border-emerald-600 font-medium leading-tight [overflow-wrap:anywhere]"
+                          onClick={() => send(q, false, false, false, true)}
+                        >
+                          <Icon
+                            className="shrink-0 text-emerald-700 dark:text-emerald-300"
+                            size={19}
+                          />
+                          {lang(label || routes[id][1])}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {messages.map((msg, i) => (
+                  <ChatMessage
+                    key={msg.id}
+                    {...{ msg, member, send, speak, busy, close }}
+                    speaking={speaking === msg.id}
+                    active={!busy && i === messages.length - 1}
+                    transcript={messages
+                      .slice(0, i)
+                      .map((m) => m.sender + ' · ' + m.text)
+                      .join('\n')
+                      .slice(-1800)}
+                  />
+                ))}
+                {busy && (
+                  <div className="p-4">
+                    <MarkdownRenderer content={partial} pending />
+                    <TypingIndicator />
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+          {scrollDown && (
+            <button
+              className="absolute right-6 bottom-24 p-3 rounded-full shadow-lg bg-emerald-700 text-white"
+              aria-label="Latest messages"
+              onClick={bottom}
+            >
+              <ArrowDown size={18} />
+            </button>
+          )}
+          {!menu && (
+            <footer className="shrink-0 bg-white dark:bg-slate-900 border-t border-emerald-800/10 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+              {photo && (
+                <div className="flex gap-2 items-center p-2">
+                  <img
+                    alt="Crop preview"
+                    className="size-14 object-cover rounded-xl"
+                    src={photo.url}
+                  />
+                  <button
+                    disabled={busy}
+                    className={pill}
+                    onClick={() => send(input, false, false, true)}
+                  >
+                    {lang('Upload, scan & save|ಸ್ಕ್ಯಾನ್ ಮಾಡಿ ಉಳಿಸಿ|स्कैन और सेव करें')}
+                  </button>
+                  <button
+                    className={icon}
+                    disabled={busy}
+                    aria-label="Remove image"
+                    onClick={() => attach(null)}
+                  >
+                    <X />
+                  </button>
+                </div>
+              )}
+              <p role="status" className="px-2 text-sm">
+                {warning ||
+                  error ||
+                  (isListening
+                    ? interimTranscript || 'Listening…'
+                    : ready
+                      ? 'Ready to send'
+                      : '')}
+              </p>
+              <div className="flex items-center">
+                {[picker, camera].map((r, i) => (
+                  <input
+                    hidden
+                    key={i}
+                    ref={r}
+                    type="file"
+                    accept="image/jpeg,image/webp,image/png"
+                    capture={i ? 'environment' : undefined}
+                    onChange={pick}
+                  />
+                ))}
+                {member && (
+                  <>
+                    <button
+                      aria-label="Attach photo"
+                      disabled={busy}
+                      className={icon}
+                      onClick={() => picker.current.click()}
+                    >
+                      <ImagePlus size={19} />
+                    </button>
+                    <button
+                      aria-label="Camera"
+                      disabled={busy}
+                      className={icon}
+                      onClick={() => camera.current.click()}
+                    >
+                      <Camera size={19} />
+                    </button>
+                  </>
+                )}
+                <textarea
+                  rows={1}
+                  aria-label="Message"
+                  maxLength={2400}
+                  disabled={busy}
+                  value={input}
+                  onChange={(e) => {
+                    type(e.target.value);
+                    review(false);
+                  }}
+                  placeholder={lang(
+                    'Type or speak…|ಬರೆಯಿರಿ ಅಥವಾ ಮಾತನಾಡಿ|लिखें या बोलें',
+                  )}
+                  className="min-w-0 flex-1 resize-none py-3 px-3 rounded-2xl bg-slate-100 dark:bg-slate-800 leading-6 text-[16px]"
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === 'Enter' &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing
+                    ) {
+                      e.preventDefault();
+                      if (!photo) send(input);
+                    }
+                  }}
+                />
+                {hasSupport && (
+                  <button
+                    className={icon}
+                    disabled={busy}
+                    aria-label="Voice input"
+                    onClick={toggleListening}
+                  >
+                    {isListening ? <Square size={17} /> : <Mic size={19} />}
+                  </button>
+                )}
+                {!photo && (
+                  <button
+                    className={
+                      icon +
+                      ' bg-emerald-700 text-white hover:bg-emerald-800 ml-1'
+                    }
+                    disabled={busy || !input.trim() || isListening}
+                    aria-label="Send"
+                    onClick={() => send(input)}
+                  >
+                    <Send size={18} />
+                  </button>
+                )}
+              </div>
+            </footer>
+          )}
+        </section>
       )}
     </div>
   );
-};
-
-export default ChatbotWidget;
+}
+export default class ChatbotWidget extends Component {
+  state = { error: false };
+  static getDerivedStateFromError() {
+    return { error: true };
+  }
+  render() {
+    return this.state.error ? (
+      <a
+        className="fixed bottom-24 right-4 bg-white p-3 rounded-xl"
+        href="/support"
+      >
+        Support
+      </a>
+    ) : (
+      <Entry />
+    );
+  }
+}
+function Entry() {
+  const { i18n } = useTranslation();
+  const user = useSelector((s) => s.auth.user);
+  const { pathname } = useLocation();
+  const owner = user?.id && !user.is_guest ? user.id : 'guest';
+  const hidden =
+    /^\/(login|register|forgot-password|reset-password|agronomy|admin|deliveries|seller|onboarding|marketplace\/checkout)(\/|$)/.test(
+      pathname,
+    );
+  const preferred =
+    { kn: 'kn-IN', hi: 'hi-IN', te: 'te-IN', ta: 'ta-IN' }[
+      (i18n.language || user?.preferred_language || '').slice(0, 2)
+    ] || 'en-US';
+  return <Widget key={owner} {...{ owner, hidden, preferred }} />;
+}

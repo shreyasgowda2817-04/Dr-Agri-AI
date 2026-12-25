@@ -167,7 +167,7 @@ describe('Chatbot AI & Agronomy Assistant Multi-Turn Integration', () => {
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
 
     await waitFor(() => {
-      expect(screen.getByText(/trouble connecting to my AI brain/i)).toBeTruthy();
+      expect(screen.getByText(/check your connection/i)).toBeTruthy();
       expect(screen.getByRole('button', { name: /Retry/i })).toBeTruthy();
     });
   });

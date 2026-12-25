@@ -653,7 +653,7 @@ class GeminiFallbackService:
         response_mime_type: str = "text/plain",
         feature_name: str = "text_generation",
         request_id: Optional[str] = None,
-        system_instruction: Optional[str] = None
+        system_instruction: Optional[str] = None, stream_callback=None, usage=None
     ) -> Tuple[Any, str]:
         """
         Text generation (chatbot, search navigation, translations).
@@ -675,7 +675,20 @@ class GeminiFallbackService:
             kwargs = {"model": model, "contents": prompt}
             if config:
                 kwargs["config"] = config
-            return client.models.generate_content(**kwargs)
+            if stream_callback:
+                stream_callback("")
+                parts = []
+                for packet in client.models.generate_content_stream(**kwargs):
+                    if packet.text:
+                        parts.append(packet.text)
+                        stream_callback(packet.text)
+                    if usage is not None and getattr(packet, "usage_metadata", None):
+                        usage["tokens"] = packet.usage_metadata.total_token_count or 0
+                return "".join(parts)
+            response = client.models.generate_content(**kwargs)
+            if usage is not None and getattr(response, "usage_metadata", None):
+                usage["tokens"] = response.usage_metadata.total_token_count or 0
+            return response
 
         return self.execute_with_fallback(
             call_fn=call_fn,

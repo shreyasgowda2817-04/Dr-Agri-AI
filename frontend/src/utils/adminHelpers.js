@@ -84,6 +84,7 @@ export const ADMIN_NAV_GROUPS = [
     label: 'Support',
     iconKey: 'support',
     items: [
+      { id: 'assistant', label: 'AI Assistant Management', route: '/admin/assistant', description: 'Review usage, service quality and support knowledge' },
       { id: 'tickets', label: 'Support Tickets', route: '/admin/tickets', description: 'Resolve farmer, expert, and delivery partner support requests' },
       { id: 'reviews', label: 'Reviews & Reports', route: '/admin/reviews', description: 'Moderate reported customer reviews and maintain verified rating integrity' },
       { id: 'feedback', label: 'Feedback', route: '/admin/feedback', description: 'Review real farmer AI scan helpfulness and consultation ratings' },

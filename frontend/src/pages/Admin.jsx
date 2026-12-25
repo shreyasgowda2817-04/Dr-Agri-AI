@@ -1,3 +1,4 @@
+import AssistantManagement from '../components/chat/AssistantManagement';
 import { useState, useEffect, useCallback } from 'react';
 import { useSelector } from 'react-redux';
 import { Navigate, useNavigate, useParams, useLocation } from 'react-router-dom';
@@ -628,7 +629,7 @@ const Admin = ({ defaultTab = 'overview' }) => {
         </div>
       )}
 
-      {/* Active Module Renderer */}
+      {activeTab === 'assistant' && <AssistantManagement />}
       {isOverviewFamily && (
         <AdminOverviewModule
           mode={activeTab}

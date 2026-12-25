@@ -101,7 +101,7 @@ describe('Phase 6-9 End-to-End Frontend Flows', () => {
       </Provider>
     );
 
-    expect(screen.getByText(/Voice transcript captured — review or edit below before sending/i)).toBeTruthy();
+    expect(screen.getByText(/Ready to send/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Detailed' }));
     fireEvent.click(screen.getByTitle('Send message'));
@@ -109,7 +109,7 @@ describe('Phase 6-9 End-to-End Frontend Flows', () => {
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith(
         '/chat/message',
-        expect.objectContaining({ answer_mode: 'detailed', use_farm_context: true })
+        expect.objectContaining({ answer_mode: 'detailed', use_farm_context: false })
       );
       expect(screen.getByText(/ICAR Crop Protection Compendium/i)).toBeTruthy();
       expect(screen.getByText(/\+ Check spray wind speed\?/i)).toBeTruthy();

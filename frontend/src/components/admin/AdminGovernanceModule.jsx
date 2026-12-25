@@ -283,6 +283,7 @@ const AdminGovernanceModule = ({
                 options: [
                   { value: 'all', label: 'All Statuses' },
                   { value: 'OPEN', label: 'Open' },
+                  { value: 'ASSIGNED', label: 'Assigned' },
                   { value: 'IN_PROGRESS', label: 'In Progress' },
                   { value: 'RESOLVED', label: 'Resolved' },
                   { value: 'CLOSED', label: 'Closed' },
@@ -333,6 +334,7 @@ const AdminGovernanceModule = ({
                       className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                     >
                       <option value="OPEN">OPEN</option>
+                      <option value="ASSIGNED">ASSIGNED</option>
                       <option value="IN_PROGRESS">IN_PROGRESS</option>
                       <option value="RESOLVED">RESOLVED</option>
                       <option value="CLOSED">CLOSED</option>

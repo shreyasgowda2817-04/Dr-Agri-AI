@@ -16,6 +16,10 @@ const api = axios.create({
 // Add a request interceptor to attach the JWT access token
 api.interceptors.request.use(
   (config) => {
+    if (config.url === '/chat/message' && config.data?.stream === true) {
+      config.adapter = 'fetch';
+      config.responseType = 'stream';
+    }
     const token = readAuthStorage('token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;

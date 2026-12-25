@@ -102,6 +102,9 @@ async def connect_to_databases():
             unique=True
         )
         await db_instance.db["price_alerts"].create_index([("user_id", 1), ("created_at", -1)])
+        await db_instance.db["assistant_events"].create_index("at", expireAfterSeconds=2592000)
+        await db_instance.db["assistant_requests"].create_index("at", expireAfterSeconds=604800)
+        await db_instance.db["assistant_faq"].create_index("lang")
     except Exception as e:
         print(f"Error creating MongoDB indexes: {e}")
         
