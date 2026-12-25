@@ -321,3 +321,81 @@ def test_bug04_bug05_fr09_delivery_scope_blocker_and_checkout_address_validation
         assert bad_pin.status_code == 400
     finally:
         app.dependency_overrides.clear()
+
+
+def test_my_farm_plot_validation_and_crop_query_filters():
+    client = TestClient(app)
+    db = _MemDB()
+    farmer = _user("far-myfarm", UserRole.FARMER)
+
+    farms_store = []
+    crops_store = [
+        {
+            "id": "c-rice",
+            "user_id": "far-myfarm",
+            "farm_id": "plot-1",
+            "crop_name": "Paddy",
+            "variety": "Pusa Basmati",
+            "crop_stage": "Flowering",
+            "area_acres": 2.0,
+            "is_active": True,
+        },
+        {
+            "id": "c-ragi",
+            "user_id": "far-myfarm",
+            "farm_id": "plot-1",
+            "crop_name": "Ragi",
+            "variety": "GPU-28",
+            "crop_stage": "Vegetative",
+            "area_acres": 1.0,
+            "is_active": True,
+        },
+    ]
+
+    async def insert_farm(doc):
+        farms_store.append(dict(doc))
+        return MagicMock(inserted_id=doc["id"])
+
+    db["farm_plots"].insert_one = AsyncMock(side_effect=insert_farm)
+    db["crops"].find.side_effect = lambda *a, **kw: _cursor(crops_store)
+
+    app.dependency_overrides[get_mongo_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: farmer
+    try:
+        # 1. Non-positive acreage rejected
+        bad_area = client.post("/api/v1/farms", json={"name": "Zero Plot", "area_acres": 0})
+        assert bad_area.status_code == 400
+
+        # 2. Out-of-bounds GPS latitude rejected
+        bad_gps = client.post(
+            "/api/v1/farms",
+            json={"name": "Bad GPS", "area_acres": 2.0, "latitude": 120.5, "longitude": 77.5},
+        )
+        assert bad_gps.status_code == 400
+
+        # 3. Under-3 vertex polygon rejected
+        bad_poly = client.post(
+            "/api/v1/farms",
+            json={"name": "Short Poly", "area_acres": 2.0, "boundary_points": [[12.5, 76.5], [12.6, 76.6]]},
+        )
+        assert bad_poly.status_code == 400
+
+        # 4. Valid plot normalizes status casing cleanly
+        good_plot = client.post(
+            "/api/v1/farms",
+            json={"name": "Mandya Plot", "area_acres": 3.5, "status": "fallow", "latitude": 12.52, "longitude": 76.89},
+        )
+        assert good_plot.status_code == 201
+        assert good_plot.json()["status"] == "Fallow"
+
+        # 5. Crop search (?q=basmati) and stage (?stage=Vegetative) filter without breaking unfiltered GET
+        all_crops = client.get("/api/v1/crops").json()
+        assert len(all_crops) == 2
+
+        by_search = client.get("/api/v1/crops?q=basmati").json()
+        assert [c["id"] for c in by_search] == ["c-rice"]
+
+        by_stage = client.get("/api/v1/crops?stage=Vegetative").json()
+        assert [c["id"] for c in by_stage] == ["c-ragi"]
+    finally:
+        app.dependency_overrides.clear()

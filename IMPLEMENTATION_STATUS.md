@@ -78,6 +78,19 @@ Audit Date: Audited and updated continuously across Phases 01–13
   - Refresh-token rotation `family_id` (`fid`) with 30s concurrency grace window and automatic family-wide revocation + `REFRESH_REPLAY_DETECTED` audit event on out-of-window token reuse.
   - Real `remember_me` lifecycle (`30 days` persistent cookie + `localStorage` vs `12 hours` session-only cookie + `sessionStorage`).
   - Passwordless Email OTP login & verification (`/email-otp/*`, `/verify-email/*`), pure-Python RFC 6238 TOTP 2FA with step-replay guard (`/2fa/setup`, `/2fa/enable`, `/2fa/disable`, `/2fa/backup-codes/regenerate`, `/2fa/email-otp`, `/2fa/verify-login`) + 8 hashed single-use backup codes, OAuth `two_factor_enabled` challenge redirect (`#mfa_token=`), WebAuthn origin validation, `ALLOW_DEMO_AUTH` & production `SECRET_KEY` startup guard, and `GET /api/v1/auth/security-events` timeline.
+
+
+---
+
+## My Farm Workspace & Satellite Farm Plot Maps (25 December 2026)
+
+- **Workspace Consolidation & Mobile UX (`PageTabBar.jsx`, `CropManager.jsx`, `Calendar.jsx`, `Finance.jsx`, `ChatbotWidget.jsx`)**:
+  - Upgraded `PageTabBar.jsx` with responsive 2x2 mobile grid (`tabs.length >= 4`) eliminating `< 640px` tab clipping and custom `ariaLabel` props avoiding duplicate tablist landmarks.
+  - Enhanced `CropManager.jsx` with single `My Farm` `<h1>` hierarchy, real DB KPI summary cards (`Farm Plots`, `Total Land`, `Active Crops`, `Attention Needed`), crop search + stage dropdown filtering, full dark mode surfaces/modals, `YYYY-MM-DD` date input normalization on edit, `role="dialog"` accessibility, and inline `Go to Farm Plots` guidance when zero plots exist.
+  - Demoted embedded `Calendar`, `Finance`, and `FarmManager` headings to `<h2>`, fixed `Finance.jsx` 5-card desktop KPI truncation/wrapping, aligned Daily Tasks KPI/filter pill terminology, and hid the proactive Chatbot greeting popup on mobile (`hidden sm:block`) with a 6s desktop auto-dismiss.
+- **Farm Plots Aerial Satellite & Polygon Tracing (`FarmManager.jsx`, `farms.py`, `i18n.js`)**:
+  - Fixed desktop map height collapse and mobile `0x0` `MapController.flyTo` `Invalid LatLng (NaN, NaN)` crash using visible container gating (`isDesktopViewport || mobileView === 'map'`), size guards, and `ResizeObserver` invalidation.
+  - Added genuine **Satellite** (Esri World Imagery), **Hybrid** (Esri Imagery + Reference Boundaries & Places overlay), and **Map** (OpenStreetMap) layer switcher persisted in `localStorage`, true-color dark mode tile styling (`satellite-tiles`), high-contrast lime polygons on aerial layers, geodesic polygon acreage estimation, canonical English `<option value>` statuses, `z-[1001]` / `isolate z-0` overlay layering, and backend coordinate/acreage/polygon validation + `/crops?q=&stage=` filtering.
 - **Frontend Auth, Storage & Security Center (`authStorage.js`, `passwordPolicy.js`, `api.js`, `authSlice.js`, `App.jsx`, `Login.jsx`, `Register.jsx`, `ResetPassword.jsx`, `Settings.jsx`, `AccountSecurityCards.jsx`)**:
   - Shared `authStorage.js` routes tokens between `localStorage` (`remember_me=true`) and `sessionStorage` (`remember_me=false`) consistently across Redux (`authSlice.js`), Axios refresh interceptor (`api.js`), and multi-tab logout cleanup.
   - Upgraded `Login.jsx` with `Password`, `Email OTP`, and `Mobile OTP` modes, Caps Lock detection, full 2FA verification flow (`Authenticator`, `Backup Code`, `Email Code`), OAuth `#mfa_token` resume, and production-gated `Guest Demo`.

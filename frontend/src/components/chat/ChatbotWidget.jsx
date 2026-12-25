@@ -174,6 +174,7 @@ const ChatbotWidget = () => {
         setMessages((prev) => (prev.length ? prev : [{ text: dict.defaultBot, sender: "bot" }]));
         if (!isDismissed) {
           setTimeout(() => setShowProactiveBubble(true), 2000);
+          setTimeout(() => setShowProactiveBubble(false), 8000);
         }
         return;
       }
@@ -213,6 +214,7 @@ const ChatbotWidget = () => {
         );
         if (!isDismissed) {
           setTimeout(() => setShowProactiveBubble(true), 2000);
+          setTimeout(() => setShowProactiveBubble(false), 8000);
         }
       } catch (error) {
         console.error("Greeting error:", error);
@@ -554,7 +556,7 @@ const ChatbotWidget = () => {
                 initial={{ opacity: 0, y: 20, scale: 0.9 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.9 }}
-                className="mb-2 sm:mb-4 bg-white dark:bg-gray-800 p-3 sm:p-4 rounded-2xl shadow-xl border border-gray-100 dark:border-gray-700 max-w-[260px] sm:max-w-xs relative cursor-pointer text-left"
+                className="hidden sm:block mb-4 bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-xl border border-gray-100 dark:border-gray-700 max-w-xs relative cursor-pointer text-left"
                 onClick={() => {
                   if (sessionStorage.getItem("chat_session_active") !== "true") {
                     setMessages(

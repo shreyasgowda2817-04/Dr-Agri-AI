@@ -318,26 +318,28 @@ const Calendar = ({ farmIdFilter = '', embedded = false, viewMode = 'calendar' }
     );
   }
 
+  const HeadingTag = embedded ? 'h2' : 'h1';
+
   return (
-    <div className={embedded ? 'w-full min-w-0 space-y-5 overflow-hidden' : 'max-w-6xl mx-auto py-4 sm:py-8 px-3 sm:px-6 w-full min-w-0 overflow-hidden'}>
+    <div className={embedded ? 'w-full min-w-0 space-y-5 overflow-hidden' : 'max-w-6xl mx-auto py-4 sm:py-8 pb-24 lg:pb-10 px-3 sm:px-6 w-full min-w-0 overflow-hidden'}>
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white flex items-center gap-2 sm:gap-3">
-            <CalendarDays className="w-7 h-7 sm:w-8 sm:h-8 text-[#096B50] shrink-0" />
+          <HeadingTag className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2 sm:gap-3">
+            <CalendarDays className="w-6 h-6 sm:w-7 sm:h-7 text-[#096B50] dark:text-[#D3F881] shrink-0" />
             {viewMode === 'tasks' ? t('daily_tasks', 'Daily Farm Tasks') : t('ai_crop_calendar')}
-          </h1>
-          <p className="text-sm sm:text-base text-gray-500 mt-1 font-medium">
+          </HeadingTag>
+          <p className="text-sm sm:text-base text-gray-500 dark:text-gray-400 mt-1 font-medium">
             {viewMode === 'tasks'
               ? 'Complete scheduled watering, spraying, fertilization, and field checks per plot.'
               : `${t("predictive_timeline_")} Tasks stay strictly isolated per farm plot & crop.`}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap gap-2 w-full sm:w-auto shrink-0">
           <button
             type="button"
             onClick={openCreateModal}
-            className="flex-1 sm:flex-none justify-center bg-white dark:bg-[#13261F] border border-gray-200 dark:border-[#1E3B2F] text-gray-800 dark:text-white px-4 py-2.5 rounded-xl font-bold flex items-center gap-1.5 hover:border-[#096B50] transition text-sm cursor-pointer"
+            className="flex-1 sm:flex-none justify-center min-h-[44px] whitespace-nowrap bg-white dark:bg-[#13261F] border border-gray-200 dark:border-[#1E3B2F] text-gray-800 dark:text-white px-4 py-2.5 rounded-xl font-bold flex items-center gap-1.5 hover:border-[#096B50] transition text-sm cursor-pointer"
           >
             <Plus size={16} /> {t('add_task_btn', 'Add Task')}
           </button>
@@ -345,7 +347,7 @@ const Calendar = ({ farmIdFilter = '', embedded = false, viewMode = 'calendar' }
             type="button"
             onClick={handlePredict}
             disabled={predicting}
-            className="flex-1 sm:flex-none justify-center bg-[#096B50] text-white px-5 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:bg-[#103D32] transition shadow-md disabled:opacity-70 text-sm cursor-pointer"
+            className="flex-1 sm:flex-none justify-center min-h-[44px] whitespace-nowrap bg-[#096B50] text-white px-5 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:bg-[#103D32] transition shadow-md disabled:opacity-70 text-sm cursor-pointer"
           >
             <Zap size={16} className={predicting ? "animate-pulse" : ""} />
             {predicting ? t('scheduling_btn', 'Scheduling...') : t('ai_weather_shift_btn', 'AI Schedule & Weather Shift')}
@@ -389,8 +391,8 @@ const Calendar = ({ farmIdFilter = '', embedded = false, viewMode = 'calendar' }
         {[
           { id: 'overdue', label: t('overdue_tasks', 'Overdue'), count: overdueCount, cls: 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/20 border-rose-200/70 dark:border-rose-900/40' },
           { id: 'today', label: t('due_today', 'Due Today'), count: dueTodayCount, cls: 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/20 border-amber-200/70 dark:border-amber-900/40' },
-          { id: 'pending', label: t('upcoming_group', 'Upcoming'), count: upcomingCount, cls: 'text-[#096B50] dark:text-[#D3F881] bg-[#F7F9F4] dark:bg-[#13261F] border-gray-200/80 dark:border-[#1E3B2F]' },
-          { id: 'completed', label: t('completed_group', 'Completed'), count: completedCount, cls: 'text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200/70 dark:border-emerald-900/40' },
+          { id: 'pending', label: t('pending_filter', 'Pending'), count: upcomingCount, cls: 'text-[#096B50] dark:text-[#D3F881] bg-[#F7F9F4] dark:bg-[#13261F] border-gray-200/80 dark:border-[#1E3B2F]' },
+          { id: 'completed', label: t('done_filter', 'Completed'), count: completedCount, cls: 'text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200/70 dark:border-emerald-900/40' },
         ].map((card) => (
           <button
             key={card.id}
@@ -455,7 +457,7 @@ const Calendar = ({ farmIdFilter = '', embedded = false, viewMode = 'calendar' }
               <option value="Harvest">{t('task_type_harvest', 'Harvest')}</option>
             </select>
 
-            <div className="flex items-center gap-1.5 text-xs font-bold">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
               {[
                 { id: 'all', label: t('all_filter', 'All') },
                 { id: 'pending', label: t('pending_filter', 'Pending') },
@@ -467,7 +469,7 @@ const Calendar = ({ farmIdFilter = '', embedded = false, viewMode = 'calendar' }
                   key={st.id}
                   type="button"
                   onClick={() => setTaskStatusFilter(st.id)}
-                  className={`px-3 py-1.5 rounded-xl transition cursor-pointer ${
+                  className={`px-3 py-2 min-h-[38px] rounded-xl transition cursor-pointer ${
                     taskStatusFilter === st.id
                       ? 'bg-[#096B50] text-white'
                       : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700'

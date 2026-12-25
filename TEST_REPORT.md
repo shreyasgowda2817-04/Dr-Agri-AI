@@ -135,3 +135,22 @@ Executed strictly **after final source & test edits**:
 - **Targeted Auth Lint (`npx oxlint ...`)**: **0 warnings, 0 errors** across all 15 auth files; full `npm run lint` (`0 errors`, 39 warnings).
 - **Live Browser End-to-End Verification (`http://localhost:5173`, `1440x900` & `390x844`)**:
   - Confirmed Before state occlusion from floating chatbot and dark-green text contrast issues, verified After removal of chatbot on all auth pages, crisp desktop agricultural banner + dark/light contrast, unchecked `Remember Me`, expandable `"More sign-in options"`, clean single-row mobile controls above `"Create Your Farmer Account"` on `390x844`, `Incorrect email or password` alert (zero 500 error) on invalid login probe, and end-to-end live MongoDB `Explore Demo` login into `/dashboard` + clean logout back to `/login`.
+
+
+---
+
+## My Farm Workspace & Satellite Farm Plot Maps (25 December 2026)
+
+Executed strictly **after final source & test edits**:
+
+- **Backend Automated Suite (`cd backend && ./env/bin/python -m pytest -q`)**:
+  - **Result**: **159 passed, 0 failed** (`11.48s`, 4 dependency deprecation warnings).
+  - Covers new `test_my_farm_plot_validation_and_crop_query_filters` (`test_phase2_reliability.py`): non-positive acreage rejection, out-of-range GPS guard, `< 3` vertex polygon guard, canonical `status` normalization, and `/api/v1/crops?q=&stage=` filtering.
+- **Frontend Automated Suite (`cd frontend && npx vitest run --silent`)**:
+  - **Result**: **44 test files passed (44), 217 tests passed (217)**.
+  - Covers aligned `FarmManager.test.jsx` (`2/2`) and new `MyFarmWorkspace.test.jsx` (`5/5`): real KPI aggregation, crop search & stage filtering, `YYYY-MM-DD` edit dates, empty plot shortcut, mobile 2x2 `PageTabBar`, mobile `0x0` `<MapContainer>` crash guard, and persisted **Satellite / Hybrid / Map** switcher.
+- **Lint (`cd frontend && npm run lint`)**: **0 errors** across codebase (`oxlint`).
+- **Production Build & SEO Pre-render (`cd frontend && npm run build && rm -rf ../dist && cp -R dist ../dist`)**:
+  - **Result**: **`✓ built in 588ms`**, `[SEO AUDIT PASSED] Verified 77 pre-rendered pages, sitemap.xml, robots.txt, JSON-LD & 404.html`, synced to `/dist`.
+- **Live Browser E2E Verification (`http://localhost:5173/crops`, `1440x900` & `390x844`)**:
+  - Verified Before issues (`Gps Manager` jargon, blank map height, `z-index` occlusion, mobile `Invalid LatLng` crash caught & resolved) and confirmed After resolution: single `<h1>` (`My Farm`) hierarchy, responsive 2x2 mobile tabs (`0px` overflow), balanced non-truncated Finance KPIs, `role="dialog"` modal accessibility, loaded Esri `World_Imagery` (**Satellite**) / `World_Boundaries_and_Places` (**Hybrid**) / OpenStreetMap (**Map**) tiles preserved cleanly in Light & Dark modes, and `z-[1001]` overlays visibly rendered on top across both Desktop (`1440x900`) and Mobile (`390x844`). Note: on initial scroll `y=0` in `390x844`, the empty Plot List CTA `"Add Your First Plot"` extends partially behind the bottom nav/chat FAB until scrolled ~30px (`pb-24` clearance present).

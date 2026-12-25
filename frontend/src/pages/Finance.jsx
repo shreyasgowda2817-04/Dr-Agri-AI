@@ -535,38 +535,44 @@ const Finance = ({ embedded = false }) => {
       {/* Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-6 gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white tracking-tight">Farm Income &amp; Expenses</h1>
+          {embedded ? (
+            <h2 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white tracking-tight">Farm Income &amp; Expenses</h2>
+          ) : (
+            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white tracking-tight">Farm Income &amp; Expenses</h1>
+          )}
           <p className="text-[#096B50] dark:text-[#D3F881] font-bold mt-1 uppercase tracking-widest text-xs">Plot, Crop &amp; Seasonal P&amp;L</p>
         </div>
-        <div className="flex flex-wrap gap-2 w-full md:w-auto">
+        <div className="flex flex-wrap gap-2 w-full md:w-auto shrink-0">
           <button
             type="button"
             onClick={handleExportCsv}
-            className="text-xs sm:text-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-white px-3.5 py-2.5 rounded-xl font-bold flex items-center gap-1.5 hover:border-[#096B50]"
+            className="text-xs sm:text-sm min-h-[40px] bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-white px-3.5 py-2 rounded-xl font-bold flex items-center gap-1.5 hover:border-[#096B50] cursor-pointer"
           >
             <Download size={15} /> Excel / CSV
           </button>
           <button
             type="button"
             onClick={handleExportFinancialPdf}
-            className="text-xs sm:text-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-white px-3.5 py-2.5 rounded-xl font-bold flex items-center gap-1.5 hover:border-[#096B50]"
+            className="text-xs sm:text-sm min-h-[40px] bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-white px-3.5 py-2 rounded-xl font-bold flex items-center gap-1.5 hover:border-[#096B50] cursor-pointer"
           >
             <FileText size={15} /> Statement PDF
           </button>
           <button
+            type="button"
             onClick={handleGenerateDossier}
             disabled={generatingDossier}
-            className="text-xs sm:text-sm bg-[#096B50]/10 text-[#096B50] dark:text-[#D3F881] px-4 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 hover:bg-[#096B50]/20 transition disabled:opacity-50"
+            className="text-xs sm:text-sm min-h-[40px] bg-[#096B50]/10 text-[#096B50] dark:text-[#D3F881] px-4 py-2 rounded-xl font-bold flex items-center justify-center gap-1.5 hover:bg-[#096B50]/20 transition disabled:opacity-50 cursor-pointer"
             title="Self-reported summary (not an audited financial statement)"
           >
             <FileText size={15} /> Self-Reported Dossier
           </button>
           <button
+            type="button"
             onClick={() => {
               setTxIdempotencyKey(`fin-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
               setShowModal(true);
             }}
-            className="text-xs sm:text-sm bg-[#096B50] text-white px-4 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 hover:bg-[#103D32] transition shadow-md"
+            className="text-xs sm:text-sm min-h-[40px] bg-[#096B50] text-white px-4 py-2 rounded-xl font-bold flex items-center justify-center gap-1.5 hover:bg-[#103D32] transition shadow-md cursor-pointer"
           >
             <Plus size={16} />{t("transaction")}
           </button>
@@ -575,6 +581,7 @@ const Finance = ({ embedded = false }) => {
 
       {/* Internal Tabs */}
       <PageTabBar
+        ariaLabel="Finance views"
         tabs={[
           { id: 'overview', label: 'Overview', icon: IndianRupee },
           { id: 'income', label: 'Income', icon: TrendingUp },
@@ -641,7 +648,7 @@ const Finance = ({ embedded = false }) => {
       </div>
 
       {/* Stats row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 mb-6 sm:mb-8">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4 mb-6 sm:mb-8">
         <StatCard
           icon={<TrendingDown className="w-5 h-5 text-red-500" />}
           title={t("operating_expenses")}
@@ -971,18 +978,25 @@ const Finance = ({ embedded = false }) => {
   );
 };
 
+const STAT_ICON_BG = {
+  red: 'bg-red-50 dark:bg-red-900/20',
+  emerald: 'bg-emerald-50 dark:bg-emerald-900/20',
+  blue: 'bg-blue-50 dark:bg-blue-900/20',
+  purple: 'bg-purple-50 dark:bg-purple-900/20',
+};
+
 const StatCard = ({ icon, title, value, color }) => (
   <motion.div 
-    className="bg-white dark:bg-gray-900 p-6 rounded-3xl shadow-sm border border-gray-100 dark:border-gray-800 flex items-center gap-4"
-    whileHover={{ y: -5 }}
+    className="bg-white dark:bg-[#13261F] p-4 rounded-2xl shadow-sm border border-gray-200/80 dark:border-[#1E3B2F] flex flex-col justify-between gap-2 min-w-0"
+    whileHover={{ y: -3 }}
   >
-    <div className={`p-4 rounded-2xl bg-${color}-50 dark:bg-${color}-900/20`}>
-      {icon}
+    <div className="flex items-center justify-between gap-2 min-w-0">
+      <p className="text-gray-500 dark:text-gray-400 text-[11px] font-bold uppercase tracking-wide leading-tight">{title}</p>
+      <div className={`p-2 rounded-xl shrink-0 ${STAT_ICON_BG[color] || 'bg-gray-100 dark:bg-gray-800'}`}>
+        {icon}
+      </div>
     </div>
-    <div>
-      <p className="text-gray-500 dark:text-gray-400 text-xs font-bold uppercase tracking-widest">{title}</p>
-      <p className="text-2xl font-black text-gray-900 dark:text-white mt-1">{value}</p>
-    </div>
+    <p className="text-base sm:text-lg xl:text-xl font-black text-gray-900 dark:text-white leading-snug">{value}</p>
   </motion.div>
 );
 

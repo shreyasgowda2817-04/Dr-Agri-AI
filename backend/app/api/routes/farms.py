@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from typing import List, Optional
+import math
 from datetime import datetime, timedelta, timezone
 import httpx
 import urllib.parse
@@ -14,6 +15,58 @@ from app.models.mongo_models import MongoFarmPlot, MongoCrop
 router = APIRouter()
 
 # ── Schemas ──────────────────────────────────────────────────────────────────
+
+_VALID_PLOT_STATUSES = {
+    "active": "Active",
+    "fallow": "Fallow",
+    "harvested": "Harvested",
+    "preparing": "Preparing",
+}
+
+
+def _validate_plot_fields(
+    *,
+    name: Optional[str] = None,
+    area_acres: Optional[float] = None,
+    status_value: Optional[str] = None,
+    latitude: Optional[float] = None,
+    longitude: Optional[float] = None,
+    boundary_points: Optional[List[List[float]]] = None,
+    require_core: bool = False,
+):
+    if require_core or name is not None:
+        cleaned_name = (name or "").strip()
+        if not cleaned_name:
+            raise HTTPException(status_code=400, detail="Plot name is required.")
+    if require_core or area_acres is not None:
+        if area_acres is None or not math.isfinite(area_acres) or area_acres <= 0 or area_acres > 50000:
+            raise HTTPException(status_code=400, detail="Plot area must be greater than zero acres.")
+    if latitude is not None and (not math.isfinite(latitude) or latitude < -90 or latitude > 90):
+        raise HTTPException(status_code=400, detail="Latitude must be between -90 and 90 degrees.")
+    if longitude is not None and (not math.isfinite(longitude) or longitude < -180 or longitude > 180):
+        raise HTTPException(status_code=400, detail="Longitude must be between -180 and 180 degrees.")
+    if (latitude is None) != (longitude is None):
+        raise HTTPException(status_code=400, detail="Both latitude and longitude are required together.")
+    if boundary_points is not None:
+        if len(boundary_points) > 0 and len(boundary_points) < 3:
+            raise HTTPException(status_code=400, detail="Boundary polygon requires at least 3 GPS points.")
+        for pt in boundary_points:
+            if (
+                not isinstance(pt, (list, tuple))
+                or len(pt) != 2
+                or not math.isfinite(pt[0])
+                or not math.isfinite(pt[1])
+                or pt[0] < -90
+                or pt[0] > 90
+                or pt[1] < -180
+                or pt[1] > 180
+            ):
+                raise HTTPException(status_code=400, detail="Boundary points contain invalid GPS coordinates.")
+    if status_value is not None:
+        key = status_value.strip().lower()
+        return _VALID_PLOT_STATUSES.get(key, "Active" if not key else status_value.strip())
+    return None
+
 
 class FarmCreate(BaseModel):
     name: str
@@ -29,8 +82,19 @@ class FarmCreate(BaseModel):
     description: Optional[str] = None
     boundary_points: Optional[List[List[float]]] = None
 
-class FarmUpdate(FarmCreate):
-    pass
+class FarmUpdate(BaseModel):
+    name: Optional[str] = None
+    area_acres: Optional[float] = None
+    crop: Optional[str] = None
+    status: Optional[str] = None
+    location_name: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    soil_type: Optional[str] = None
+    water_source: Optional[str] = None
+    irrigation_type: Optional[str] = None
+    description: Optional[str] = None
+    boundary_points: Optional[List[List[float]]] = None
 
 class CropCreate(BaseModel):
     farm_id: str
@@ -111,19 +175,28 @@ async def create_farm(
     db = Depends(get_mongo_db)
 ):
     """Create a new farm for the current user."""
-    farm = MongoFarmPlot(
-        user_id=str(current_user.id),
+    normalized_status = _validate_plot_fields(
         name=data.name,
         area_acres=data.area_acres,
-        crop=data.crop,
-        status=data.status,
-        location_name=data.location_name,
+        status_value=data.status,
+        latitude=data.latitude,
+        longitude=data.longitude,
+        boundary_points=data.boundary_points,
+        require_core=True,
+    )
+    farm = MongoFarmPlot(
+        user_id=str(current_user.id),
+        name=data.name.strip(),
+        area_acres=round(float(data.area_acres), 2),
+        crop=(data.crop or "Mixed").strip() or "Mixed",
+        status=normalized_status or "Active",
+        location_name=data.location_name.strip() if data.location_name else None,
         latitude=data.latitude,
         longitude=data.longitude,
         soil_type=data.soil_type,
         water_source=data.water_source,
         irrigation_type=data.irrigation_type,
-        description=data.description,
+        description=data.description.strip() if data.description else None,
         boundary_points=data.boundary_points,
         created_at=datetime.now(timezone.utc)
     )
@@ -149,6 +222,21 @@ async def update_farm(
         raise HTTPException(status_code=404, detail="Farm not found")
 
     update_data = data.model_dump(exclude_unset=True)
+    normalized_status = _validate_plot_fields(
+        name=update_data.get("name"),
+        area_acres=update_data.get("area_acres"),
+        status_value=update_data.get("status"),
+        latitude=update_data.get("latitude", farm.get("latitude")) if ("latitude" in update_data or "longitude" in update_data) else None,
+        longitude=update_data.get("longitude", farm.get("longitude")) if ("latitude" in update_data or "longitude" in update_data) else None,
+        boundary_points=update_data.get("boundary_points"),
+        require_core=False,
+    )
+    if "name" in update_data and update_data["name"] is not None:
+        update_data["name"] = update_data["name"].strip()
+    if "area_acres" in update_data and update_data["area_acres"] is not None:
+        update_data["area_acres"] = round(float(update_data["area_acres"]), 2)
+    if normalized_status is not None:
+        update_data["status"] = normalized_status
     if update_data:
         await db["farm_plots"].update_one(
             {"id": farm_id},
@@ -325,17 +413,39 @@ def _serialize_crop(c: dict) -> dict:
 @router.get("/crops")
 async def list_crops(
     farm_id: Optional[str] = None,
+    q: Optional[str] = Query(default=None, max_length=80),
+    stage: Optional[str] = Query(default=None, max_length=40),
+    is_active: Optional[bool] = None,
     current_user: UserResponse = Depends(get_current_user),
     db = Depends(get_mongo_db)
 ):
-    """Return all crops for the current user, optionally filtered by farm."""
+    """Return all crops for the current user, optionally filtered by farm, search query, stage, or active state."""
     query = {"user_id": str(current_user.id)}
     if farm_id:
         query["farm_id"] = farm_id
-        
+
     crops_cursor = db["crops"].find(query).sort("created_at", -1)
     crops = await crops_cursor.to_list(length=100)
-    return [_serialize_crop(c) for c in crops]
+    serialized = [_serialize_crop(c) for c in crops]
+
+    if q and q.strip():
+        needle = q.strip().lower()
+        serialized = [
+            c for c in serialized
+            if needle in (c.get("crop_name") or "").lower()
+            or needle in (c.get("variety") or "").lower()
+            or needle in (c.get("notes") or "").lower()
+        ]
+    if stage and stage.strip():
+        s_clean = stage.strip().lower()
+        if s_clean == "overdue":
+            serialized = [c for c in serialized if c.get("is_harvest_overdue")]
+        else:
+            serialized = [c for c in serialized if (c.get("crop_stage") or "").lower() == s_clean]
+    if is_active is not None:
+        serialized = [c for c in serialized if bool(c.get("is_active", True)) is is_active]
+
+    return serialized
 
 
 @router.post("/crops", status_code=status.HTTP_201_CREATED)
