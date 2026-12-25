@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import {
   LayoutDashboard, Users, ShoppingBag, PackageCheck, Truck, Sprout,
   IndianRupee, LifeBuoy, Cpu, Settings, Menu, X, ChevronRight, ChevronDown,
-  Sun, Moon, Globe, LogOut, ShieldCheck, Layers
+  Sun, Moon, Globe, LogOut, Layers
 } from 'lucide-react';
 import { logoutUser, setUser } from '../../store/slices/authSlice';
 import { clearCart } from '../../store/slices/cartSlice';
@@ -161,7 +161,7 @@ const AdminLayout = () => {
           isSidebarOpen ? 'translate-x-0 lg:w-60' : '-translate-x-full lg:translate-x-0 lg:w-[72px]'
         }`}
       >
-        <div className={`h-16 px-4 border-b border-[#E2E8F0] dark:border-slate-800 flex items-center justify-between shrink-0 ${!isSidebarOpen ? 'lg:justify-center' : ''}`}>
+        <div className={`min-h-[56px] sm:min-h-[64px] px-4 py-1.5 border-b border-[#E2E8F0] dark:border-slate-800 flex items-center justify-between shrink-0 ${!isSidebarOpen ? 'lg:justify-center' : ''}`}>
           <Link to={homeRoute} className="flex items-center gap-2.5 min-w-0">
             <LogoIcon size={32} />
             <div className={`${!isSidebarOpen ? 'lg:hidden' : 'block'} min-w-0`}>

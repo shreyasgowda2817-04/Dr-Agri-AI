@@ -8,6 +8,9 @@ import authReducer from '../store/slices/authSlice';
 import cartReducer from '../store/slices/cartSlice';
 import '../i18n';
 
+import Sidebar from '../components/layout/Sidebar';
+import DeliveryLayout from '../components/layout/DeliveryLayout';
+import SellerLayout from '../components/layout/SellerLayout';
 import WorkspaceSwitcher from '../components/layout/WorkspaceSwitcher';
 import {
   AppHeader,
@@ -157,6 +160,59 @@ describe('Global Responsive Layout Primitives & Portal Switching', () => {
       </Provider>
     );
     expect(container.firstChild).toBeNull();
+  });
+
+  it('removes duplicate staff portal clutter from Farmer Sidebar even for ADMIN & SUPER_ADMIN while preserving Admin Panel link', () => {
+    for (const role of ['ADMIN', 'SUPER_ADMIN']) {
+      const store = makeStore({ id: `adm-${role}`, name: 'Root Admin', role });
+      const { container, unmount } = render(
+        <Provider store={store}>
+          <MemoryRouter initialEntries={['/dashboard']}>
+            <Sidebar isOpen={true} setIsOpen={vi.fn()} />
+          </MemoryRouter>
+        </Provider>
+      );
+      const nav = container.querySelector('nav[aria-label="Sidebar Navigation"]');
+      const navHrefs = Array.from(nav.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+      expect(navHrefs).toEqual([
+        '/dashboard',
+        '/scan',
+        '/crops',
+        '/prices',
+        '/agronomy',
+        '/marketplace',
+        '/consult',
+        '/more',
+      ]);
+      // Duplicate staff portals removed from Farmer slidebar (accessible cleanly via WorkspaceSwitcher / MoreHub)
+      expect(navHrefs).not.toContain('/deliveries');
+      expect(navHrefs).not.toContain('/seller');
+      expect(navHrefs).not.toContain('/inventory');
+      expect(navHrefs).not.toContain('/expert-dashboard');
+      expect(container.querySelector('a[href="/admin/overview"]')).toBeTruthy();
+      unmount();
+    }
+
+    // Delivery & Seller sidebars do not duplicate top-bar WorkspaceSwitcher links inside aside footer
+    const adminStore = makeStore({ id: 'adm-dlv', name: 'Root Admin', role: 'SUPER_ADMIN' });
+    const { container: dlvDom, unmount: unmountDlv } = render(
+      <Provider store={adminStore}>
+        <MemoryRouter initialEntries={['/deliveries']}>
+          <DeliveryLayout />
+        </MemoryRouter>
+      </Provider>
+    );
+    expect(dlvDom.querySelectorAll('aside a[href="/admin/overview"]').length).toBe(0);
+    unmountDlv();
+
+    const { container: selDom } = render(
+      <Provider store={adminStore}>
+        <MemoryRouter initialEntries={['/seller']}>
+          <SellerLayout />
+        </MemoryRouter>
+      </Provider>
+    );
+    expect(selDom.querySelectorAll('aside a[href="/dashboard"]').length).toBe(0);
   });
 
   it('removes duplicate hamburger Menu toggle from Agronomy inner toolbar while keeping Chat History accessible', () => {

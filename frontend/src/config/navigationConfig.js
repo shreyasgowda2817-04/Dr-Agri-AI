@@ -12,7 +12,8 @@ import {
   Building2,
   Megaphone,
   Home,
-  ShieldCheck
+  ShieldCheck,
+  Stethoscope
 } from 'lucide-react';
 
 export const ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN'];
@@ -115,15 +116,6 @@ export const NAV_ITEMS = [
     roles: ['FARMER', 'SELLER', 'ADMIN', 'SUPER_ADMIN'],
   },
   {
-    id: 'expert-portal',
-    labelKey: 'expert_portal',
-    defaultLabel: 'Expert Portal',
-    path: '/expert-dashboard',
-    icon: FlaskConical,
-    activePrefixes: ['/expert-dashboard'],
-    roles: ['AGRONOMY_EXPERT', 'ADMIN', 'SUPER_ADMIN'],
-  },
-  {
     id: 'consult',
     labelKey: 'nav_help',
     defaultLabel: 'Help',
@@ -133,13 +125,22 @@ export const NAV_ITEMS = [
     roles: ['FARMER', 'AGRONOMY_EXPERT', 'ADMIN', 'SUPER_ADMIN'],
   },
   {
+    id: 'expert-portal',
+    labelKey: 'expert_portal',
+    defaultLabel: 'Expert Portal',
+    path: '/expert-dashboard',
+    icon: Stethoscope,
+    activePrefixes: ['/expert-dashboard'],
+    roles: ['AGRONOMY_EXPERT'],
+  },
+  {
     id: 'deliveries',
     labelKey: 'deliveries_portal',
     defaultLabel: 'Delivery Portal',
     path: '/deliveries',
     icon: Truck,
     activePrefixes: ['/deliveries'],
-    roles: ['DELIVERY_PARTNER', 'ADMIN', 'SUPER_ADMIN'],
+    roles: ['DELIVERY_PARTNER'],
   },
   {
     id: 'inventory',
@@ -148,7 +149,7 @@ export const NAV_ITEMS = [
     path: '/inventory',
     icon: Package,
     activePrefixes: ['/inventory'],
-    roles: ['WAREHOUSE_MANAGER', 'ADMIN', 'SUPER_ADMIN'],
+    roles: ['WAREHOUSE_MANAGER'],
   },
   {
     id: 'b2b',
@@ -157,7 +158,7 @@ export const NAV_ITEMS = [
     path: '/b2b',
     icon: Building2,
     activePrefixes: ['/b2b'],
-    roles: ['WAREHOUSE_MANAGER', 'ADMIN', 'SUPER_ADMIN'],
+    roles: ['WAREHOUSE_MANAGER'],
   },
   {
     id: 'advertiser',
@@ -166,7 +167,7 @@ export const NAV_ITEMS = [
     path: '/advertiser',
     icon: Megaphone,
     activePrefixes: ['/advertiser'],
-    roles: ['ADVERTISER', 'ADMIN', 'SUPER_ADMIN'],
+    roles: ['ADVERTISER'],
   },
   {
     id: 'seller-portal',
@@ -175,7 +176,7 @@ export const NAV_ITEMS = [
     path: '/seller',
     icon: Store,
     activePrefixes: ['/seller'],
-    roles: ['SELLER', 'NURSERY_MANAGER', 'ADMIN', 'SUPER_ADMIN'],
+    roles: ['SELLER', 'NURSERY_MANAGER'],
   },
   {
     id: 'more',
@@ -287,10 +288,7 @@ export function filterNavItemsByRole(user) {
     return NAV_ITEMS.filter((item) => item.roles.includes('FARMER'));
   }
   const userRole = normalizeUserRole(user.role);
-  return NAV_ITEMS.filter((item) => {
-    if (userRole === 'SUPER_ADMIN') return true;
-    return item.roles.includes(userRole);
-  });
+  return NAV_ITEMS.filter((item) => item.roles.includes(userRole));
 }
 
 export function isPathActive(pathname, item) {

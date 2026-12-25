@@ -96,7 +96,7 @@ const Sidebar = ({ isOpen, setIsOpen }) => {
           </button>
         </div>
 
-        <nav aria-label="Sidebar Navigation" className={`flex-1 overflow-y-auto py-4 sm:py-6 ${isOpen ? 'px-3 sm:px-4' : 'px-2 lg:px-2'} space-y-1`}>
+        <nav aria-label="Sidebar Navigation" className={`flex-1 overflow-y-auto py-3 sm:py-4 ${isOpen ? 'px-3' : 'px-2'} space-y-1`}>
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const label = t(item.labelKey, item.defaultLabel);
@@ -109,15 +109,15 @@ const Sidebar = ({ isOpen, setIsOpen }) => {
                 onClick={handleNavClick}
                 title={!isOpen ? label : ''}
                 aria-current={isActive ? 'page' : undefined}
-                className={`flex items-center space-x-3 py-3 rounded-xl font-medium transition-all duration-200 ${
-                  isOpen ? 'px-3 sm:px-4' : 'px-3 sm:px-4 lg:justify-center lg:px-0'
+                className={`flex items-center space-x-3 py-2.5 min-h-[44px] rounded-xl font-medium transition-all duration-150 ${
+                  isOpen ? 'px-3 sm:px-3.5' : 'px-3 lg:justify-center lg:px-0'
                 } ${
                   isActive
-                    ? 'bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-400 shadow-sm'
-                    : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 hover:text-green-600 dark:hover:text-green-400'
+                    ? 'bg-emerald-50 dark:bg-emerald-900/30 text-[#047857] dark:text-[#D3F881] font-semibold'
+                    : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 hover:text-[#047857] dark:hover:text-[#D3F881]'
                 }`}
               >
-                <div className={`flex-shrink-0 ${isActive ? 'text-green-600 dark:text-green-400' : 'text-gray-400 dark:text-gray-500'}`}>
+                <div className={`flex-shrink-0 ${isActive ? 'text-[#047857] dark:text-[#D3F881]' : 'text-gray-400 dark:text-gray-500'}`}>
                   <Icon size={20} />
                 </div>
                 <span className={`${!isOpen ? 'lg:hidden' : ''} truncate`}>{label}</span>

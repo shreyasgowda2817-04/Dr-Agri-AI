@@ -4,7 +4,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
 import {
   LayoutDashboard, Package, ClipboardList, RotateCcw, IndianRupee, Star,
-  User, Menu, X, Sun, Moon, Globe, LogOut, ArrowRightLeft, ChevronRight, Store
+  User, Menu, X, Sun, Moon, Globe, LogOut, ArrowRightLeft, ChevronRight
 } from 'lucide-react';
 import { logoutUser, setUser } from '../../store/slices/authSlice';
 import { clearCart } from '../../store/slices/cartSlice';
@@ -13,7 +13,7 @@ import { LoadingState } from '../ui/StateFeedback';
 import NotificationDropdown from './NotificationDropdown';
 import { setAppLanguage } from '../../utils/languageUtils';
 import NotificationListener from '../NotificationListener';
-import WorkspaceSwitcher, { getWorkspaceOptionsForUser } from './WorkspaceSwitcher';
+import WorkspaceSwitcher from './WorkspaceSwitcher';
 import { LogoIcon } from '../common/AppLogo';
 
 const SELLER_NAV_ITEMS = [
@@ -114,7 +114,7 @@ const SellerLayout = () => {
           isSidebarOpen ? 'translate-x-0 lg:w-60' : '-translate-x-full lg:translate-x-0 lg:w-[72px]'
         }`}
       >
-        <div className={`h-16 px-4 border-b border-[#E2E8F0] dark:border-slate-800 flex items-center justify-between shrink-0 ${!isSidebarOpen ? 'lg:justify-center' : ''}`}>
+        <div className={`min-h-[56px] sm:min-h-[64px] px-4 py-1.5 border-b border-[#E2E8F0] dark:border-slate-800 flex items-center justify-between shrink-0 ${!isSidebarOpen ? 'lg:justify-center' : ''}`}>
           <Link to="/seller" className="flex items-center gap-2.5 min-w-0">
             <LogoIcon size={32} />
             <div className={`${!isSidebarOpen ? 'lg:hidden' : 'block'} min-w-0`}>
@@ -164,23 +164,6 @@ const SellerLayout = () => {
         </nav>
 
         <div className="p-3 border-t border-[#E2E8F0] dark:border-slate-800 space-y-1 shrink-0">
-          {getWorkspaceOptionsForUser(user, 'seller')
-            .filter((ws) => ws.id !== 'seller')
-            .map((ws) => {
-              const WsIcon = ws.icon;
-              return (
-                <Link
-                  key={ws.id}
-                  to={ws.to}
-                  className={`flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-[#0F172A] dark:text-slate-200 hover:bg-[#047857]/10 hover:text-[#047857] dark:hover:text-emerald-300 transition ${
-                    !isSidebarOpen ? 'lg:justify-center lg:px-2' : ''
-                  }`}
-                >
-                  <WsIcon size={15} className="shrink-0 text-[#047857]" />
-                  <span className={`${!isSidebarOpen ? 'lg:hidden' : 'block'} truncate`}>{ws.label}</span>
-                </Link>
-              );
-            })}
           <Link
             to="/marketplace"
             className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-[#047857] dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition ${
