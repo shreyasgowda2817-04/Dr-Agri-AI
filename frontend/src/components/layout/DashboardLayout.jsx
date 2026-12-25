@@ -15,6 +15,7 @@ import Footer from './Footer';
 import GlobalSearch from './GlobalSearch';
 import NotificationDropdown from './NotificationDropdown';
 import BottomNav from './BottomNav';
+import WorkspaceSwitcher from './WorkspaceSwitcher';
 
 const DashboardLayout = () => {
   const { t } = useTranslation();
@@ -73,6 +74,7 @@ const DashboardLayout = () => {
             <GlobalSearch />
           </div>
           <div className="flex items-center gap-1.5 sm:gap-3 lg:gap-4 shrink-0">
+            <WorkspaceSwitcher currentPortal="farmer" />
             <NotificationDropdown />
 
             {/* Language Selector */}

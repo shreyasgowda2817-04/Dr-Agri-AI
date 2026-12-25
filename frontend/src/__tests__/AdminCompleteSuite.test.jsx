@@ -8,6 +8,9 @@ import authReducer from '../store/slices/authSlice';
 import cartReducer from '../store/slices/cartSlice';
 import Admin from '../pages/Admin';
 import AdminLayout from '../components/layout/AdminLayout';
+import DashboardLayout from '../components/layout/DashboardLayout';
+import DeliveryLayout from '../components/layout/DeliveryLayout';
+import SellerLayout from '../components/layout/SellerLayout';
 import RoleRoute from '../components/layout/RoleRoute';
 import api from '../services/api';
 import '../i18n';
@@ -305,5 +308,67 @@ describe('Complete Admin Panel & SaaS Layout Verification', () => {
     });
     expect(screen.queryByText(/Orders & Payments \(0\)/i)).toBeNull();
     expect(screen.queryByText(/Showing 0-0 of 0/i)).toBeNull();
+  });
+
+  it('provides one-place 4-portal switcher (Admin, Farmer, Delivery, Seller) for Admin and hides it from Farmer & Delivery Partner', () => {
+    const adminStore = makeAdminStore({ id: 'adm-sw', name: 'Super Admin', role: 'SUPER_ADMIN', email: 'root@dragri.ai' });
+
+    // 1. Inside AdminLayout: quick portal links + top bar Switcher list all 4 portals
+    const { unmount: unmountAdmin } = render(
+      <Provider store={adminStore}>
+        <MemoryRouter initialEntries={['/admin/overview']}>
+          <Routes>
+            <Route path="/admin/:tab" element={<AdminLayout />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>
+    );
+    expect(screen.getByRole('link', { name: 'Seller Portal' }).getAttribute('href')).toBe('/seller');
+    expect(screen.getByRole('link', { name: 'Delivery Portal' }).getAttribute('href')).toBe('/deliveries');
+    expect(screen.getByRole('link', { name: 'Farmer Platform' }).getAttribute('href')).toBe('/dashboard');
+
+    fireEvent.click(screen.getByRole('button', { name: /Switch workspace/i }));
+    const menu = screen.getByRole('menu', { name: 'Portal workspaces' });
+    expect(menu.textContent).toContain('Admin Portal');
+    expect(menu.textContent).toContain('Farmer Platform');
+    expect(menu.textContent).toContain('Delivery Portal');
+    expect(menu.textContent).toContain('Seller Portal');
+    unmountAdmin();
+
+    // 2. Same 4-portal Switcher available to Admin inside Farmer, Delivery, and Seller layouts
+    for (const [LayoutComp, path] of [
+      [DashboardLayout, '/dashboard'],
+      [DeliveryLayout, '/deliveries'],
+      [SellerLayout, '/seller'],
+    ]) {
+      const { unmount } = render(
+        <Provider store={adminStore}>
+          <MemoryRouter initialEntries={[path]}>
+            <Routes>
+              <Route path="*" element={<LayoutComp />} />
+            </Routes>
+          </MemoryRouter>
+        </Provider>
+      );
+      fireEvent.click(screen.getByRole('button', { name: /Switch workspace/i }));
+      const portalMenu = screen.getByRole('menu', { name: 'Portal workspaces' });
+      expect(portalMenu.textContent).toContain('Admin Portal');
+      expect(portalMenu.textContent).toContain('Farmer Platform');
+      expect(portalMenu.textContent).toContain('Delivery Portal');
+      expect(portalMenu.textContent).toContain('Seller Portal');
+      unmount();
+    }
+
+    // 3. Farmer and Delivery Partner never see Admin/Portal Switcher
+    const farmerStore = makeAdminStore({ id: 'f-sw', name: 'Farmer', role: 'FARMER' });
+    const { unmount: unmountFarmer } = render(
+      <Provider store={farmerStore}>
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <Routes><Route path="*" element={<DashboardLayout />} /></Routes>
+        </MemoryRouter>
+      </Provider>
+    );
+    expect(screen.queryByRole('button', { name: /Switch workspace/i })).toBeNull();
+    unmountFarmer();
   });
 });

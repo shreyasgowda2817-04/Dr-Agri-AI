@@ -5,17 +5,18 @@ import { useTranslation } from 'react-i18next';
 import {
   LayoutDashboard, Users, ShoppingBag, PackageCheck, Truck, Sprout,
   IndianRupee, LifeBuoy, Cpu, Settings, Menu, X, ChevronRight, ChevronDown,
-  Sun, Moon, Globe, LogOut, ShieldCheck, Layers, ArrowRightLeft
+  Sun, Moon, Globe, LogOut, ShieldCheck, Layers
 } from 'lucide-react';
 import { logoutUser, setUser } from '../../store/slices/authSlice';
 import { clearCart } from '../../store/slices/cartSlice';
 import api from '../../services/api';
 import { ADMIN_MODULES, ADMIN_NAV_GROUPS } from '../../utils/adminHelpers';
 import { LoadingState } from '../ui/StateFeedback';
-import { normalizeUserRole } from '../../config/navigationConfig';
+import { ADMIN_PORTALS, normalizeUserRole } from '../../config/navigationConfig';
 import NotificationDropdown from './NotificationDropdown';
 import { setAppLanguage } from '../../utils/languageUtils';
 import NotificationListener from '../NotificationListener';
+import WorkspaceSwitcher from './WorkspaceSwitcher';
 
 const GROUP_ICONS = {
   users: Users,
@@ -49,7 +50,6 @@ const AdminLayout = () => {
   // Secondary menus collapsed by default on mount per specification
   const [expandedGroups, setExpandedGroups] = useState(() => new Set());
   const [isLangOpen, setIsLangOpen] = useState(false);
-  const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
   const [isDark, setIsDark] = useState(() =>
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
   );
@@ -58,7 +58,6 @@ const AdminLayout = () => {
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
       setIsSidebarOpen(false);
     }
-    setIsWorkspaceOpen(false);
     setIsLangOpen(false);
   }, [location.pathname]);
 
@@ -140,17 +139,7 @@ const AdminLayout = () => {
         .filter((g) => g.id === 'delivery-group')
         .map((g) => ({ ...g, items: g.items.filter((i) => WAREHOUSE_ALLOWED_IDS.has(i.id)) }))
     : ADMIN_NAV_GROUPS;
-  const workspaces = [
-    {
-      label: isWarehouseManager ? 'Warehouse Portal' : 'Admin Portal',
-      to: homeRoute,
-      desc: isWarehouseManager ? 'Order packing & dispatch queue' : 'Platform controls & governance',
-    },
-    ...(['ADMIN', 'SUPER_ADMIN', 'DELIVERY_PARTNER'].includes(normalizedRole)
-      ? [{ label: 'Delivery Portal', to: '/deliveries', desc: 'Route map & shipment fulfillment' }]
-      : []),
-    { label: 'Farmer Platform', to: '/dashboard', desc: 'Crop scans, marketplace & plots' },
-  ];
+  const quickPortals = ADMIN_PORTALS.filter((p) => p.id !== 'admin');
 
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] dark:bg-slate-950 text-[#0F172A] dark:text-slate-100 font-sans overflow-x-hidden w-full max-w-full">
@@ -278,7 +267,32 @@ const AdminLayout = () => {
           })}
         </nav>
 
-        <div className="p-3 border-t border-[#E2E8F0] dark:border-slate-800 space-y-1 shrink-0">
+        <div className="p-3 border-t border-[#E2E8F0] dark:border-slate-800 space-y-1.5 shrink-0">
+          {!isWarehouseManager && (
+            <div className="space-y-1 pb-1.5 border-b border-[#E2E8F0] dark:border-slate-800">
+              {isSidebarOpen && (
+                <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
+                  Switch Portal
+                </p>
+              )}
+              {quickPortals.map((portal) => {
+                const PortalIcon = portal.icon;
+                return (
+                  <Link
+                    key={portal.id}
+                    to={portal.to}
+                    title={portal.label}
+                    className={`flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-[#0F172A] dark:text-slate-200 hover:bg-[#047857]/10 hover:text-[#047857] dark:hover:text-emerald-300 transition ${
+                      !isSidebarOpen ? 'lg:justify-center lg:px-2' : ''
+                    }`}
+                  >
+                    <PortalIcon size={15} className="shrink-0 text-[#047857]" />
+                    <span className={`${!isSidebarOpen ? 'lg:hidden' : 'block'} truncate`}>{portal.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
           <button
             type="button"
             onClick={handleLogout}
@@ -322,37 +336,8 @@ const AdminLayout = () => {
 
           <div className="flex items-center gap-2 shrink-0">
             <NotificationDropdown />
-            {/* Workspace Switcher for Authorized Roles */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setIsWorkspaceOpen((v) => !v)}
-                aria-label="Switch workspace"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-sm font-semibold text-[#0F172A] dark:text-slate-200 hover:border-[#047857] transition cursor-pointer"
-              >
-                <ArrowRightLeft size={15} className="text-[#047857]" />
-                <span className="hidden sm:inline">Workspace</span>
-                <ChevronDown size={14} className="text-[#64748B]" />
-              </button>
-              {isWorkspaceOpen && (
-                <div className="absolute right-0 mt-2 w-64 bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-[#E2E8F0] dark:border-slate-700 py-1.5 z-50">
-                  <div className="px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider text-[#64748B]">
-                    Switch Workspace
-                  </div>
-                  {workspaces.map((ws) => (
-                    <Link
-                      key={ws.to}
-                      to={ws.to}
-                      onClick={() => setIsWorkspaceOpen(false)}
-                      className="block px-3.5 py-2.5 hover:bg-[#F8FAFC] dark:hover:bg-slate-800 transition"
-                    >
-                      <p className="text-sm font-semibold text-[#0F172A] dark:text-white">{ws.label}</p>
-                      <p className="text-xs text-[#64748B] dark:text-slate-400 mt-0.5">{ws.desc}</p>
-                    </Link>
-                  ))}
-                </div>
-              )}
-            </div>
+            {/* One-place Switcher: Admin, Farmer, Delivery, Seller */}
+            <WorkspaceSwitcher currentPortal="admin" />
 
             <button
               type="button"

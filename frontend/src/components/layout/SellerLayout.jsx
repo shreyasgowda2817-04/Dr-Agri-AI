@@ -4,16 +4,16 @@ import { useDispatch, useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
 import {
   LayoutDashboard, Package, ClipboardList, RotateCcw, IndianRupee, Star,
-  User, Menu, X, Sun, Moon, Globe, LogOut, ArrowRightLeft, ChevronDown, ChevronRight, Store
+  User, Menu, X, Sun, Moon, Globe, LogOut, ArrowRightLeft, ChevronRight, Store
 } from 'lucide-react';
 import { logoutUser, setUser } from '../../store/slices/authSlice';
 import { clearCart } from '../../store/slices/cartSlice';
 import api from '../../services/api';
 import { LoadingState } from '../ui/StateFeedback';
-import { normalizeUserRole } from '../../config/navigationConfig';
 import NotificationDropdown from './NotificationDropdown';
 import { setAppLanguage } from '../../utils/languageUtils';
 import NotificationListener from '../NotificationListener';
+import WorkspaceSwitcher from './WorkspaceSwitcher';
 
 const SELLER_NAV_ITEMS = [
   { id: 'overview', label: 'Overview', route: '/seller', icon: LayoutDashboard },
@@ -44,7 +44,6 @@ const SellerLayout = () => {
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
   const [isLangOpen, setIsLangOpen] = useState(false);
-  const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
   const [isDark, setIsDark] = useState(() =>
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
   );
@@ -53,7 +52,6 @@ const SellerLayout = () => {
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
       setIsSidebarOpen(false);
     }
-    setIsWorkspaceOpen(false);
     setIsLangOpen(false);
   }, [location.pathname]);
 
@@ -97,9 +95,6 @@ const SellerLayout = () => {
     dispatch(clearCart());
     navigate('/login', { replace: true });
   };
-
-  const normalizedRole = normalizeUserRole(user?.role);
-  const canSwitchAdmin = normalizedRole === 'ADMIN' || normalizedRole === 'SUPER_ADMIN';
 
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] dark:bg-slate-950 text-[#0F172A] dark:text-slate-100 font-sans overflow-x-hidden w-full max-w-full">
@@ -220,32 +215,7 @@ const SellerLayout = () => {
 
           <div className="flex items-center gap-2 shrink-0">
             <NotificationDropdown />
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setIsWorkspaceOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-sm font-medium text-[#0F172A] dark:text-slate-200 hover:border-[#047857] transition cursor-pointer"
-              >
-                <ArrowRightLeft size={14} className="text-[#047857]" />
-                <span className="hidden sm:inline">Switch App</span>
-                <ChevronDown size={13} className="text-[#64748B]" />
-              </button>
-              {isWorkspaceOpen && (
-                <div className="absolute right-0 mt-2 w-56 bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-[#E2E8F0] dark:border-slate-700 py-1.5 z-50">
-                  <Link to="/marketplace" onClick={() => setIsWorkspaceOpen(false)} className="block px-3 py-2 hover:bg-[#F8FAFC] dark:hover:bg-slate-800 text-sm font-semibold text-[#0F172A] dark:text-white">
-                    Marketplace Catalog
-                  </Link>
-                  <Link to="/dashboard" onClick={() => setIsWorkspaceOpen(false)} className="block px-3 py-2 hover:bg-[#F8FAFC] dark:hover:bg-slate-800 text-sm font-semibold text-[#0F172A] dark:text-white">
-                    Farmer Platform
-                  </Link>
-                  {canSwitchAdmin && (
-                    <Link to="/admin/sellers" onClick={() => setIsWorkspaceOpen(false)} className="block px-3 py-2 hover:bg-[#F8FAFC] dark:hover:bg-slate-800 text-sm font-semibold text-[#047857] dark:text-emerald-300">
-                      Admin Governance
-                    </Link>
-                  )}
-                </div>
-              )}
-            </div>
+            <WorkspaceSwitcher currentPortal="seller" />
 
             <button
               type="button"

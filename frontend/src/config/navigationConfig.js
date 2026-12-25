@@ -12,10 +12,46 @@ import {
   Package,
   Building2,
   Megaphone,
-  Home
+  Home,
+  ShieldCheck
 } from 'lucide-react';
 
 export const ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN'];
+
+export const ADMIN_PORTALS = [
+  {
+    id: 'admin',
+    label: 'Admin Portal',
+    shortLabel: 'Admin',
+    to: '/admin/overview',
+    desc: 'Platform controls & governance',
+    icon: ShieldCheck,
+  },
+  {
+    id: 'farmer',
+    label: 'Farmer Platform',
+    shortLabel: 'Farmer',
+    to: '/dashboard',
+    desc: 'Crop scans, marketplace & plots',
+    icon: Sprout,
+  },
+  {
+    id: 'delivery',
+    label: 'Delivery Portal',
+    shortLabel: 'Delivery',
+    to: '/deliveries',
+    desc: 'Route map & shipment fulfillment',
+    icon: Truck,
+  },
+  {
+    id: 'seller',
+    label: 'Seller Portal',
+    shortLabel: 'Seller',
+    to: '/seller',
+    desc: 'Vendor store, catalog & packing',
+    icon: Store,
+  },
+];
 
 /**
  * Single source of truth for sidebar navigation in its original clean order
