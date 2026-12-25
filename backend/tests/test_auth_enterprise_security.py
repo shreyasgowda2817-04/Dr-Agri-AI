@@ -95,6 +95,11 @@ class _StatefulCollection:
     def __init__(self):
         self.docs = []
 
+    def __bool__(self):
+        raise NotImplementedError(
+            "Collection objects do not implement truth value testing or bool(). Compare with None instead."
+        )
+
     async def find_one(self, flt=None):
         for doc in self.docs:
             if _match(doc, flt or {}):
@@ -152,6 +157,11 @@ class _StatefulCollection:
 class _StatefulDB:
     def __init__(self):
         self.cols = {}
+
+    def __bool__(self):
+        raise NotImplementedError(
+            "Database objects do not implement truth value testing or bool(). Compare with None instead."
+        )
 
     def __getitem__(self, name):
         if name not in self.cols:
@@ -598,3 +608,35 @@ def test_providers_endpoint_admin_mfa_and_guest_isolation(stateful_auth_client):
 
         verified_admin = asyncio.run(get_current_admin(admin_with_mfa))
         assert verified_admin.id == "adm-mfa"
+
+
+def test_legacy_mongo_user_null_fields_serialize_without_500(stateful_auth_client):
+    client, db = stateful_auth_client
+    db["users"].docs.append(
+        {
+            "_id": ObjectId(),
+            "email": "legacy@farm.in",
+            "name": "A",  # short legacy name (<2 chars)
+            "password_hash": get_password_hash("LegacyCrop@2026"),
+            "role": "farmer",
+            "is_onboarded": None,
+            "tier": None,
+            "preferred_language": None,
+            "appearance": None,
+            "created_at": None,
+        }
+    )
+
+    bad = client.post(
+        "/api/v1/auth/login",
+        data={"username": "legacy@farm.in", "password": "WrongPassword!9"},
+    )
+    assert bad.status_code == 401
+
+    ok = client.post(
+        "/api/v1/auth/login",
+        data={"username": "legacy@farm.in", "password": "LegacyCrop@2026"},
+    )
+    assert ok.status_code == 200
+    assert ok.json()["user"]["name"] == "Dr Agri User"
+    assert ok.json()["user"]["role"] == "FARMER"

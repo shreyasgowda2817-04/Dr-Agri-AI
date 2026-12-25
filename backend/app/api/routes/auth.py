@@ -98,7 +98,7 @@ async def _record_security_event(
     details: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Append an immutable security audit event (non-blocking on minimal unit test DB doubles)."""
-    if not db or not user_id:
+    if db is None or not user_id:
         return
     ip, ua = _client_meta(request)
     doc = {
@@ -140,7 +140,35 @@ def _serialize_user_response(user_dict: dict, user_id: str) -> UserResponse:
     normalized["id"] = user_id
     if "_id" in normalized:
         normalized["_id"] = str(normalized["_id"])
+    raw_name = str(normalized.get("name") or "").strip()
+    if len(raw_name) < 2:
+        normalized["name"] = "Dr Agri User"
+    elif len(raw_name) > 50:
+        normalized["name"] = raw_name[:50]
+    for key, default in (
+        ("is_onboarded", False),
+        ("scan_count", 0),
+        ("tier", "basic"),
+        ("preferred_language", "en-US"),
+        ("appearance", "system"),
+        ("is_active", True),
+        ("is_premium", False),
+        ("is_guest", False),
+        ("email_verified", False),
+        ("two_factor_enabled", False),
+        ("token_version", 0),
+    ):
+        if normalized.get(key) is None:
+            normalized[key] = default
+    if normalized.get("created_at") is None:
+        normalized["created_at"] = datetime.now(timezone.utc)
     normalized["backup_codes_remaining"] = len(normalized.get("backup_codes_hashes") or [])
+    role_upper = str(normalized.get("role") or "").upper()
+    normalized["mfa_enrollment_required"] = bool(
+        (getattr(settings, "REQUIRE_ADMIN_2FA", False) or settings.ENVIRONMENT.lower() == "production")
+        and role_upper in {"ADMIN", "SUPER_ADMIN"}
+        and not normalized.get("two_factor_enabled")
+    )
     return UserResponse.model_validate(normalized)
 
 

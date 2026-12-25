@@ -32,12 +32,31 @@ _ROLE_ALIASES = {
 
 
 def _normalize_user_doc(user_dict: dict, fallback_id: str) -> UserResponse:
+    from datetime import datetime, timezone
     cleaned = dict(user_dict)
     if not cleaned.get("id"):
         cleaned["id"] = str(cleaned.get("_id", fallback_id))
+    if "_id" in cleaned:
+        cleaned["_id"] = str(cleaned["_id"])
     role_val = cleaned.get("role")
     if isinstance(role_val, str):
         cleaned["role"] = _ROLE_ALIASES.get(role_val.strip().upper(), role_val)
+    for key, default in (
+        ("is_onboarded", False),
+        ("scan_count", 0),
+        ("tier", "basic"),
+        ("preferred_language", "en-US"),
+        ("appearance", "system"),
+        ("is_active", True),
+        ("is_premium", False),
+        ("is_guest", False),
+        ("email_verified", False),
+        ("two_factor_enabled", False),
+    ):
+        if cleaned.get(key) is None:
+            cleaned[key] = default
+    if cleaned.get("created_at") is None:
+        cleaned["created_at"] = datetime.now(timezone.utc)
     role_upper = str(cleaned.get("role") or "").upper()
     cleaned["backup_codes_remaining"] = len(cleaned.get("backup_codes_hashes") or [])
     cleaned["mfa_enrollment_required"] = bool(
