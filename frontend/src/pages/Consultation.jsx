@@ -1,8 +1,8 @@
 import { useTranslation } from "react-i18next";
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect } from 'react';
 import WebRTCVideoCall from '../components/consultation/WebRTCVideoCall';
 import { motion } from 'framer-motion';
-import { Video, Calendar, Clock, Star, PhoneCall, FileText, ShoppingCart, CheckCircle, Package, ShieldCheck, Globe, X, Bot } from 'lucide-react';
+import { Video, Calendar, Clock, Star, PhoneCall, FileText, ShoppingCart, CheckCircle, Package, ShieldCheck, Globe, X } from 'lucide-react';
 import { useSelector, useDispatch } from 'react-redux';
 import { addItem, openCart } from '../store/slices/cartSlice';
 import api from '../services/api';
@@ -10,11 +10,9 @@ import { toast } from 'react-toastify';
 import useQueryTab from '../hooks/useQueryTab';
 import PageTabBar from '../components/ui/PageTabBar';
 
-const Agronomy = lazy(() => import('./Agronomy'));
-
 const Consultation = () => {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useQueryTab(['experts', 'appointments', 'history', 'ai'], 'experts');
+  const [activeTab, setActiveTab] = useQueryTab(['experts', 'appointments', 'history'], 'experts');
 
   const [activeCall, setActiveCall] = useState(false);
   const [callType, setCallType] = useState('video');
@@ -372,7 +370,6 @@ const Consultation = () => {
           { id: 'experts', label: 'Available Experts', icon: Video, count: experts.length },
           { id: 'appointments', label: 'Appointments', icon: Calendar, count: consultationHistory.appointments?.length || 0 },
           { id: 'history', label: 'Consultation History', icon: Clock, count: consultationHistory.calls?.length || 0 },
-          { id: 'ai', label: 'Ask AI', icon: Bot },
         ]}
         activeTab={activeTab}
         onChange={setActiveTab}
@@ -654,13 +651,6 @@ const Consultation = () => {
             </div>
           )}
         </div>
-      )}
-
-      {/* Ask AI Assistant Tab */}
-      {activeTab === 'ai' && (
-        <Suspense fallback={<div className="py-12 text-center text-sm font-medium text-gray-500">Loading AI Agronomist...</div>}>
-          <Agronomy embedded />
-        </Suspense>
       )}
 
       {/* Schedule Appointment Modal */}

@@ -171,6 +171,7 @@ describe('Session Initialization & Navigation Stability (No Repeated Verifying S
     await clickNavAndAssertNoSessionReset('a[href="/scan"]');
     await clickNavAndAssertNoSessionReset('a[href="/crops"]');
     await clickNavAndAssertNoSessionReset('a[href="/dashboard"]'); // Weather view
+    await clickNavAndAssertNoSessionReset('a[href="/agronomy"]');
     await clickNavAndAssertNoSessionReset('a[href="/marketplace"]');
     await clickNavAndAssertNoSessionReset('a[href="/consult"]');
     // Open Header Account Menu to navigate to Profile / Settings

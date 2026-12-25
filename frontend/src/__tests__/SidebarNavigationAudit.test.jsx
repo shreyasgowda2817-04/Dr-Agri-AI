@@ -119,6 +119,7 @@ describe('Sidebar Consolidation, Role Permissions, Redirects & Parent Internal T
       '/scan',
       '/crops',
       '/prices',
+      '/agronomy',
       '/marketplace',
       '/consult',
       '/more',
@@ -126,7 +127,6 @@ describe('Sidebar Consolidation, Role Permissions, Redirects & Parent Internal T
 
     // Redundant & sub-module top-level entries confirmed consolidated inside parent tabs
     expect(hrefs).not.toContain('/finance');
-    expect(hrefs).not.toContain('/agronomy');
     expect(hrefs).not.toContain('/history');
     expect(hrefs).not.toContain('/farm');
     expect(hrefs).not.toContain('/calendar');

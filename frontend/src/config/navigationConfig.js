@@ -54,11 +54,10 @@ export const ADMIN_PORTALS = [
 
 /**
  * Single source of truth for consolidated Farmer & Staff navigation:
- * - Farmer role strictly sees the 7 primary destinations:
+ * - Farmer sidebar items:
  *   Home (/dashboard), Scan Crop (/scan), My Farm (/crops), Market Prices (/prices),
- *   Shop (/marketplace), Help (/consult), More (/more).
+ *   AI Assistant (/agronomy), Shop (/marketplace), Help (/consult), More (/more).
  * - Farm Finance lives inside My Farm (/crops?tab=finance) and /finance stays live as deep-link.
- * - Ask AI lives inside Help (/consult?tab=ai) and /agronomy stays live as deep-link.
  */
 export const NAV_ITEMS = [
   {
@@ -98,6 +97,15 @@ export const NAV_ITEMS = [
     roles: ['FARMER', 'ADMIN', 'SUPER_ADMIN'],
   },
   {
+    id: 'agronomy',
+    labelKey: 'ai_assistant',
+    defaultLabel: 'AI Assistant',
+    path: '/agronomy',
+    icon: FlaskConical,
+    activePrefixes: ['/agronomy'],
+    roles: ['FARMER', 'ADMIN', 'SUPER_ADMIN'],
+  },
+  {
     id: 'marketplace',
     labelKey: 'nav_shop',
     defaultLabel: 'Shop',
@@ -121,7 +129,7 @@ export const NAV_ITEMS = [
     defaultLabel: 'Help',
     path: '/consult',
     icon: Video,
-    activePrefixes: ['/consult', '/agronomy'],
+    activePrefixes: ['/consult'],
     roles: ['FARMER', 'AGRONOMY_EXPERT', 'ADMIN', 'SUPER_ADMIN'],
   },
   {
