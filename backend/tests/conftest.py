@@ -1,0 +1,43 @@
+"""Pytest session bootstrap ensuring safe, isolated non-production configuration."""
+
+import os
+
+# Override external integration credentials and database targets before app.core.config
+# instantiates Settings(), preventing tests from loading developer .env secrets or hitting
+# production MongoDB, Razorpay, Twilio, Email, Cloudinary, or external AI APIs.
+_ISOLATED_TEST_ENV = {
+    "ENVIRONMENT": "test",
+    "SECRET_KEY": "ci-test-secret-key-at-least-32-chars-long",
+    "MONGODB_URL": "mongodb://127.0.0.1:27999",
+    "DATABASE_NAME": "crop_disease_ci_test",
+    "REDIS_URL": "redis://127.0.0.1:26379",
+    "ALLOW_DEMO_AUTH": "true",
+    "ALLOW_MOCK_PAYMENTS": "false",
+    "DELIVERY_EXPIRE_INTERVAL_SECONDS": "0",
+    "NOTIFICATION_SCHEDULER_INTERVAL_SECONDS": "0",
+    "MARKET_SYNC_INTERVAL_SECONDS": "0",
+    "GEMINI_API_KEY": "",
+    "GOOGLE_API_KEY": "",
+    "DATA_GOV_API_KEY": "",
+    "OPENWEATHERMAP_API_KEY": "",
+    "RAZORPAY_KEY_ID": "",
+    "RAZORPAY_KEY_SECRET": "",
+    "RAZORPAY_WEBHOOK_SECRET": "",
+    "TWILIO_ACCOUNT_SID": "",
+    "TWILIO_AUTH_TOKEN": "",
+    "TWILIO_FROM_NUMBER": "",
+    "SENDGRID_API_KEY": "",
+    "SENDGRID_FROM_EMAIL": "",
+    "EMAIL_USER": "",
+    "EMAIL_PASS": "",
+    "CLOUDINARY_CLOUD_NAME": "",
+    "CLOUDINARY_API_KEY": "",
+    "CLOUDINARY_API_SECRET": "",
+    "VAPID_PUBLIC_KEY": "",
+    "VAPID_PRIVATE_KEY": "",
+    "GOOGLE_CLIENT_ID": "",
+    "GOOGLE_CLIENT_SECRET": "",
+}
+
+for _key, _value in _ISOLATED_TEST_ENV.items():
+    os.environ[_key] = _value

@@ -12,6 +12,18 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    env:
+      PYTHONPATH: ${{ github.workspace }}/backend
+      ENVIRONMENT: test
+      SECRET_KEY: ci-test-secret-key-at-least-32-chars-long
+      MONGODB_URL: mongodb://127.0.0.1:27999
+      DATABASE_NAME: crop_disease_ci_test
+      REDIS_URL: redis://127.0.0.1:26379
+      ALLOW_DEMO_AUTH: 'true'
+      ALLOW_MOCK_PAYMENTS: 'false'
+      DELIVERY_EXPIRE_INTERVAL_SECONDS: '0'
+      NOTIFICATION_SCHEDULER_INTERVAL_SECONDS: '0'
+      MARKET_SYNC_INTERVAL_SECONDS: '0'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,8 +33,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+      - name: Verify pytest test collection
+        run: python -m pytest tests/ --collect-only -q
       - name: Run pytest suite
-        run: pytest tests/ -q
+        run: python -m pytest tests/ -q
 
   frontend-tests-and-build:
     runs-on: ubuntu-latest
