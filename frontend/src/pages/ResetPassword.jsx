@@ -5,6 +5,8 @@ import api from '../services/api';
 import { motion } from 'framer-motion';
 import { Lock, Eye, EyeOff, Loader2, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import SEO from '../seo/SEO.jsx';
+import PasswordPolicyChecklist from '../components/PasswordPolicyChecklist.jsx';
+import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
 
 const ResetPassword = () => {
   const { t } = useTranslation();
@@ -28,30 +30,16 @@ const ResetPassword = () => {
     }
   }, [token]);
 
-  const getPasswordStrength = (pass) => {
-    
-
-    if (pass.length === 0) return 0;
-    let strength = 0;
-    if (pass.length >= 8) strength += 25;
-    if (pass.match(/[A-Z]/)) strength += 25;
-    if (pass.match(/[0-9]/)) strength += 25;
-    if (pass.match(/[^A-Za-z0-9]/)) strength += 25;
-    return strength;
-  };
-
-  const strength = getPasswordStrength(password);
+  const passwordEval = evaluatePasswordPolicy(password);
 
   const handleSubmit = async (e) => {
-    
-
     e.preventDefault();
-    if (password !== confirmPassword) {
-      setError("Passwords do not match.");
+    if (!passwordEval.valid) {
+      setError(passwordEval.errorMessage || "Please choose a stronger password.");
       return;
     }
-    if (strength < 50) {
-      setError("Please choose a stronger password.");
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
       return;
     }
     setError('');
@@ -144,19 +132,7 @@ const ResetPassword = () => {
               </button>
             </div>
             
-            {password && (
-              <div className="mt-3">
-                <div className="flex justify-between items-center mb-1 text-xs font-bold text-gray-500">
-                  <span>{t("password_strength")}</span>
-                  <span className={strength < 50 ? 'text-red-500' : strength < 75 ? 'text-yellow-500' : 'text-green-600'}>
-                    {strength < 50 ? 'Weak' : strength < 75 ? 'Good' : 'Strong'}
-                  </span>
-                </div>
-                <div className="w-full bg-gray-200 rounded-full h-1.5 flex overflow-hidden gap-1">
-                  <div className={`h-1.5 rounded-full transition-all duration-300 ${strength > 0 ? (strength < 50 ? 'bg-red-500 w-1/4' : strength < 75 ? 'bg-yellow-500 w-2/4' : 'bg-green-500 w-full') : 'w-0'}`}></div>
-                </div>
-              </div>
-            )}
+            <PasswordPolicyChecklist password={password} />
           </div>
           
           <div>

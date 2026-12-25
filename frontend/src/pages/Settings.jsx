@@ -43,7 +43,10 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 import { toast } from 'react-toastify';
-import { fetchUser, logoutUser } from '../store/slices/authSlice';
+import { fetchUser, logoutUser, tokenRefreshedFromInterceptor } from '../store/slices/authSlice';
+import PasswordPolicyChecklist from '../components/PasswordPolicyChecklist';
+import AccountSecurityCards from '../components/settings/AccountSecurityCards';
+import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
 
 const LANGUAGES = [
   { value: 'en-US', label: 'English', native: 'English', flag: '🇺🇸' },
@@ -225,6 +228,8 @@ const Settings = () => {
   const [faqOpen, setFaqOpen] = useState(null);
   const [activeSessions, setActiveSessions] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [securityEvents, setSecurityEvents] = useState([]);
+  const [eventsLoading, setEventsLoading] = useState(false);
 
   const fetchActiveSessions = async () => {
     setSessionsLoading(true);
@@ -238,9 +243,22 @@ const Settings = () => {
     }
   };
 
+  const fetchSecurityEvents = async () => {
+    setEventsLoading(true);
+    try {
+      const res = await api.get('/auth/security-events');
+      setSecurityEvents(res.data?.events || []);
+    } catch {
+      setSecurityEvents([]);
+    } finally {
+      setEventsLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (activeSectionId === 'security') {
       fetchActiveSessions();
+      fetchSecurityEvents();
     }
   }, [activeSectionId]);
 
@@ -504,13 +522,22 @@ const Settings = () => {
   const handleSavePassword = async (e) => {
     e.preventDefault();
     if (passwordForm.new_password !== passwordForm.confirm_password) return toast.error("New passwords do not match.");
-    if (passwordForm.new_password.length < 8) return toast.error("New password must be at least 8 characters.");
+    const policy = evaluatePasswordPolicy(passwordForm.new_password, { email: user?.email, name: user?.name });
+    if (!policy.valid) return toast.error(policy.errorMessage || "New password does not meet security requirements.");
     setPasswordSaving(true);
     try {
-      await api.put('/auth/change-password', { old_password: passwordForm.old_password, new_password: passwordForm.new_password });
-      toast.success("Password changed successfully!");
+      const res = await api.put('/auth/change-password', { old_password: passwordForm.old_password, new_password: passwordForm.new_password });
+      if (res.data?.access_token) {
+        dispatch(tokenRefreshedFromInterceptor({
+          token: res.data.access_token,
+          refreshToken: res.data.refresh_token,
+        }));
+      }
+      toast.success("Password changed cleanly and other sessions revoked.");
       setPasswordForm({ old_password: '', new_password: '', confirm_password: '' });
-    } catch (err) { toast.error(err.response?.data?.detail || 'Failed to change password.'); } 
+      fetchActiveSessions();
+      fetchSecurityEvents();
+    } catch (err) { toast.error(err.response?.data?.detail || 'Failed to change password.'); }
     finally { setPasswordSaving(false); }
   };
 
@@ -1019,7 +1046,14 @@ const Settings = () => {
                     <Field label="Current Password" value={passwordForm.old_password} onChange={v => handlePasswordChange('old_password', v)} type="password" />
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                    <Field label="New Password" value={passwordForm.new_password} onChange={v => handlePasswordChange('new_password', v)} type="password" />
+                    <div>
+                      <Field label="New Password" value={passwordForm.new_password} onChange={v => handlePasswordChange('new_password', v)} type="password" />
+                      <PasswordPolicyChecklist
+                        password={passwordForm.new_password}
+                        email={user?.email}
+                        name={user?.name}
+                      />
+                    </div>
                     <Field label="Confirm New Password" value={passwordForm.confirm_password} onChange={v => handlePasswordChange('confirm_password', v)} type="password" />
                   </div>
                   <button type="submit" disabled={passwordSaving || !passwordForm.old_password} className="w-full sm:w-auto mt-2 bg-gray-900 dark:bg-white text-white dark:text-gray-900 px-6 py-3 rounded-xl font-bold hover:bg-gray-800 dark:hover:bg-gray-200 transition shadow-lg disabled:opacity-50 flex items-center justify-center gap-2">
@@ -1027,6 +1061,23 @@ const Settings = () => {
                   </button>
                 </form>
               </div>
+
+              <AccountSecurityCards
+                user={user}
+                securityEvents={securityEvents}
+                eventsLoading={eventsLoading}
+                onRefreshEvents={fetchSecurityEvents}
+                onSessionRotated={(data) => {
+                  if (data?.access_token) {
+                    dispatch(tokenRefreshedFromInterceptor({
+                      token: data.access_token,
+                      refreshToken: data.refresh_token,
+                      user: data.user,
+                    }));
+                  }
+                }}
+                onUserRefresh={() => dispatch(fetchUser())}
+              />
 
               <div className="bg-white dark:bg-gray-800 rounded-2xl p-5 sm:p-7 border border-gray-100 dark:border-gray-700 shadow-sm space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

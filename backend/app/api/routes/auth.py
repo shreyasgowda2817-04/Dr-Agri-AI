@@ -1,5 +1,7 @@
+import asyncio
 import base64
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -23,16 +25,24 @@ from app.core.database import get_mongo_db
 from app.core.rate_limit import limiter
 from app.core.security import (
     ALGORITHM,
+    build_totp_uri,
     create_access_token,
+    create_mfa_challenge_token,
     create_refresh_token,
     create_reset_token,
+    dummy_verify_password,
+    generate_backup_codes,
+    generate_totp_secret,
     get_password_hash,
     hash_token,
+    normalize_backup_code,
+    validate_password_policy,
     verify_password,
+    verify_totp_code,
 )
 from app.models.mongo_models import MongoRefreshToken, MongoUser, UserRole
 from app.models.user import UserCreate, UserResponse
-from app.services.email import send_reset_password_email
+from app.services.email import send_auth_otp_email, send_reset_password_email, send_security_alert_email
 
 if settings.CLOUDINARY_CLOUD_NAME:
     cloudinary.config(
@@ -45,12 +55,62 @@ if settings.CLOUDINARY_CLOUD_NAME:
 router = APIRouter()
 
 
+async def _maybe_await(res: Any) -> Any:
+    if inspect.isawaitable(res):
+        return await res
+    return res
+
+
 def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
     if not dt or not isinstance(dt, datetime):
         return None
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt
+
+
+def _mask_email(email: Optional[str]) -> str:
+    raw = str(email or "").strip()
+    if "@" not in raw:
+        return "***"
+    local, dom = raw.split("@", 1)
+    prefix = local[:2] if len(local) > 2 else local[:1]
+    return f"{prefix}***@{dom}"
+
+
+def _client_meta(request: Optional[Request]) -> tuple[str, str]:
+    if not request:
+        return "Unknown", "Web Browser"
+    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    ip = xff or (request.client.host if request.client else "Unknown")
+    ua = (request.headers.get("user-agent") or "Web Browser")[:200]
+    return ip, ua
+
+
+async def _record_security_event(
+    db,
+    user_id: Optional[str],
+    event_type: str,
+    request: Optional[Request] = None,
+    details: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Append an immutable security audit event (non-blocking on minimal unit test DB doubles)."""
+    if not db or not user_id:
+        return
+    ip, ua = _client_meta(request)
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": str(user_id),
+        "event_type": event_type,
+        "ip_address": ip,
+        "user_agent": ua,
+        "details": details or {},
+        "created_at": datetime.now(timezone.utc),
+    }
+    try:
+        await _maybe_await(db["security_audit_logs"].insert_one(doc))
+    except Exception:
+        pass
 
 
 async def _find_user_by_identifier(db, user_id: str) -> Optional[dict]:
@@ -72,46 +132,72 @@ def _extract_refresh_token(request: Request, payload: Any = None) -> Optional[st
     return token
 
 
-async def _issue_session_tokens(request: Request, response: Response, db, user_dict: dict) -> dict:
-    user_id = str(user_dict.get("id") or user_dict.get("_id"))
-    access_token = create_access_token(subject=user_id)
-    refresh_token = create_refresh_token(subject=user_id)
-
-    refresh_record = MongoRefreshToken(
-        user_id=user_id,
-        token_hash=hash_token(refresh_token),
-        expires_at=datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
-        user_agent=request.headers.get("user-agent"),
-        ip_address=request.client.host if request.client else None,
-    )
-    await db["refresh_tokens"].insert_one(refresh_record.model_dump())
-    set_refresh_cookie(response, refresh_token)
-
+def _serialize_user_response(user_dict: dict, user_id: str) -> UserResponse:
     normalized = dict(user_dict)
     normalized["id"] = user_id
     if "_id" in normalized:
         normalized["_id"] = str(normalized["_id"])
-    user_response = UserResponse.model_validate(normalized)
+    normalized["backup_codes_remaining"] = len(normalized.get("backup_codes_hashes") or [])
+    return UserResponse.model_validate(normalized)
+
+
+async def _issue_session_tokens(
+    request: Request,
+    response: Response,
+    db,
+    user_dict: dict,
+    *,
+    remember_me: bool = True,
+    family_id: Optional[str] = None,
+) -> dict:
+    user_id = str(user_dict.get("id") or user_dict.get("_id"))
+    token_version = int(user_dict.get("token_version") or 0)
+    fam_id = family_id or str(uuid.uuid4())
+    refresh_ttl = (
+        timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+        if remember_me
+        else timedelta(hours=12)
+    )
+    access_token = create_access_token(subject=user_id, token_version=token_version)
+    refresh_token = create_refresh_token(subject=user_id, expires_delta=refresh_ttl, family_id=fam_id)
+
+    ip, ua = _client_meta(request)
+    refresh_record = MongoRefreshToken(
+        user_id=user_id,
+        token_hash=hash_token(refresh_token),
+        family_id=fam_id,
+        remember_me=bool(remember_me),
+        expires_at=datetime.now(timezone.utc) + refresh_ttl,
+        user_agent=ua,
+        ip_address=ip,
+    )
+    await db["refresh_tokens"].insert_one(refresh_record.model_dump())
+    set_refresh_cookie(response, refresh_token, remember_me=bool(remember_me))
+
+    user_response = _serialize_user_response(user_dict, user_id)
     return {
         "access_token": access_token,
         "refresh_token": refresh_token,
         "token_type": "bearer",
+        "remember_me": bool(remember_me),
         "user": user_response,
     }
 
 
-def set_refresh_cookie(response: Response, refresh_token: str):
-    """Set secure HttpOnly cookie for refresh token."""
-    response.set_cookie(
-        key="refresh_token",
-        value=refresh_token,
-        httponly=True,
-        secure=settings.COOKIE_SECURE,
-        samesite=settings.COOKIE_SAMESITE,
-        domain=settings.COOKIE_DOMAIN,
-        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 3600,
-        path="/",
-    )
+def set_refresh_cookie(response: Response, refresh_token: str, *, remember_me: bool = True):
+    """Set secure HttpOnly cookie for refresh token (session-scoped when remember_me is False)."""
+    cookie_kwargs: Dict[str, Any] = {
+        "key": "refresh_token",
+        "value": refresh_token,
+        "httponly": True,
+        "secure": settings.COOKIE_SECURE,
+        "samesite": settings.COOKIE_SAMESITE,
+        "domain": settings.COOKIE_DOMAIN,
+        "path": "/",
+    }
+    if remember_me:
+        cookie_kwargs["max_age"] = settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 3600
+    response.set_cookie(**cookie_kwargs)
 
 
 def clear_refresh_cookie(response: Response):
@@ -125,14 +211,53 @@ def clear_refresh_cookie(response: Response):
     )
 
 
+async def _issue_mfa_challenge(request: Request, db, user_dict: dict, *, remember_me: bool = True) -> Dict[str, Any]:
+    """Creates a tracked short-lived MFA challenge when 2FA is active."""
+    user_id = str(user_dict.get("id") or user_dict.get("_id"))
+    mfa_token = create_mfa_challenge_token(subject=user_id, remember_me=remember_me)
+    decoded = jwt.decode(mfa_token, settings.SECRET_KEY, algorithms=[ALGORITHM])
+    now = datetime.now(timezone.utc)
+    try:
+        await _maybe_await(
+            db["mfa_challenges"].insert_one(
+                {
+                    "jti": decoded["jti"],
+                    "user_id": user_id,
+                    "attempts": 0,
+                    "expires_at": now + timedelta(minutes=5),
+                    "created_at": now,
+                }
+            )
+        )
+    except Exception:
+        pass
+    await _record_security_event(db, user_id, "LOGIN_MFA_CHALLENGED", request)
+    methods = ["totp", "backup_code"]
+    email = str(user_dict.get("email") or "")
+    if email and "@" in email and not email.endswith(".dragri.local"):
+        methods.append("email_otp")
+    return {
+        "requires_2fa": True,
+        "mfa_token": mfa_token,
+        "mfa_methods": methods,
+        "email_hint": _mask_email(email),
+        "remember_me": bool(remember_me),
+    }
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 @limiter.limit("5/minute")
 async def register(request: Request, response: Response, user_in: UserCreate, db=Depends(get_mongo_db)) -> Any:
-    """Register a new farmer account in MongoDB, create persistent session, and return tokens."""
+    """Register a new farmer account with enforced password policy and session tracking."""
     if not user_in.email:
         raise HTTPException(status_code=400, detail="Email is required for email registration.")
 
     normalized_email = user_in.email.strip().lower()
+    try:
+        validate_password_policy(user_in.password, email=normalized_email, name=user_in.name)
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
     existing_user = await db["users"].find_one({"email": normalized_email})
     if existing_user:
         raise HTTPException(
@@ -148,6 +273,8 @@ async def register(request: Request, response: Response, user_in: UserCreate, db
         preferred_language=user_in.preferred_language or "en-US",
         role=UserRole.FARMER,
         password_hash=get_password_hash(user_in.password),
+        email_verified=False,
+        token_version=0,
         created_at=datetime.now(timezone.utc),
     )
 
@@ -168,6 +295,7 @@ async def register(request: Request, response: Response, user_in: UserCreate, db
         )
     except Exception:
         pass
+    await _record_security_event(db, str(new_user.id), "REGISTER_SUCCESS", request)
     session_payload = await _issue_session_tokens(request, response, db, new_user.model_dump())
     user_dump = session_payload["user"].model_dump()
     return {**session_payload, **user_dump}
@@ -180,9 +308,13 @@ class RefreshTokenPayload(BaseModel):
 @router.post("/login")
 @limiter.limit("10/minute")
 async def login(request: Request, response: Response, db=Depends(get_mongo_db)) -> Any:
-    """OAuth2 form-data or JSON compatible token login with secure refresh cookie."""
+    """
+    Production-grade password login with constant-time miss resistance,
+    per-account brute-force lockout, MFA step-up challenge, and remember_me session scope.
+    """
     email = ""
     password = ""
+    remember_me = True
 
     content_type = request.headers.get("content-type", "")
     if "application/json" in content_type:
@@ -190,6 +322,8 @@ async def login(request: Request, response: Response, db=Depends(get_mongo_db)) 
             body = await request.json()
             email = (body.get("email") or body.get("username") or "").strip().lower()
             password = body.get("password") or ""
+            if "remember_me" in body:
+                remember_me = bool(body.get("remember_me"))
         except Exception:
             pass
 
@@ -198,6 +332,8 @@ async def login(request: Request, response: Response, db=Depends(get_mongo_db)) 
             form = await request.form()
             email = (form.get("username") or form.get("email") or "").strip().lower()
             password = form.get("password") or ""
+            if "remember_me" in form:
+                remember_me = str(form.get("remember_me")).lower() not in {"false", "0", "no"}
         except Exception:
             pass
 
@@ -213,18 +349,7 @@ async def login(request: Request, response: Response, db=Depends(get_mongo_db)) 
 
     stored_hash = user_dict.get("password_hash") or user_dict.get("hashed_password") if user_dict else None
     if not user_dict or not stored_hash or stored_hash in ("oauth2_managed", "otp_only", "guest_demo"):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    try:
-        valid_pw = verify_password(password, stored_hash)
-    except Exception:
-        valid_pw = False
-
-    if not valid_pw:
+        dummy_verify_password(password)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -237,7 +362,80 @@ async def login(request: Request, response: Response, db=Depends(get_mongo_db)) 
             detail="Account is deactivated. Contact support for assistance.",
         )
 
-    return await _issue_session_tokens(request, response, db, user_dict)
+    now = datetime.now(timezone.utc)
+    locked_until = _ensure_utc(user_dict.get("locked_until"))
+    if locked_until and locked_until > now:
+        remaining_mins = max(1, int((locked_until - now).total_seconds() // 60) + 1)
+        raise HTTPException(
+            status_code=status.HTTP_423_LOCKED,
+            detail=f"Account temporarily locked due to repeated failed attempts. Try again in {remaining_mins} minute(s) or reset your password.",
+        )
+
+    try:
+        valid_pw = verify_password(password, stored_hash)
+    except Exception:
+        valid_pw = False
+
+    user_id = str(user_dict.get("id") or user_dict.get("_id"))
+    if not valid_pw:
+        current_fails = int(user_dict.get("failed_login_attempts") or 0)
+        next_fails = current_fails + 1
+        max_fails = max(3, int(getattr(settings, "MAX_FAILED_LOGIN_ATTEMPTS", 5)))
+        lock_mins = max(5, int(getattr(settings, "ACCOUNT_LOCKOUT_MINUTES", 15)))
+        update_doc: Dict[str, Any] = {"failed_login_attempts": next_fails}
+        if next_fails >= max_fails:
+            lock_until = now + timedelta(minutes=lock_mins)
+            update_doc = {"failed_login_attempts": 0, "locked_until": lock_until}
+            try:
+                await _maybe_await(db["users"].update_one({"_id": user_dict["_id"]}, {"$set": update_doc}))
+            except Exception:
+                pass
+            await _record_security_event(db, user_id, "LOGIN_LOCKED", request, {"failed_attempts": next_fails})
+            if user_dict.get("email"):
+                asyncio.create_task(
+                    send_security_alert_email(
+                        user_dict["email"],
+                        "Account Temporarily Locked",
+                        f"Your Dr Agri AI account had {next_fails} consecutive failed sign-in attempts and has been locked for {lock_mins} minutes.",
+                    )
+                )
+            raise HTTPException(
+                status_code=status.HTTP_423_LOCKED,
+                detail=f"Too many failed attempts. Account locked for {lock_mins} minutes.",
+            )
+
+        try:
+            await _maybe_await(db["users"].update_one({"_id": user_dict["_id"]}, {"$set": update_doc}))
+        except Exception:
+            pass
+        await _record_security_event(db, user_id, "LOGIN_FAILED", request, {"attempt": next_fails})
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Clear prior failure counters & stamp latest login metadata
+    ip, _ = _client_meta(request)
+    try:
+        await _maybe_await(
+            db["users"].update_one(
+                {"_id": user_dict["_id"]},
+                {"$set": {"failed_login_attempts": 0, "locked_until": None, "last_login_at": now, "last_login_ip": ip}},
+            )
+        )
+    except Exception:
+        pass
+    user_dict["failed_login_attempts"] = 0
+    user_dict["locked_until"] = None
+    user_dict["last_login_at"] = now
+    user_dict["last_login_ip"] = ip
+
+    if user_dict.get("two_factor_enabled") and user_dict.get("totp_secret"):
+        return await _issue_mfa_challenge(request, db, user_dict, remember_me=remember_me)
+
+    await _record_security_event(db, user_id, "LOGIN_SUCCESS", request, {"method": "password"})
+    return await _issue_session_tokens(request, response, db, user_dict, remember_me=remember_me)
 
 
 @router.post("/refresh")
@@ -247,7 +445,10 @@ async def refresh_session(
     payload: Optional[RefreshTokenPayload] = None,
     db=Depends(get_mongo_db),
 ) -> Any:
-    """Restore or refresh authentication session with rotation and 30s concurrency grace window."""
+    """
+    Rotate authentication session with 30s concurrency grace window
+    AND replay-theft detection that revokes the entire session family on reuse.
+    """
     token = _extract_refresh_token(request, payload)
     if not token:
         try:
@@ -295,10 +496,29 @@ async def refresh_session(
         if rotated_at and (now - rotated_at).total_seconds() <= 30:
             in_grace_window = True
         else:
+            # Refresh token replay outside concurrency grace window -> revoke entire token family!
+            fam_id = session_record.get("family_id")
+            revoke_filter = {"family_id": fam_id, "revoked_at": None} if fam_id else {"user_id": user_id, "revoked_at": None}
+            try:
+                await _maybe_await(
+                    db["refresh_tokens"].update_many(
+                        revoke_filter,
+                        {"$set": {"revoked": True, "revoked_at": now}},
+                    )
+                )
+                await _maybe_await(
+                    db["users"].update_one(
+                        {"id": str(user_id)},
+                        {"$inc": {"token_version": 1}},
+                    )
+                )
+            except Exception:
+                pass
+            await _record_security_event(db, str(user_id), "REFRESH_REPLAY_DETECTED", request, {"family_id": fam_id})
             clear_refresh_cookie(response)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Session expired after token rotation. Please log in again.",
+                detail="Session terminated due to suspicious token reuse. Please log in again.",
             )
 
     user_dict = await _find_user_by_identifier(db, user_id)
@@ -310,18 +530,19 @@ async def refresh_session(
         clear_refresh_cookie(response)
         raise HTTPException(status_code=403, detail="Account is deactivated.")
 
-    normalized = dict(user_dict)
-    normalized["id"] = str(normalized.get("id") or normalized.get("_id"))
-    if "_id" in normalized:
-        normalized["_id"] = str(normalized["_id"])
-    user_response = UserResponse.model_validate(normalized)
+    uid = str(user_dict.get("id") or user_dict.get("_id"))
+    user_response = _serialize_user_response(user_dict, uid)
+    rem_me = bool(session_record.get("remember_me", True))
 
     if in_grace_window:
-        # Avoid spinning new refresh rows during concurrent in-flight requests
         return {
-            "access_token": create_access_token(subject=normalized["id"]),
+            "access_token": create_access_token(
+                subject=uid,
+                token_version=int(user_dict.get("token_version") or 0),
+            ),
             "refresh_token": token,
             "token_type": "bearer",
+            "remember_me": rem_me,
             "user": user_response,
         }
 
@@ -330,7 +551,14 @@ async def refresh_session(
         {"$set": {"revoked": True, "rotated_at": now}},
     )
 
-    return await _issue_session_tokens(request, response, db, normalized)
+    return await _issue_session_tokens(
+        request,
+        response,
+        db,
+        user_dict,
+        remember_me=rem_me,
+        family_id=session_record.get("family_id"),
+    )
 
 
 @router.post("/logout")
@@ -417,15 +645,23 @@ async def revoke_session(
 
 @router.post("/logout-all")
 async def logout_all_sessions(
+    request: Request,
     response: Response,
     current_user: UserResponse = Depends(get_current_user),
     db=Depends(get_mongo_db),
 ):
-    """Revoke all active refresh sessions across all devices for this user."""
+    """Revoke all active refresh sessions AND immediately invalidate existing access tokens via token_version."""
+    now = datetime.now(timezone.utc)
+    uid = str(current_user.id)
     await db["refresh_tokens"].update_many(
-        {"user_id": str(current_user.id), "revoked_at": None},
-        {"$set": {"revoked": True, "revoked_at": datetime.now(timezone.utc)}},
+        {"user_id": uid, "revoked_at": None},
+        {"$set": {"revoked": True, "revoked_at": now}},
     )
+    try:
+        await _maybe_await(db["users"].update_one({"id": uid}, {"$inc": {"token_version": 1}}))
+    except Exception:
+        pass
+    await _record_security_event(db, uid, "LOGOUT_ALL_DEVICES", request)
     clear_refresh_cookie(response)
     return {"message": "Logged out from all active devices."}
 
@@ -455,6 +691,7 @@ class OtpVerifyPayload(BaseModel):
     otp: str = Field(..., min_length=4, max_length=8)
     name: Optional[str] = None
     preferred_language: Optional[str] = "en-US"
+    remember_me: bool = True
 
 
 @router.post("/otp/request")
@@ -557,7 +794,485 @@ async def verify_mobile_otp(
     if user_dict.get("is_active") is False:
         raise HTTPException(status_code=403, detail="Account is deactivated.")
 
-    return await _issue_session_tokens(request, response, db, user_dict)
+    if user_dict.get("two_factor_enabled") and user_dict.get("totp_secret"):
+        return await _issue_mfa_challenge(request, db, user_dict, remember_me=payload.remember_me)
+
+    uid = str(user_dict.get("id") or user_dict.get("_id"))
+    await _record_security_event(db, uid, "LOGIN_MOBILE_OTP_SUCCESS", request)
+    return await _issue_session_tokens(request, response, db, user_dict, remember_me=payload.remember_me)
+
+
+# ─── Email OTP Sign-In & Verification + Full 2FA / TOTP Security ────────────
+
+class EmailOtpRequestPayload(BaseModel):
+    email: EmailStr
+    preferred_language: Optional[str] = "en-US"
+
+
+class EmailOtpVerifyPayload(BaseModel):
+    email: EmailStr
+    otp: str = Field(..., min_length=4, max_length=8)
+    name: Optional[str] = None
+    preferred_language: Optional[str] = "en-US"
+    remember_me: bool = True
+
+
+async def _issue_email_otp(
+    db,
+    email: str,
+    purpose: str = "login",
+    purpose_label: str = "Sign-In Verification",
+    ttl_minutes: int = 10,
+) -> Dict[str, Any]:
+    normalized_email = email.strip().lower()
+    otp_code = f"{secrets.randbelow(900000) + 100000}"
+    now = datetime.now(timezone.utc)
+    await db["email_otps"].delete_many({"email": normalized_email, "purpose": purpose})
+    await db["email_otps"].insert_one(
+        {
+            "id": str(uuid.uuid4()),
+            "email": normalized_email,
+            "purpose": purpose,
+            "otp_hash": hash_token(f"{normalized_email}:{purpose}:{otp_code}"),
+            "attempts": 0,
+            "created_at": now,
+            "expires_at": now + timedelta(minutes=ttl_minutes),
+        }
+    )
+    mail_status = await send_auth_otp_email(normalized_email, otp_code, purpose_label, ttl_minutes)
+    mail_sent = bool(mail_status.get("sent")) if isinstance(mail_status, dict) else bool(mail_status)
+    resp: Dict[str, Any] = {
+        "message": "Verification code sent to your email." if mail_sent else "Email verification code generated.",
+        "email": _mask_email(normalized_email),
+        "expires_in_seconds": ttl_minutes * 60,
+        "delivery_mode": "email" if mail_sent else "sandbox_preview",
+    }
+    if not mail_sent and settings.ENVIRONMENT.lower() != "production":
+        resp["dev_otp_preview"] = otp_code
+    return resp
+
+
+async def _verify_email_otp_record(db, email: str, otp: str, purpose: str = "login") -> None:
+    normalized_email = email.strip().lower()
+    record = await db["email_otps"].find_one({"email": normalized_email, "purpose": purpose})
+    now = datetime.now(timezone.utc)
+    if not record:
+        raise HTTPException(status_code=400, detail="Verification code expired or not requested.")
+    exp = _ensure_utc(record.get("expires_at"))
+    if exp and exp <= now:
+        await db["email_otps"].delete_one({"email": normalized_email, "purpose": purpose})
+        raise HTTPException(status_code=400, detail="Verification code expired. Please request a new code.")
+    if int(record.get("attempts") or 0) >= 5:
+        await db["email_otps"].delete_one({"email": normalized_email, "purpose": purpose})
+        raise HTTPException(status_code=429, detail="Too many failed code attempts. Request a new verification code.")
+    expected_hash = hash_token(f"{normalized_email}:{purpose}:{otp.strip()}")
+    if not secrets.compare_digest(expected_hash, str(record.get("otp_hash") or "")):
+        await db["email_otps"].update_one({"email": normalized_email, "purpose": purpose}, {"$inc": {"attempts": 1}})
+        raise HTTPException(status_code=401, detail="Invalid email verification code.")
+    await db["email_otps"].delete_one({"email": normalized_email, "purpose": purpose})
+
+
+@router.post("/email-otp/request")
+@limiter.limit("5/minute")
+async def request_email_otp(
+    request: Request,
+    payload: EmailOtpRequestPayload,
+    db=Depends(get_mongo_db),
+):
+    """Send a single-use 6-digit login code to user's email (SMTP/SendGrid)."""
+    return await _issue_email_otp(db, str(payload.email), purpose="login", purpose_label="Sign-In OTP", ttl_minutes=10)
+
+
+@router.post("/email-otp/verify")
+@limiter.limit("10/minute")
+async def verify_email_otp(
+    request: Request,
+    response: Response,
+    payload: EmailOtpVerifyPayload,
+    db=Depends(get_mongo_db),
+):
+    """Verify email OTP, mark email verified, honor 2FA if active, and create session."""
+    normalized_email = str(payload.email).strip().lower()
+    await _verify_email_otp_record(db, normalized_email, payload.otp, purpose="login")
+
+    now = datetime.now(timezone.utc)
+    user_dict = await db["users"].find_one({"email": normalized_email})
+    if not user_dict:
+        fallback_name = (payload.name or normalized_email.split("@")[0]).strip()[:50] or "Farmer"
+        user_obj = MongoUser(
+            name=fallback_name,
+            email=normalized_email,
+            preferred_language=payload.preferred_language or "en-US",
+            role=UserRole.FARMER,
+            password_hash="otp_only",
+            email_verified=True,
+            created_at=now,
+        )
+        user_dict = user_obj.model_dump()
+        await db["users"].insert_one(user_dict)
+    else:
+        if user_dict.get("is_active") is False:
+            raise HTTPException(status_code=403, detail="Account is deactivated.")
+        try:
+            await _maybe_await(
+                db["users"].update_one(
+                    {"_id": user_dict["_id"]},
+                    {"$set": {"email_verified": True, "failed_login_attempts": 0, "locked_until": None, "last_login_at": now}},
+                )
+            )
+        except Exception:
+            pass
+        user_dict["email_verified"] = True
+        if user_dict.get("two_factor_enabled") and user_dict.get("totp_secret"):
+            return await _issue_mfa_challenge(request, db, user_dict, remember_me=payload.remember_me)
+
+    uid = str(user_dict.get("id") or user_dict.get("_id"))
+    await _record_security_event(db, uid, "LOGIN_EMAIL_OTP_SUCCESS", request)
+    return await _issue_session_tokens(request, response, db, user_dict, remember_me=payload.remember_me)
+
+
+@router.post("/verify-email/request")
+@limiter.limit("5/minute")
+async def request_verify_own_email(
+    request: Request,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Send an email verification code to the currently logged-in user's registered email."""
+    if not current_user.email or current_user.email.endswith(".dragri.local"):
+        raise HTTPException(status_code=400, detail="Add a valid email address in your profile first.")
+    return await _issue_email_otp(db, current_user.email, purpose="email_verify", purpose_label="Confirm Email Address", ttl_minutes=15)
+
+
+class VerifyEmailConfirmPayload(BaseModel):
+    otp: str = Field(..., min_length=4, max_length=8)
+
+
+@router.post("/verify-email/confirm")
+async def confirm_own_email(
+    request: Request,
+    payload: VerifyEmailConfirmPayload,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Confirm ownership of registered email address."""
+    if not current_user.email:
+        raise HTTPException(status_code=400, detail="No email configured.")
+    await _verify_email_otp_record(db, current_user.email, payload.otp, purpose="email_verify")
+    await db["users"].update_one({"id": str(current_user.id)}, {"$set": {"email_verified": True}})
+    await _record_security_event(db, str(current_user.id), "EMAIL_VERIFIED", request)
+    return {"email_verified": True, "message": "Email address verified successfully."}
+
+
+class TwoFactorEnablePayload(BaseModel):
+    code: str = Field(..., min_length=6, max_length=8)
+    current_password: Optional[str] = None
+
+
+class TwoFactorDisablePayload(BaseModel):
+    code: str = Field(..., min_length=4, max_length=16)
+    current_password: Optional[str] = None
+
+
+class TwoFactorVerifyLoginPayload(BaseModel):
+    mfa_token: str
+    code: str = Field(..., min_length=4, max_length=16)
+    method: str = Field(default="totp")
+    remember_me: bool = True
+
+
+class MfaChallengeTokenPayload(BaseModel):
+    mfa_token: str
+
+
+def _verify_user_current_password_if_applicable(user_dict: dict, current_password: Optional[str]) -> None:
+    stored_hash = user_dict.get("password_hash") or ""
+    if stored_hash and stored_hash not in ("oauth2_managed", "otp_only", "guest_demo"):
+        if not current_password or not verify_password(current_password, stored_hash):
+            raise HTTPException(status_code=401, detail="Current password verification failed.")
+
+
+@router.post("/2fa/setup")
+async def setup_two_factor(
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Generate a new Base32 TOTP authenticator secret and otpauth URI without activating yet."""
+    user_dict = await _find_user_by_identifier(db, current_user.id)
+    if not user_dict:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+    secret = generate_totp_secret()
+    await db["users"].update_one({"_id": user_dict["_id"]}, {"$set": {"pending_totp_secret": secret}})
+    account_label = user_dict.get("email") or user_dict.get("phone") or str(current_user.id)
+    return {
+        "secret": secret,
+        "otpauth_uri": build_totp_uri(secret, account_label),
+        "issuer": "Dr Agri AI",
+    }
+
+
+@router.post("/2fa/enable")
+async def enable_two_factor(
+    request: Request,
+    response: Response,
+    payload: TwoFactorEnablePayload,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Confirm authenticator 6-digit code, activate 2FA, rotate token_version, and return single-use backup codes."""
+    user_dict = await _find_user_by_identifier(db, current_user.id)
+    if not user_dict:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+    _verify_user_current_password_if_applicable(user_dict, payload.current_password)
+    pending_secret = user_dict.get("pending_totp_secret")
+    if not pending_secret:
+        raise HTTPException(status_code=400, detail="Start 2FA setup first before enabling.")
+
+    ok, matched_step = verify_totp_code(pending_secret, payload.code)
+    if not ok or matched_step is None:
+        raise HTTPException(status_code=401, detail="Invalid 6-digit authenticator code. Check your clock sync and retry.")
+
+    plain_codes, hashed_codes = generate_backup_codes(8)
+    new_tv = int(user_dict.get("token_version") or 0) + 1
+    await db["users"].update_one(
+        {"_id": user_dict["_id"]},
+        {
+            "$set": {
+                "two_factor_enabled": True,
+                "totp_secret": pending_secret,
+                "pending_totp_secret": None,
+                "last_totp_step": matched_step,
+                "backup_codes_hashes": hashed_codes,
+                "token_version": new_tv,
+            }
+        },
+    )
+    user_dict["two_factor_enabled"] = True
+    user_dict["token_version"] = new_tv
+    user_dict["backup_codes_hashes"] = hashed_codes
+
+    await _record_security_event(db, str(current_user.id), "MFA_ENABLED", request)
+    if user_dict.get("email") and not str(user_dict["email"]).endswith(".dragri.local"):
+        asyncio.create_task(
+            send_security_alert_email(
+                user_dict["email"],
+                "Two-Factor Authentication Enabled",
+                "Authenticator-based 2FA is now active on your Dr Agri AI account. Keep your 8 recovery backup codes stored offline.",
+            )
+        )
+    fresh_session = await _issue_session_tokens(request, response, db, user_dict)
+    return {
+        "enabled": True,
+        "backup_codes": plain_codes,
+        "access_token": fresh_session["access_token"],
+        "refresh_token": fresh_session["refresh_token"],
+        "user": fresh_session["user"],
+    }
+
+
+@router.post("/2fa/disable")
+async def disable_two_factor(
+    request: Request,
+    response: Response,
+    payload: TwoFactorDisablePayload,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Verify current password + TOTP/backup code, disable 2FA, and rotate token_version."""
+    user_dict = await _find_user_by_identifier(db, current_user.id)
+    if not user_dict or not user_dict.get("two_factor_enabled"):
+        raise HTTPException(status_code=400, detail="Two-factor authentication is not currently enabled.")
+
+    _verify_user_current_password_if_applicable(user_dict, payload.current_password)
+    secret = user_dict.get("totp_secret") or ""
+    ok_totp, _ = verify_totp_code(secret, payload.code, last_used_step=user_dict.get("last_totp_step"))
+    backup_hash = hash_token(normalize_backup_code(payload.code))
+    ok_backup = backup_hash in (user_dict.get("backup_codes_hashes") or [])
+    if not (ok_totp or ok_backup):
+        raise HTTPException(status_code=401, detail="Invalid authenticator or backup recovery code.")
+
+    new_tv = int(user_dict.get("token_version") or 0) + 1
+    await db["users"].update_one(
+        {"_id": user_dict["_id"]},
+        {
+            "$set": {
+                "two_factor_enabled": False,
+                "totp_secret": None,
+                "pending_totp_secret": None,
+                "last_totp_step": None,
+                "backup_codes_hashes": [],
+                "token_version": new_tv,
+            }
+        },
+    )
+    user_dict["two_factor_enabled"] = False
+    user_dict["backup_codes_hashes"] = []
+    user_dict["token_version"] = new_tv
+
+    await _record_security_event(db, str(current_user.id), "MFA_DISABLED", request)
+    if user_dict.get("email") and not str(user_dict["email"]).endswith(".dragri.local"):
+        asyncio.create_task(
+            send_security_alert_email(
+                user_dict["email"],
+                "Two-Factor Authentication Disabled",
+                "Two-factor authentication was disabled on your account. If this was not you, reset your password immediately.",
+            )
+        )
+    fresh_session = await _issue_session_tokens(request, response, db, user_dict)
+    return {
+        "enabled": False,
+        "access_token": fresh_session["access_token"],
+        "refresh_token": fresh_session["refresh_token"],
+        "user": fresh_session["user"],
+    }
+
+
+@router.post("/2fa/backup-codes/regenerate")
+async def regenerate_backup_codes(
+    request: Request,
+    payload: TwoFactorEnablePayload,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Invalidate previous recovery codes and issue 8 fresh single-use codes."""
+    user_dict = await _find_user_by_identifier(db, current_user.id)
+    if not user_dict or not user_dict.get("two_factor_enabled"):
+        raise HTTPException(status_code=400, detail="Enable 2FA before regenerating backup codes.")
+
+    _verify_user_current_password_if_applicable(user_dict, payload.current_password)
+    ok_totp, step = verify_totp_code(user_dict.get("totp_secret") or "", payload.code, last_used_step=user_dict.get("last_totp_step"))
+    if not ok_totp:
+        raise HTTPException(status_code=401, detail="Enter a current 6-digit authenticator code to regenerate recovery codes.")
+
+    plain_codes, hashed_codes = generate_backup_codes(8)
+    await db["users"].update_one(
+        {"_id": user_dict["_id"]},
+        {"$set": {"backup_codes_hashes": hashed_codes, "last_totp_step": step}},
+    )
+    await _record_security_event(db, str(current_user.id), "MFA_BACKUP_CODES_REGENERATED", request)
+    return {"backup_codes": plain_codes, "backup_codes_remaining": len(plain_codes)}
+
+
+def _decode_mfa_challenge_jwt(mfa_token: str) -> dict:
+    try:
+        payload = jwt.decode(mfa_token, settings.SECRET_KEY, algorithms=[ALGORITHM])
+        if payload.get("type") != "mfa_challenge" or not payload.get("sub") or not payload.get("jti"):
+            raise HTTPException(status_code=401, detail="Invalid 2FA verification token.")
+        return payload
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="2FA verification session expired. Please sign in again.")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid 2FA verification session.")
+
+
+@router.post("/2fa/email-otp")
+@limiter.limit("5/minute")
+async def send_mfa_email_otp(
+    request: Request,
+    payload: MfaChallengeTokenPayload,
+    db=Depends(get_mongo_db),
+):
+    """Send a fallback 2FA verification code via email while user completes challenge."""
+    decoded = _decode_mfa_challenge_jwt(payload.mfa_token)
+    user_dict = await _find_user_by_identifier(db, decoded["sub"])
+    if not user_dict or not user_dict.get("email"):
+        raise HTTPException(status_code=400, detail="Email 2FA is unavailable for this account.")
+    return await _issue_email_otp(db, user_dict["email"], purpose="mfa_2fa", purpose_label="Two-Factor Sign-In", ttl_minutes=5)
+
+
+@router.post("/2fa/verify-login")
+@limiter.limit("10/minute")
+async def verify_two_factor_login(
+    request: Request,
+    response: Response,
+    payload: TwoFactorVerifyLoginPayload,
+    db=Depends(get_mongo_db),
+):
+    """Verify TOTP / single-use Backup Code / Email 2FA OTP to finish sign-in and mint session tokens."""
+    decoded = _decode_mfa_challenge_jwt(payload.mfa_token)
+    uid = str(decoded["sub"])
+    jti = str(decoded["jti"])
+    remember_me = bool(payload.remember_me if "rm" not in decoded else decoded["rm"])
+
+    challenge_rec = await db["mfa_challenges"].find_one({"jti": jti, "user_id": uid})
+    if challenge_rec and int(challenge_rec.get("attempts") or 0) >= 5:
+        await _maybe_await(db["mfa_challenges"].delete_one({"jti": jti}))
+        raise HTTPException(status_code=429, detail="Too many failed 2FA attempts. Sign in with password again.")
+
+    user_dict = await _find_user_by_identifier(db, uid)
+    if not user_dict or not user_dict.get("two_factor_enabled"):
+        raise HTTPException(status_code=401, detail="Account or 2FA state invalid.")
+    if user_dict.get("is_active") is False:
+        raise HTTPException(status_code=403, detail="Account is deactivated.")
+
+    method = str(payload.method or "totp").strip().lower()
+    verified = False
+    if method == "totp":
+        ok_totp, step = verify_totp_code(
+            user_dict.get("totp_secret") or "",
+            payload.code,
+            last_used_step=user_dict.get("last_totp_step"),
+        )
+        if ok_totp and step is not None:
+            verified = True
+            await db["users"].update_one({"_id": user_dict["_id"]}, {"$set": {"last_totp_step": step}})
+    elif method == "backup_code":
+        b_hash = hash_token(normalize_backup_code(payload.code))
+        if b_hash in (user_dict.get("backup_codes_hashes") or []):
+            verified = True
+            await db["users"].update_one({"_id": user_dict["_id"]}, {"$pull": {"backup_codes_hashes": b_hash}})
+            user_dict["backup_codes_hashes"] = [h for h in (user_dict.get("backup_codes_hashes") or []) if h != b_hash]
+    elif method == "email_otp":
+        if not user_dict.get("email"):
+            raise HTTPException(status_code=400, detail="Account email unavailable.")
+        await _verify_email_otp_record(db, user_dict["email"], payload.code, purpose="mfa_2fa")
+        verified = True
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported 2FA verification method.")
+
+    if not verified:
+        try:
+            await _maybe_await(db["mfa_challenges"].update_one({"jti": jti}, {"$inc": {"attempts": 1}}))
+        except Exception:
+            pass
+        await _record_security_event(db, uid, "LOGIN_2FA_FAILED", request, {"method": method})
+        raise HTTPException(status_code=401, detail="Invalid two-factor verification code.")
+
+    try:
+        await _maybe_await(db["mfa_challenges"].delete_one({"jti": jti}))
+    except Exception:
+        pass
+    await _record_security_event(db, uid, "LOGIN_2FA_SUCCESS", request, {"method": method})
+    return await _issue_session_tokens(request, response, db, user_dict, remember_me=remember_me)
+
+
+@router.get("/security-events")
+async def list_security_events(
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Returns the user's recent authentication & session security audit timeline."""
+    uid = str(current_user.id)
+    cursor = db["security_audit_logs"].find({"user_id": uid}).sort("created_at", -1)
+    rows = await cursor.to_list(length=30)
+    events = []
+    for row in rows:
+        ts = _ensure_utc(row.get("created_at"))
+        events.append(
+            {
+                "id": str(row.get("id") or row.get("_id")),
+                "event_type": row.get("event_type"),
+                "ip_address": row.get("ip_address") or "Unknown",
+                "user_agent": row.get("user_agent") or "Web Browser",
+                "details": row.get("details") or {},
+                "created_at": ts.isoformat() if ts else None,
+            }
+        )
+    return {"events": events}
 
 
 # ─── Guest Demonstration Session (Section 03.06) ──────────────────────────────
@@ -565,7 +1280,9 @@ async def verify_mobile_otp(
 @router.post("/guest-demo")
 @limiter.limit("10/minute")
 async def start_guest_demo(request: Request, response: Response, db=Depends(get_mongo_db)):
-    """Provision an isolated demo farmer session so users can preview scans and dashboard flows."""
+    """Provision an isolated demo farmer session when enabled (disabled in production unless explicitly allowed)."""
+    if settings.ENVIRONMENT.lower() == "production" and not settings.ALLOW_DEMO_AUTH:
+        raise HTTPException(status_code=403, detail="Guest demonstration login is disabled in production.")
     demo_email = "demo_farmer@dragri.ai"
     user_dict = await db["users"].find_one({"email": demo_email})
     if not user_dict:
@@ -586,6 +1303,8 @@ async def start_guest_demo(request: Request, response: Response, db=Depends(get_
         user_dict = demo_user.model_dump()
         await db["users"].insert_one(user_dict)
 
+    uid = str(user_dict.get("id") or user_dict.get("_id"))
+    await _record_security_event(db, uid, "LOGIN_PASSKEY_SUCCESS", request, {"credential_id": payload.credential_id[:24]})
     return await _issue_session_tokens(request, response, db, user_dict)
 
 
@@ -612,6 +1331,30 @@ class PasskeyLoginVerifyPayload(BaseModel):
 def _b64url_decode(data: str) -> bytes:
     padding = "=" * ((4 - len(data) % 4) % 4)
     return base64.urlsafe_b64decode(data + padding)
+
+
+def _validate_webauthn_origin(client_data: dict) -> None:
+    """Verify WebAuthn clientDataJSON origin belongs to an approved Dr Agri AI origin."""
+    origin = (client_data.get("origin") or "").strip().rstrip("/")
+    if not origin:
+        raise HTTPException(status_code=400, detail="Missing WebAuthn origin in clientDataJSON.")
+
+    allowed = {
+        settings.RP_ORIGIN.strip().rstrip("/"),
+        settings.FRONTEND_URL.strip().rstrip("/"),
+        f"https://{settings.RP_ID}".strip().rstrip("/"),
+        f"http://{settings.RP_ID}:5173",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:3000",
+    }
+    for item in (settings.ALLOWED_FRONTEND_ORIGINS or "").split(","):
+        cleaned = item.strip().rstrip("/")
+        if cleaned:
+            allowed.add(cleaned)
+
+    if origin not in allowed:
+        raise HTTPException(status_code=400, detail="Untrusted WebAuthn origin.")
 
 
 @router.post("/passkey/register/options")
@@ -653,6 +1396,10 @@ async def passkey_register_verify(
         client_data = json.loads(_b64url_decode(payload.client_data_json_b64).decode("utf-8"))
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid clientDataJSON.")
+
+    if client_data.get("type") != "webauthn.create":
+        raise HTTPException(status_code=400, detail="Invalid WebAuthn registration type.")
+    _validate_webauthn_origin(client_data)
 
     challenge = client_data.get("challenge")
     ch_doc = await db["webauthn_challenges"].find_one_and_delete(
@@ -730,6 +1477,7 @@ async def passkey_login_verify(
 
     if client_data.get("type") != "webauthn.get":
         raise HTTPException(status_code=400, detail="Invalid WebAuthn assertion type.")
+    _validate_webauthn_origin(client_data)
 
     ch_doc = await db["webauthn_challenges"].find_one_and_delete(
         {"challenge": client_data.get("challenge"), "purpose": "login"}
@@ -758,6 +1506,8 @@ async def passkey_login_verify(
     except Exception:
         raise HTTPException(status_code=401, detail="Passkey signature verification failed.")
 
+    uid = str(user_dict.get("id") or user_dict.get("_id"))
+    await _record_security_event(db, uid, "LOGIN_PASSKEY_SUCCESS", request, {"credential_id": payload.credential_id[:24]})
     return await _issue_session_tokens(request, response, db, user_dict)
 
 
@@ -886,11 +1636,13 @@ class ChangePasswordRequest(BaseModel):
 
 @router.put("/change-password")
 async def change_password(
+    request: Request,
+    response: Response,
     data: ChangePasswordRequest,
     current_user: UserResponse = Depends(get_current_user),
     db=Depends(get_mongo_db),
 ):
-    """Securely change user password."""
+    """Securely change password, enforce policy, and immediately invalidate other sessions via token_version."""
     user_dict = await _find_user_by_identifier(db, current_user.id)
     if not user_dict:
         raise HTTPException(status_code=404, detail="User not found.")
@@ -902,12 +1654,51 @@ async def change_password(
     if not verify_password(data.old_password, stored_hash):
         raise HTTPException(status_code=400, detail="Incorrect old password.")
 
-    if len(data.new_password) < 8:
-        raise HTTPException(status_code=400, detail="New password must be at least 8 characters.")
+    if data.new_password == data.old_password:
+        raise HTTPException(status_code=400, detail="New password must be different from your current password.")
 
+    try:
+        validate_password_policy(
+            data.new_password,
+            email=user_dict.get("email"),
+            name=user_dict.get("name"),
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+    now = datetime.now(timezone.utc)
     new_hash = get_password_hash(data.new_password)
-    await db["users"].update_one({"_id": user_dict["_id"]}, {"$set": {"password_hash": new_hash}})
-    return {"message": "Password changed successfully"}
+    new_tv = int(user_dict.get("token_version") or 0) + 1
+    await db["users"].update_one(
+        {"_id": user_dict["_id"]},
+        {"$set": {"password_hash": new_hash, "token_version": new_tv, "password_updated_at": now}},
+    )
+    user_dict["password_hash"] = new_hash
+    user_dict["token_version"] = new_tv
+    try:
+        await _maybe_await(
+            db["refresh_tokens"].update_many(
+                {"user_id": str(current_user.id), "revoked_at": None},
+                {"$set": {"revoked": True, "revoked_at": now}},
+            )
+        )
+    except Exception:
+        pass
+    await _record_security_event(db, str(current_user.id), "PASSWORD_CHANGED", request)
+    if user_dict.get("email") and not str(user_dict["email"]).endswith(".dragri.local"):
+        asyncio.create_task(
+            send_security_alert_email(
+                user_dict["email"],
+                "Password Changed",
+                "Your Dr Agri AI password was updated and all other logged-in sessions were terminated.",
+            )
+        )
+    fresh = await _issue_session_tokens(request, response, db, user_dict)
+    return {
+        "message": "Password changed successfully",
+        "access_token": fresh["access_token"],
+        "refresh_token": fresh["refresh_token"],
+    }
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -967,8 +1758,10 @@ async def reset_password(data: ResetPasswordRequest, db=Depends(get_mongo_db)):
     except jwt.PyJWTError:
         raise HTTPException(status_code=400, detail="Invalid reset link.")
 
-    if len(data.new_password) < 8:
-        raise HTTPException(status_code=400, detail="New password must be at least 8 characters.")
+    try:
+        validate_password_policy(data.new_password)
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
 
     token_record = await db["password_reset_tokens"].find_one_and_update(
         {"jti": jti, "user_id": user_id, "used": False},
@@ -981,13 +1774,21 @@ async def reset_password(data: ResetPasswordRequest, db=Depends(get_mongo_db)):
     if not user_dict:
         raise HTTPException(status_code=404, detail="User not found.")
 
+    now = datetime.now(timezone.utc)
     new_hash = get_password_hash(data.new_password)
-    await db["users"].update_one({"_id": user_dict["_id"]}, {"$set": {"password_hash": new_hash}})
+    await db["users"].update_one(
+        {"_id": user_dict["_id"]},
+        {
+            "$set": {"password_hash": new_hash, "failed_login_attempts": 0, "locked_until": None, "password_updated_at": now},
+            "$inc": {"token_version": 1},
+        },
+    )
     # Revoke all existing refresh sessions on password reset
     await db["refresh_tokens"].update_many(
         {"user_id": str(user_id), "revoked_at": None},
-        {"$set": {"revoked": True, "revoked_at": datetime.now(timezone.utc)}},
+        {"$set": {"revoked": True, "revoked_at": now}},
     )
+    await _record_security_event(db, str(user_id), "PASSWORD_RESET", details={"method": "email_reset_token"})
 
     return {"message": "Password reset successfully. You can now log in."}
 

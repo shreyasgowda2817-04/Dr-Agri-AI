@@ -72,3 +72,14 @@
 4. **`BILL-01` (Lifetime Cancel Auto-Renewal & Runtime Array Crash)**: `Settings.jsx` showed `"Cancel Auto-Renewal"` on Lifetime Pro plans (`!sub?.end_date`), mixed physical marketplace orders into Subscription Billing History, and crashed (`subHistory.map is not a function`) when API returned `{ history: [] }`. Restricted cancellation button to active recurring auto-renew plans, separated shop orders link, and normalized response arrays safely.
 5. **`FARM-01` & `FIN-01` (IST Task Boundaries & Float Math)**: Unified `calendar.py` & `notification_service.py` on `Asia/Kolkata` midnights, resolved superseded `"Due Today"` alerts when overdue, converted `finance.py` aggregation to integer paise math, replaced synthetic `profitData` curve with `monthly_breakdown`, and added duplicate review endpoints (`GET /finance/duplicates`, `POST /finance/duplicates/resolve`).
 6. **`UX-01`–`UX-06` & `OPS-01`/`OPS-04` (Navigation Bloat, Unscoped Orders & Refund Cap)**: Simplified farmer nav to 7 destinations with unified Account Menu, removed marketing footer inside authenticated layout, made Marketplace Compare opt-in, isolated Buy Now checkout, added Admin order scope filter (`Physical Dispatch` vs `Subscriptions`), and blocked duplicate/over-refunds.
+
+
+---
+
+## Authentication Security Gaps Resolved (25 December 2026)
+
+1. **`Remember Me` Was Email-Prefill Only**: Previously `Login.jsx` stored `rememberedEmail` while issuing full 30-day cookies and `localStorage` tokens unconditionally. Fixed end-to-end (`remember_me` controls 30d persistent vs 12h session-cookie lifetime on backend and `localStorage` vs `sessionStorage` via `authStorage.js` on frontend).
+2. **Active Access Tokens Remained Valid After Password Change / Logout-All**: JWTs up to 30m survived password resets and `/logout-all`. Added monotonic `token_version` (`tv`) claim verified on every authenticated API request and bumped on credential/MFA/replay events.
+3. **Weak Passwords & Account Enumeration Timing Miss**: `auth.py`, `Register.jsx`, and `ResetPassword.jsx` accepted weak predictable passwords (`12345678`, `password123`) and skipped constant-cost timing equalization on missing emails. Fixed with `dummy_verify_password`, brute-force `423` lockout, and shared NIST/OWASP `validate_password_policy` / `evaluatePasswordPolicy`.
+4. **No TOTP 2FA / Backup Codes / Refresh Replay Family Revocation**: Added RFC 6238 TOTP setup + 8 single-use hashed backup codes + Email OTP login & verification + refresh `family_id` replay revocation + `_validate_webauthn_origin` + `GET /auth/security-events` audit timeline.
+5. **Email OTP Boolean Mock Attribute Error Caught in Testing**: `_issue_email_otp` in `auth.py` assumed `mail_status` was always a `dict` (`mail_status.get("sent")`); hardened to inspect `isinstance(mail_status, dict)` safely.

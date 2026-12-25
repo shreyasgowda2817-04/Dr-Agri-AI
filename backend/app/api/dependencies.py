@@ -32,12 +32,14 @@ _ROLE_ALIASES = {
 
 
 def _normalize_user_doc(user_dict: dict, fallback_id: str) -> UserResponse:
-    if not user_dict.get("id"):
-        user_dict["id"] = str(user_dict.get("_id", fallback_id))
-    role_val = user_dict.get("role")
+    cleaned = dict(user_dict)
+    if not cleaned.get("id"):
+        cleaned["id"] = str(cleaned.get("_id", fallback_id))
+    role_val = cleaned.get("role")
     if isinstance(role_val, str):
-        user_dict["role"] = _ROLE_ALIASES.get(role_val.strip().upper(), role_val)
-    return UserResponse.model_validate(user_dict)
+        cleaned["role"] = _ROLE_ALIASES.get(role_val.strip().upper(), role_val)
+    cleaned["backup_codes_remaining"] = len(cleaned.get("backup_codes_hashes") or [])
+    return UserResponse.model_validate(cleaned)
 
 
 async def _resolve_user_from_token(token: str, db, *, raise_on_error: bool) -> Optional[UserResponse]:
@@ -79,6 +81,38 @@ async def _resolve_user_from_token(token: str, db, *, raise_on_error: bool) -> O
                 detail="Account is deactivated. Contact support for assistance.",
             )
         return None
+
+    # Enforce monotonic token_version invalidation (logout-all, password reset/change, 2FA toggle)
+    current_tv = int(user_dict.get("token_version") or 0)
+    token_tv = int(payload.get("tv") or 0)
+    if current_tv != token_tv:
+        if raise_on_error:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session was revoked due to a security update. Please log in again.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return None
+
+    locked_until = user_dict.get("locked_until")
+    if locked_until:
+        from datetime import datetime, timezone
+        lock_dt = locked_until
+        if isinstance(lock_dt, str):
+            try:
+                lock_dt = datetime.fromisoformat(lock_dt.replace("Z", "+00:00"))
+            except Exception:
+                lock_dt = None
+        if isinstance(lock_dt, datetime):
+            if lock_dt.tzinfo is None:
+                lock_dt = lock_dt.replace(tzinfo=timezone.utc)
+            if lock_dt > datetime.now(timezone.utc):
+                if raise_on_error:
+                    raise HTTPException(
+                        status_code=status.HTTP_423_LOCKED,
+                        detail="Account is temporarily locked due to suspicious or repeated failed logins.",
+                    )
+                return None
 
     return _normalize_user_doc(user_dict, user_id)
 

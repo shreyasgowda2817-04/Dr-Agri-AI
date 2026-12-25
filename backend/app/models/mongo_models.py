@@ -63,12 +63,26 @@ class MongoUser(BaseModel):
     appearance: str = "system"
     is_active: bool = True
     is_guest: bool = False
+    email_verified: bool = False
+    two_factor_enabled: bool = False
+    totp_secret: Optional[str] = None
+    pending_totp_secret: Optional[str] = None
+    last_totp_step: Optional[int] = None
+    backup_codes_hashes: List[str] = []
+    token_version: int = 0
+    failed_login_attempts: int = 0
+    locked_until: Optional[datetime] = None
+    last_login_at: Optional[datetime] = None
+    last_login_ip: Optional[str] = None
+    password_updated_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class MongoRefreshToken(BaseModel):
     id: str = Field(default_factory=generate_uuid)
     user_id: str
     token_hash: str
+    family_id: str = Field(default_factory=generate_uuid)
+    remember_me: bool = True
     expires_at: datetime
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     revoked: bool = False

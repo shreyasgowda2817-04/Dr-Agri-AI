@@ -1,4 +1,9 @@
 import axios from 'axios';
+import {
+  readAuthStorage,
+  writeAuthStorage,
+  clearAuthStorage,
+} from '../utils/authStorage';
 
 const API_URL = import.meta.env.VITE_API_URL || 'https://dr-agri-ai.onrender.com/api/v1';
 
@@ -11,7 +16,7 @@ const api = axios.create({
 // Add a request interceptor to attach the JWT access token
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('token');
+    const token = readAuthStorage('token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -66,7 +71,7 @@ api.interceptors.response.use(
       originalRequest._retry = true;
       isRefreshing = true;
 
-      const storedRefreshToken = localStorage.getItem('refreshToken');
+      const storedRefreshToken = readAuthStorage('refreshToken');
 
       try {
         const refreshHeaders = {};
@@ -86,12 +91,12 @@ api.interceptors.response.use(
 
         const { access_token, refresh_token: newRefreshToken, user } = refreshResponse.data;
         if (access_token) {
-          localStorage.setItem('token', access_token);
+          writeAuthStorage('token', access_token);
           if (newRefreshToken) {
-            localStorage.setItem('refreshToken', newRefreshToken);
+            writeAuthStorage('refreshToken', newRefreshToken);
           }
           if (user) {
-            localStorage.setItem('user', JSON.stringify(user));
+            writeAuthStorage('user', JSON.stringify(user));
           }
 
           api.defaults.headers.common.Authorization = `Bearer ${access_token}`;
@@ -114,11 +119,14 @@ api.interceptors.response.use(
         processQueue(refreshError, null);
 
         // Only log out if server explicitly returned 401/403 (invalid or revoked session)
-        if (refreshError.response && (refreshError.response.status === 401 || refreshError.response.status === 403)) {
+        if (
+          refreshError.response &&
+          (refreshError.response.status === 401 ||
+            refreshError.response.status === 403 ||
+            refreshError.response.status === 423)
+        ) {
           console.warn('Session expired or revoked. Logging out...');
-          localStorage.removeItem('token');
-          localStorage.removeItem('refreshToken');
-          localStorage.removeItem('user');
+          clearAuthStorage();
           window.dispatchEvent(new Event('auth:unauthorized'));
         } else {
           console.warn('Refresh request failed due to network or server timeout. Retaining session.');

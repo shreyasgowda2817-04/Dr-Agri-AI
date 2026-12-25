@@ -2,33 +2,25 @@ import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import axios from 'axios';
 import api from '../../services/api';
 import { clearFetchCache } from '../../hooks/useFetchWithCache';
+import {
+  readAuthStorage,
+  writeAuthStorage,
+  removeAuthStorage,
+  clearAuthStorage,
+  setRememberMePreference,
+} from '../../utils/authStorage';
 
 const API_URL = import.meta.env.VITE_API_URL || 'https://dr-agri-ai.onrender.com/api/v1';
 
-// Safe localStorage helpers that never throw in private/sandboxed environments
-const getStoredItem = (key) => {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.getItem === 'function') {
-      return window.localStorage.getItem(key);
-    }
-  } catch {}
-  return null;
-};
+// Safe dual-storage helpers (localStorage for remember_me=true, sessionStorage for session-only)
+const getStoredItem = (key) => readAuthStorage(key);
 
-const setStoredItem = (key, val) => {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.setItem === 'function') {
-      window.localStorage.setItem(key, val);
-    }
-  } catch {}
+const setStoredItem = (key, val, rememberMe) => {
+  writeAuthStorage(key, val, rememberMe);
 };
 
 const removeStoredItem = (key) => {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.removeItem === 'function') {
-      window.localStorage.removeItem(key);
-    }
-  } catch {}
+  removeAuthStorage(key);
 };
 
 // Check if a JWT token is expired using local client timestamp with a 10s grace buffer
@@ -242,22 +234,29 @@ const authSlice = createSlice({
   reducers: {
     loginSuccess: (state, action) => {
       const payload = action.payload;
+      const rememberMe =
+        payload && typeof payload === 'object' && payload.remember_me !== undefined
+          ? Boolean(payload.remember_me)
+          : undefined;
+      if (rememberMe !== undefined) {
+        setRememberMePreference(rememberMe);
+      }
       if (typeof payload === 'string') {
-        setStoredItem('token', payload);
+        setStoredItem('token', payload, rememberMe);
         state.token = payload;
         state.isAuthenticated = true;
       } else if (payload && (payload.access_token || payload.token)) {
         const token = payload.access_token || payload.token;
         const refreshToken = payload.refresh_token || payload.refreshToken;
-        setStoredItem('token', token);
+        setStoredItem('token', token, rememberMe);
         state.token = token;
         if (refreshToken) {
-          setStoredItem('refreshToken', refreshToken);
+          setStoredItem('refreshToken', refreshToken, rememberMe);
           state.refreshToken = refreshToken;
         }
         if (payload.user) {
           state.user = payload.user;
-          setStoredItem('user', JSON.stringify(payload.user));
+          setStoredItem('user', JSON.stringify(payload.user), rememberMe);
         }
         state.isAuthenticated = true;
       }
@@ -269,9 +268,7 @@ const authSlice = createSlice({
     },
     logout: (state) => {
       clearFetchCache();
-      removeStoredItem('token');
-      removeStoredItem('refreshToken');
-      removeStoredItem('user');
+      clearAuthStorage();
       removeStoredItem('dr_agri_delivery_address');
       removeStoredItem('agrivision_cart');
       removeStoredItem('notificationsClearedAt');
@@ -294,14 +291,15 @@ const authSlice = createSlice({
     },
     setTokenFromOAuth: (state, action) => {
       const payload = action.payload;
+      setRememberMePreference(true);
       if (typeof payload === 'string') {
-        setStoredItem('token', payload);
+        setStoredItem('token', payload, true);
         state.token = payload;
       } else if (payload && payload.token) {
-        setStoredItem('token', payload.token);
+        setStoredItem('token', payload.token, true);
         state.token = payload.token;
         if (payload.refreshToken) {
-          setStoredItem('refreshToken', payload.refreshToken);
+          setStoredItem('refreshToken', payload.refreshToken, true);
           state.refreshToken = payload.refreshToken;
         }
       }
@@ -313,9 +311,20 @@ const authSlice = createSlice({
     },
     tokenRefreshedFromInterceptor: (state, action) => {
       const payload = action.payload || {};
-      if (payload.token) state.token = payload.token;
-      if (payload.refreshToken) state.refreshToken = payload.refreshToken;
-      if (payload.user) state.user = payload.user;
+      const nextToken = payload.token || payload.access_token;
+      const nextRefresh = payload.refreshToken || payload.refresh_token;
+      if (nextToken) {
+        state.token = nextToken;
+        setStoredItem('token', nextToken);
+      }
+      if (nextRefresh) {
+        state.refreshToken = nextRefresh;
+        setStoredItem('refreshToken', nextRefresh);
+      }
+      if (payload.user) {
+        state.user = payload.user;
+        setStoredItem('user', JSON.stringify(payload.user));
+      }
       state.isAuthenticated = true;
       state.hasResolvedInitialAuth = true;
       state.isInitializing = false;

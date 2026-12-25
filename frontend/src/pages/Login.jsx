@@ -5,9 +5,23 @@ import { useDispatch, useSelector } from 'react-redux';
 import { loginSuccess } from '../store/slices/authSlice';
 import api from '../services/api';
 import { motion } from 'framer-motion';
-import { Mail, Lock, Eye, EyeOff, Loader2, Phone, KeyRound, Sparkles, Fingerprint } from 'lucide-react';
+import {
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  Loader2,
+  Phone,
+  KeyRound,
+  Sparkles,
+  Fingerprint,
+  ShieldCheck,
+  AlertTriangle,
+  ArrowLeft,
+} from 'lucide-react';
 import { toast } from 'react-toastify';
 import SEO from '../seo/SEO.jsx';
+import { readPendingMfa, storePendingMfa, clearPendingMfa } from '../utils/authStorage';
 
 function bufferToBase64url(buf) {
   const bytes = new Uint8Array(buf);
@@ -27,13 +41,21 @@ function base64urlToBuffer(b64url) {
 
 const Login = () => {
   const { t, i18n } = useTranslation();
-  const [authMode, setAuthMode] = useState('email'); // 'email' | 'otp'
+  const [authMode, setAuthMode] = useState('email'); // 'email' | 'email_otp' | 'otp'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [capsLockOn, setCapsLockOn] = useState(false);
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [devOtpHint, setDevOtpHint] = useState('');
+  const [emailOtp, setEmailOtp] = useState('');
+  const [emailOtpSent, setEmailOtpSent] = useState(false);
+  const [emailDevOtpHint, setEmailDevOtpHint] = useState('');
+  const [mfaChallenge, setMfaChallenge] = useState(null);
+  const [mfaMethod, setMfaMethod] = useState('totp');
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaEmailSent, setMfaEmailSent] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
@@ -69,6 +91,11 @@ const Login = () => {
         setEmail(savedEmail);
         setRememberMe(savedRemember !== 'false');
       }
+      const pending = readPendingMfa();
+      if (pending?.mfa_token) {
+        setMfaChallenge(pending);
+        setMfaMethod(pending.mfa_methods?.[0] || 'totp');
+      }
     } catch {}
   }, []);
 
@@ -87,8 +114,9 @@ const Login = () => {
     return <Navigate to={resolveDestination(user)} replace />;
   }
 
-  const finishAuthNavigation = (data) => {
-    dispatch(loginSuccess(data));
+  const finishAuthNavigation = (data, rmOverride = rememberMe) => {
+    clearPendingMfa();
+    dispatch(loginSuccess({ ...data, remember_me: rmOverride }));
     const dest = resolveDestination(data?.user);
     try {
       if (data?.user?.is_onboarded !== false) {
@@ -96,6 +124,31 @@ const Login = () => {
       }
     } catch {}
     navigate(dest, { replace: true });
+  };
+
+  const handleAuthResponse = (data, rmOverride = rememberMe) => {
+    if (data?.requires_2fa && data?.mfa_token) {
+      const challengePayload = {
+        mfa_token: data.mfa_token,
+        email_hint: data.email_hint || '',
+        mfa_methods: Array.isArray(data.mfa_methods) ? data.mfa_methods : ['totp', 'backup_code', 'email_otp'],
+        remember_me: rmOverride,
+      };
+      storePendingMfa(challengePayload);
+      setMfaChallenge(challengePayload);
+      setMfaMethod(challengePayload.mfa_methods[0] || 'totp');
+      setMfaCode('');
+      setMfaEmailSent(false);
+      setError('');
+      return;
+    }
+    finishAuthNavigation(data, rmOverride);
+  };
+
+  const handleCapsLockEvent = (e) => {
+    if (e && typeof e.getModifierState === 'function') {
+      setCapsLockOn(Boolean(e.getModifierState('CapsLock')));
+    }
   };
 
   const handleEmailSubmit = async (e) => {
@@ -107,6 +160,7 @@ const Login = () => {
       const formData = new URLSearchParams();
       formData.append('username', email.trim());
       formData.append('password', password);
+      formData.append('remember_me', String(rememberMe));
       const response = await api.post('/auth/login', formData, {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       });
@@ -119,10 +173,52 @@ const Login = () => {
           localStorage.setItem('rememberMe', 'false');
         }
       } catch {}
-      finishAuthNavigation(response.data);
+      handleAuthResponse(response.data, rememberMe);
     } catch (err) {
       const errorMsg = err.response?.data?.detail;
       setError(typeof errorMsg === 'string' ? errorMsg : 'Login failed. Please check your Email/Password.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleRequestEmailOtp = async () => {
+    if (!email.trim()) {
+      setError('Please enter your email address.');
+      return;
+    }
+    setError('');
+    setIsLoading(true);
+    try {
+      const res = await api.post('/auth/email-otp/request', {
+        email: email.trim(),
+        preferred_language: i18n?.language || 'en-US',
+      });
+      setEmailOtpSent(true);
+      setEmailDevOtpHint(res.data?.dev_otp_preview || '');
+      toast.success('Sign-in code sent to your email.');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not send email sign-in code.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleVerifyEmailOtp = async (e) => {
+    e.preventDefault();
+    if (!emailOtp.trim()) return;
+    setError('');
+    setIsLoading(true);
+    try {
+      const res = await api.post('/auth/email-otp/verify', {
+        email: email.trim(),
+        otp: emailOtp.trim(),
+        preferred_language: i18n?.language || 'en-US',
+        remember_me: rememberMe,
+      });
+      handleAuthResponse(res.data, rememberMe);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Invalid or expired email verification code.');
     } finally {
       setIsLoading(false);
     }
@@ -160,13 +256,61 @@ const Login = () => {
         phone: phone.trim(),
         otp: otp.trim(),
         preferred_language: i18n?.language || 'en-US',
+        remember_me: rememberMe,
       });
-      finishAuthNavigation(res.data);
+      handleAuthResponse(res.data, rememberMe);
     } catch (err) {
       setError(err.response?.data?.detail || 'Invalid or expired OTP.');
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleRequestMfaEmailOtp = async () => {
+    if (!mfaChallenge?.mfa_token || isLoading) return;
+    setError('');
+    setIsLoading(true);
+    try {
+      const res = await api.post('/auth/2fa/email-otp', {
+        mfa_token: mfaChallenge.mfa_token,
+      });
+      setMfaEmailSent(true);
+      setDevOtpHint(res.data?.dev_otp_preview || '');
+      toast.success('Two-factor verification code sent to your email.');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to send 2FA email code.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleVerifyMfaSubmit = async (e) => {
+    e.preventDefault();
+    if (!mfaChallenge?.mfa_token || !mfaCode.trim() || isLoading) return;
+    setError('');
+    setIsLoading(true);
+    try {
+      const res = await api.post('/auth/2fa/verify-login', {
+        mfa_token: mfaChallenge.mfa_token,
+        method: mfaMethod,
+        code: mfaCode.trim(),
+        remember_me: mfaChallenge.remember_me !== undefined ? mfaChallenge.remember_me : rememberMe,
+      });
+      finishAuthNavigation(res.data, mfaChallenge.remember_me !== undefined ? mfaChallenge.remember_me : rememberMe);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Invalid two-factor authentication code.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleCancelMfa = () => {
+    clearPendingMfa();
+    setMfaChallenge(null);
+    setMfaCode('');
+    setMfaEmailSent(false);
+    setDevOtpHint('');
+    setError('');
   };
 
   const handleGuestDemo = async () => {
@@ -226,14 +370,21 @@ const Login = () => {
   };
 
   const supportsWebAuthn = typeof window !== 'undefined' && Boolean(window.PublicKeyCredential);
+  const showGuestDemo = !import.meta.env.PROD || import.meta.env.VITE_ALLOW_DEMO_AUTH === 'true';
 
   return (
     <motion.div className="w-full" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
       <SEO title="Login | Dr Agri AI" pathname="/login" noindex nofollow trackView={false} />
       <div className="flex items-center justify-between gap-2 mb-6">
         <div className="text-left">
-          <h2 className="text-2xl sm:text-3xl font-bold text-[#103D32] tracking-tight leading-tight">{t('Welcome Back')}</h2>
-          <p className="text-gray-500 text-sm">{t('Enter Your Details')}</p>
+          <h2 className="text-2xl sm:text-3xl font-bold text-[#103D32] tracking-tight leading-tight">
+            {mfaChallenge ? 'Two-Factor Verification' : t('Welcome Back')}
+          </h2>
+          <p className="text-gray-500 text-sm">
+            {mfaChallenge
+              ? `Enter a verification code${mfaChallenge.email_hint ? ` for ${mfaChallenge.email_hint}` : ''}`
+              : t('Enter Your Details')}
+          </p>
         </div>
         <div className="inline-flex bg-gray-100 rounded-xl p-1">
           {['en', 'kn', 'hi'].map((l) => (
@@ -251,34 +402,137 @@ const Login = () => {
         </div>
       </div>
 
-      {/* Mode Switcher: Email vs Mobile OTP */}
-      <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-2xl mb-6">
-        <button
-          type="button"
-          onClick={() => { setAuthMode('email'); setError(''); }}
-          className={`min-h-[40px] rounded-xl text-sm font-semibold transition cursor-pointer ${
-            authMode === 'email' ? 'bg-white text-[#103D32] shadow-xs' : 'text-gray-500'
-          }`}
-        >
-          Email & Password
-        </button>
-        <button
-          type="button"
-          onClick={() => { setAuthMode('otp'); setError(''); }}
-          className={`min-h-[40px] rounded-xl text-sm font-semibold transition cursor-pointer ${
-            authMode === 'otp' ? 'bg-white text-[#103D32] shadow-xs' : 'text-gray-500'
-          }`}
-        >
-          Mobile Number (OTP)
-        </button>
-      </div>
-
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 p-3.5 rounded-2xl mb-5 text-sm font-medium flex items-center gap-2.5">
           <div className="w-1.5 h-1.5 rounded-full bg-red-600 shrink-0" />
           <span>{error}</span>
         </div>
       )}
+
+      {mfaChallenge ? (
+        <form onSubmit={handleVerifyMfaSubmit} className="space-y-4">
+          <div className="p-3.5 rounded-2xl bg-[#F7F9F4] border border-[#096B50]/20 flex items-center gap-3">
+            <ShieldCheck size={20} className="text-[#096B50] shrink-0" />
+            <p className="text-xs font-medium text-[#103D32]">
+              Your account is protected with two-factor authentication. Choose a verification method below.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 p-1 bg-gray-100 rounded-2xl">
+            {[
+              { id: 'totp', label: 'Authenticator' },
+              { id: 'backup_code', label: 'Backup Code' },
+              { id: 'email_otp', label: 'Email Code' },
+            ].map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  setMfaMethod(m.id);
+                  setMfaCode('');
+                  setError('');
+                }}
+                className={`min-h-[38px] rounded-xl text-xs font-bold transition cursor-pointer ${
+                  mfaMethod === m.id ? 'bg-white text-[#103D32] shadow-xs' : 'text-gray-500'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {mfaMethod === 'email_otp' && (
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={handleRequestMfaEmailOtp}
+                disabled={isLoading}
+                className="px-4 py-2.5 rounded-xl bg-[#F7F9F4] border border-[#096B50]/25 text-xs font-bold text-[#096B50] hover:bg-[#096B50]/10 cursor-pointer"
+              >
+                {mfaEmailSent ? 'Resend Email Code' : 'Send 2FA Code to Email'}
+              </button>
+              {devOtpHint && (
+                <span className="text-xs text-[#096B50] font-mono font-bold">
+                  Preview: {devOtpHint}
+                </span>
+              )}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-gray-700 text-sm font-bold mb-1.5">
+              {mfaMethod === 'totp'
+                ? '6-Digit Authenticator Code'
+                : mfaMethod === 'backup_code'
+                  ? 'Single-Use Recovery Code'
+                  : 'Email Verification Code'}
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
+                <KeyRound size={18} />
+              </div>
+              <input
+                type="text"
+                required
+                autoComplete="one-time-code"
+                maxLength={mfaMethod === 'backup_code' ? 16 : 8}
+                placeholder={mfaMethod === 'backup_code' ? 'e.g. ABCD-EFGH' : '000000'}
+                className="w-full pl-11 pr-4 py-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-gray-900 focus:bg-white focus:ring-2 focus:ring-[#096B50] outline-none font-bold tracking-widest"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={isLoading || !mfaCode.trim()}
+            className="w-full min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3.5 rounded-2xl font-bold transition shadow-md flex items-center justify-center gap-2 disabled:opacity-70 cursor-pointer"
+          >
+            {isLoading ? <Loader2 className="animate-spin" size={20} /> : 'Verify & Complete Sign In'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCancelMfa}
+            className="w-full py-2.5 text-xs font-bold text-gray-500 hover:text-[#103D32] flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeft size={14} />
+            Back to sign-in methods
+          </button>
+        </form>
+      ) : (
+        <>
+          {/* Mode Switcher: Password vs Email OTP vs Mobile OTP */}
+          <div className="grid grid-cols-3 gap-1.5 p-1 bg-gray-100 rounded-2xl mb-6">
+            <button
+              type="button"
+              onClick={() => { setAuthMode('email'); setError(''); }}
+              className={`min-h-[40px] rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                authMode === 'email' ? 'bg-white text-[#103D32] shadow-xs' : 'text-gray-500'
+              }`}
+            >
+              Password
+            </button>
+            <button
+              type="button"
+              onClick={() => { setAuthMode('email_otp'); setError(''); }}
+              className={`min-h-[40px] rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                authMode === 'email_otp' ? 'bg-white text-[#103D32] shadow-xs' : 'text-gray-500'
+              }`}
+            >
+              Email OTP
+            </button>
+            <button
+              type="button"
+              onClick={() => { setAuthMode('otp'); setError(''); }}
+              className={`min-h-[40px] rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                authMode === 'otp' ? 'bg-white text-[#103D32] shadow-xs' : 'text-gray-500'
+              }`}
+            >
+              Mobile OTP
+            </button>
+          </div>
 
       {authMode === 'email' ? (
         <form onSubmit={handleEmailSubmit} className="space-y-4">
@@ -308,19 +562,29 @@ const Login = () => {
               <input
                 type={showPassword ? 'text' : 'password'}
                 required
+                autoComplete="current-password"
                 placeholder="Enter your password"
                 className="w-full pl-11 pr-12 py-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-gray-900 focus:bg-white focus:ring-2 focus:ring-[#096B50] outline-none transition font-medium"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                onKeyDown={handleCapsLockEvent}
+                onKeyUp={handleCapsLockEvent}
               />
               <button
                 type="button"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
                 onClick={() => setShowPassword(!showPassword)}
                 className="absolute inset-y-0 right-0 pr-4 flex items-center text-gray-400 hover:text-[#096B50]"
               >
                 {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
+            {capsLockOn && (
+              <p className="mt-1.5 text-xs font-semibold text-amber-600 flex items-center gap-1.5" role="status">
+                <AlertTriangle size={13} />
+                Caps Lock is on
+              </p>
+            )}
           </div>
 
           <div className="flex items-center justify-between pt-1">
@@ -343,6 +607,91 @@ const Login = () => {
           >
             {isLoading ? <Loader2 className="animate-spin" size={20} /> : 'Sign In'}
           </button>
+        </form>
+      ) : authMode === 'email_otp' ? (
+        <form onSubmit={handleVerifyEmailOtp} className="space-y-4">
+          <div>
+            <label className="block text-gray-700 text-sm font-bold mb-1.5">{t('email_address')}</label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
+                <Mail size={18} />
+              </div>
+              <input
+                type="email"
+                required
+                placeholder="Enter your registered email"
+                className="w-full pl-11 pr-4 py-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-gray-900 focus:bg-white focus:ring-2 focus:ring-[#096B50] outline-none transition font-medium"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between pt-1">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="w-4 h-4 accent-[#096B50]"
+              />
+              <span className="text-sm font-medium text-gray-600">{t('remember_me')}</span>
+            </label>
+          </div>
+
+          {!emailOtpSent ? (
+            <button
+              type="button"
+              onClick={handleRequestEmailOtp}
+              disabled={isLoading}
+              className="w-full min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3.5 rounded-2xl font-bold transition flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {isLoading ? <Loader2 className="animate-spin" size={18} /> : 'Send Sign-In Code to Email'}
+            </button>
+          ) : (
+            <>
+              <div>
+                <label className="block text-gray-700 text-sm font-bold mb-1.5">Enter 6-Digit Email Code</label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
+                    <KeyRound size={18} />
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    maxLength={8}
+                    autoComplete="one-time-code"
+                    placeholder="6-digit code"
+                    className="w-full pl-11 pr-4 py-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-gray-900 focus:bg-white focus:ring-2 focus:ring-[#096B50] outline-none font-bold tracking-widest"
+                    value={emailOtp}
+                    onChange={(e) => setEmailOtp(e.target.value)}
+                  />
+                </div>
+                {emailDevOtpHint && (
+                  <p className="text-xs text-[#096B50] font-semibold mt-1.5">
+                    Sandbox Preview Code: <span className="font-mono font-black">{emailDevOtpHint}</span>
+                  </p>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleRequestEmailOtp}
+                  disabled={isLoading}
+                  className="px-4 py-3 rounded-2xl border border-gray-200 text-xs font-bold text-gray-600 cursor-pointer"
+                >
+                  Resend
+                </button>
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="flex-1 min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3 rounded-2xl font-bold transition cursor-pointer"
+                >
+                  Verify & Sign In
+                </button>
+              </div>
+            </>
+          )}
         </form>
       ) : (
         <form onSubmit={handleVerifyOtp} className="space-y-4">
@@ -447,15 +796,17 @@ const Login = () => {
               <span>Passkey Sign-In</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={handleGuestDemo}
-            disabled={isLoading}
-            className="min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-3 bg-[#F7F9F4] border border-[#096B50]/20 rounded-2xl hover:bg-[#096B50]/5 transition font-bold text-xs text-[#103D32] cursor-pointer"
-          >
-            <Sparkles size={16} className="text-[#096B50]" />
-            <span>Guest Demo</span>
-          </button>
+          {showGuestDemo && (
+            <button
+              type="button"
+              onClick={handleGuestDemo}
+              disabled={isLoading}
+              className="min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-3 bg-[#F7F9F4] border border-[#096B50]/20 rounded-2xl hover:bg-[#096B50]/5 transition font-bold text-xs text-[#103D32] cursor-pointer"
+            >
+              <Sparkles size={16} className="text-[#096B50]" />
+              <span>Guest Demo</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -465,6 +816,8 @@ const Login = () => {
           {t('register_here') || 'Register here'}
         </Link>
       </p>
+        </>
+      )}
     </motion.div>
   );
 };

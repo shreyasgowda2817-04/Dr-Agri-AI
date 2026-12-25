@@ -12,7 +12,7 @@ os.environ["SSL_CERT_FILE"] = certifi.where()
 
 from app.core.config import settings
 from app.core.database import get_mongo_db
-from app.core.security import create_access_token, create_refresh_token, hash_token
+from app.core.security import create_access_token, create_mfa_challenge_token, create_refresh_token, hash_token
 from app.models.mongo_models import MongoRefreshToken, MongoUser
 
 router = APIRouter()
@@ -117,19 +117,6 @@ async def auth_google_callback(request: Request, db=Depends(get_mongo_db)):
     if user_dict.get("is_active") is False:
         raise HTTPException(status_code=403, detail="Account is deactivated.")
 
-    user_id = str(user_dict.get("id") or user_dict.get("_id"))
-    access_token = create_access_token(subject=user_id)
-    refresh_token = create_refresh_token(subject=user_id)
-
-    refresh_record = MongoRefreshToken(
-        user_id=user_id,
-        token_hash=hash_token(refresh_token),
-        expires_at=datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
-        user_agent=request.headers.get("user-agent"),
-        ip_address=request.client.host if request.client else None,
-    )
-    await db["refresh_tokens"].insert_one(refresh_record.model_dump())
-
     default_front = (
         f"https://{os.environ['VERCEL_URL']}"
         if os.environ.get("VERCEL_URL")
@@ -137,6 +124,46 @@ async def auth_google_callback(request: Request, db=Depends(get_mongo_db)):
     )
     session_origin = request.session.get("oauth_frontend_url")
     frontend_url = session_origin if _is_allowed_origin(session_origin or "") else default_front
+
+    user_id = str(user_dict.get("id") or user_dict.get("_id"))
+
+    # Honor Two-Factor Authentication for OAuth sign-ins just like password login
+    if user_dict.get("two_factor_enabled") and user_dict.get("totp_secret"):
+        import jwt as _jwt
+        mfa_token = create_mfa_challenge_token(subject=user_id, remember_me=True)
+        try:
+            decoded = _jwt.decode(mfa_token, settings.SECRET_KEY, algorithms=["HS256"])
+            await db["mfa_challenges"].insert_one({
+                "jti": decoded["jti"],
+                "user_id": user_id,
+                "attempts": 0,
+                "expires_at": datetime.now(timezone.utc) + timedelta(minutes=5),
+                "created_at": datetime.now(timezone.utc),
+            })
+        except Exception:
+            pass
+        return RedirectResponse(url=f"{frontend_url.rstrip('/')}/login#mfa_token={mfa_token}")
+
+    token_version = int(user_dict.get("token_version") or 0)
+    access_token = create_access_token(subject=user_id, token_version=token_version)
+    refresh_token = create_refresh_token(subject=user_id)
+
+    now = datetime.now(timezone.utc)
+    refresh_record = MongoRefreshToken(
+        user_id=user_id,
+        token_hash=hash_token(refresh_token),
+        expires_at=now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+        user_agent=request.headers.get("user-agent"),
+        ip_address=request.client.host if request.client else None,
+    )
+    await db["refresh_tokens"].insert_one(refresh_record.model_dump())
+    try:
+        await db["users"].update_one(
+            {"_id": user_dict["_id"]},
+            {"$set": {"email_verified": True, "last_login_at": now, "failed_login_attempts": 0, "locked_until": None}},
+        )
+    except Exception:
+        pass
 
     # Pass tokens in URL fragment (#) so they are never logged in HTTP referer/server access logs
     redirect_resp = RedirectResponse(

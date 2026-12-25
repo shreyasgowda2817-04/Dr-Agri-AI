@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     COOKIE_DOMAIN: str | None = None
     ALLOW_MOCK_PAYMENTS: bool = False
     ALLOW_DEMO_AUTH: bool = False
+    MAX_FAILED_LOGIN_ATTEMPTS: int = 5
+    ACCOUNT_LOCKOUT_MINUTES: int = 15
+    REQUIRE_ADMIN_2FA: bool = False
     
     # Database
     MONGODB_URL: str = "mongodb://localhost:27017"

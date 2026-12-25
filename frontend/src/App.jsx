@@ -99,13 +99,31 @@ function App() {
     if (hasBootstrappedRef.current) return;
     hasBootstrappedRef.current = true;
 
-    // Support OAuth tokens returned safely via URL fragment (#token=...) or query (?token=...)
+    // Support OAuth tokens or 2FA challenge tokens returned safely via URL fragment
     const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
     const searchParams = new URLSearchParams(window.location.search || '');
     const token = hashParams.get('token') || searchParams.get('token');
     const refreshToken = hashParams.get('refresh_token') || searchParams.get('refresh_token');
+    const mfaToken = hashParams.get('mfa_token') || searchParams.get('mfa_token');
 
-    if (token) {
+    if (mfaToken) {
+      try {
+        sessionStorage.setItem('pending_mfa_token', mfaToken);
+        sessionStorage.setItem(
+          'pending_mfa_meta',
+          JSON.stringify({
+            email_hint: hashParams.get('email_hint') || searchParams.get('email_hint') || '',
+            mfa_methods: ['totp', 'backup_code', 'email_otp'],
+            remember_me: true,
+          })
+        );
+      } catch {
+        // Ignore storage error
+      }
+      window.history.replaceState({}, document.title, window.location.pathname);
+      dispatch(restoreSession());
+      navigateRef.current('/login?mfa=1', { replace: true });
+    } else if (token) {
       dispatch(setTokenFromOAuth({ token, refreshToken }));
       window.history.replaceState({}, document.title, window.location.pathname);
 

@@ -7,6 +7,8 @@ import api from '../services/api';
 import { motion } from 'framer-motion';
 import { User, Mail, Lock, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
 import SEO from '../seo/SEO.jsx';
+import PasswordPolicyChecklist from '../components/PasswordPolicyChecklist.jsx';
+import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
 
 const Register = () => {
   const { t, i18n } = useTranslation();
@@ -41,31 +43,20 @@ const Register = () => {
 
   const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
 
-  const getPasswordStrength = (pass) => {
-    if (pass.length === 0) return 0;
-    let strength = 0;
-    if (pass.length >= 8) strength += 25;
-    if (pass.match(/[A-Z]/)) strength += 25;
-    if (pass.match(/[0-9]/)) strength += 25;
-    if (pass.match(/[^A-Za-z0-9]/)) strength += 25;
-    return strength;
-  };
-
-  const strength = getPasswordStrength(formData.password);
+  const passwordEval = evaluatePasswordPolicy(formData.password, {
+    email: formData.email,
+    name: formData.name,
+  });
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (isLoading) return;
-    if (formData.password.length < 8) {
-      setError('Password must be at least 8 characters long.');
+    if (!passwordEval.valid) {
+      setError(passwordEval.errorMessage || 'Please choose a stronger password.');
       return;
     }
     if (formData.password !== formData.confirmPassword) {
       setError('Passwords do not match.');
-      return;
-    }
-    if (strength < 50) {
-      setError('Please include uppercase letters, numbers, or symbols.');
       return;
     }
     setError('');
@@ -191,19 +182,11 @@ const Register = () => {
               {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
             </button>
           </div>
-          {formData.password && (
-            <div className="mt-2">
-              <div className="flex justify-between items-center mb-1 text-xs font-bold text-gray-500">
-                <span>{t('password_strength')}</span>
-                <span className={strength < 50 ? 'text-red-500' : strength < 75 ? 'text-amber-600' : 'text-[#096B50]'}>
-                  {strength < 50 ? 'Weak' : strength < 75 ? 'Good' : 'Strong'}
-                </span>
-              </div>
-              <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
-                <div className={`h-1.5 rounded-full transition-all duration-300 ${strength < 50 ? 'bg-red-500 w-1/4' : strength < 75 ? 'bg-amber-500 w-2/4' : 'bg-[#096B50] w-full'}`} />
-              </div>
-            </div>
-          )}
+          <PasswordPolicyChecklist
+            password={formData.password}
+            email={formData.email}
+            name={formData.name}
+          />
         </div>
 
         <div>

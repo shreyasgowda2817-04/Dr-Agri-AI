@@ -65,4 +65,20 @@ Audit Date: Audited and updated continuously across Phases 01–13
   - Scaled `CommodityPrices.jsx` top KPI summary cards (`highest_price`, `average_modal_price`, `lowest_price`) & CSV exports cleanly when toggling `₹ / kg`, and removed stale fallback spray windows in `PremiumWeatherWidget.jsx`.
   - Consolidated Farmer navigation (`navigationConfig.js`, `Sidebar.jsx`, `DashboardLayout.jsx`) to 7 destinations (`Home`, `Scan Crop`, `My Farm`, `Market Prices`, `Shop`, `Help`, `More`), embedded `Finance` under `My Farm` (`/crops?tab=finance`) and `Agronomy` under `Help` (`/consult?tab=ai`), unified `Account Menu` in the top navbar, removed authenticated marketing footer, moved widget customization into `Settings -> Preferences`, made catalog Compare opt-in, isolated Buy Now checkout, hid Chatbot on `/marketplace/checkout`, and added `ActionPrimitives.jsx`.
 - **Operational / External Backlog**:
-  - Mandatory Admin credential rotation, TOTP/MFA enrollment, live Razorpay webhook staging smoke test, and human farmer field usability pilot remain external operational milestones outside code repository scope.
+  - Mandatory Admin credential rotation, live Razorpay webhook staging smoke test, SMTP/SendGrid credentials for live Email OTP/2FA delivery, and human farmer field usability pilot remain external operational milestones outside code repository scope.
+
+
+---
+
+## Production Authentication & Account Security Upgrade (25 December 2026)
+
+- **Backend Token, Session & Cryptographic Hardening (`auth.py`, `security.py`, `dependencies.py`, `oauth.py`, `main.py`, `email.py`)**:
+  - Constant-time miss check via `dummy_verify_password`, per-account failed-attempt lockout (`MAX_FAILED_LOGIN_ATTEMPTS=5` -> `HTTP 423 Locked` for `ACCOUNT_LOCKOUT_MINUTES=15`), and NIST/OWASP password policy (`8–128` chars, `>= 3/4` character classes, common password & personal email/name exclusion).
+  - Monotonic `token_version` (`tv` claim) validated on every request (`dependencies.py`) and immediately incremented on `change-password`, `reset-password`, `logout-all`, `2fa/enable`, `2fa/disable`, and refresh replay detection.
+  - Refresh-token rotation `family_id` (`fid`) with 30s concurrency grace window and automatic family-wide revocation + `REFRESH_REPLAY_DETECTED` audit event on out-of-window token reuse.
+  - Real `remember_me` lifecycle (`30 days` persistent cookie + `localStorage` vs `12 hours` session-only cookie + `sessionStorage`).
+  - Passwordless Email OTP login & verification (`/email-otp/*`, `/verify-email/*`), pure-Python RFC 6238 TOTP 2FA with step-replay guard (`/2fa/setup`, `/2fa/enable`, `/2fa/disable`, `/2fa/backup-codes/regenerate`, `/2fa/email-otp`, `/2fa/verify-login`) + 8 hashed single-use backup codes, OAuth `two_factor_enabled` challenge redirect (`#mfa_token=`), WebAuthn origin validation, `ALLOW_DEMO_AUTH` & production `SECRET_KEY` startup guard, and `GET /api/v1/auth/security-events` timeline.
+- **Frontend Auth, Storage & Security Center (`authStorage.js`, `passwordPolicy.js`, `api.js`, `authSlice.js`, `App.jsx`, `Login.jsx`, `Register.jsx`, `ResetPassword.jsx`, `Settings.jsx`, `AccountSecurityCards.jsx`)**:
+  - Shared `authStorage.js` routes tokens between `localStorage` (`remember_me=true`) and `sessionStorage` (`remember_me=false`) consistently across Redux (`authSlice.js`), Axios refresh interceptor (`api.js`), and multi-tab logout cleanup.
+  - Upgraded `Login.jsx` with `Password`, `Email OTP`, and `Mobile OTP` modes, Caps Lock detection, full 2FA verification flow (`Authenticator`, `Backup Code`, `Email Code`), OAuth `#mfa_token` resume, and production-gated `Guest Demo`.
+  - Shared `evaluatePasswordPolicy` & `<PasswordPolicyChecklist />` across `Register.jsx`, `ResetPassword.jsx`, and `Settings.jsx`; added Email Verification, `<QRCodeSVG>` 2FA wizard + backup code copy/download, and Recent Security Activity Timeline (`AccountSecurityCards.jsx`).

@@ -99,3 +99,22 @@ Executed strictly **after final source edits**:
 - **Production Build & SEO Pre-render (`cd frontend && npm run build && rm -rf ../dist && cp -R dist ../dist`)**:
   - **Result**: **`✓ built in 598ms`**, `[SEO AUDIT PASSED] Verified 77 pre-rendered pages, sitemap.xml, robots.txt, JSON-LD & 404.html`, synced to root `/dist`.
 - **Mock / Environment Boundaries**: Automated tests run against mocked MongoDB & Axios layers; live cloud integrations (`GEMINI_API_KEY`, `DATA_GOV_API_KEY`, `RAZORPAY_*`, `TWILIO_*`) and interactive field usability pilots were not executed offline.
+
+
+---
+
+## Enterprise Authentication & Account Security Verification (25 December 2026)
+
+Executed strictly **after final source & test edits**:
+
+- **Backend Automated Suite (`cd backend && ./env/bin/python -m pytest -q`)**:
+  - **Result**: **156 passed, 0 failed** (`9.95s`, 4 dependency deprecation warnings).
+  - Newly added suite `backend/tests/test_auth_enterprise_security.py` passed (`7/7` tests): password policy enforcement, 5-attempt brute-force lockout (`423`) + reset on login, `token_version` immediate access revocation on password change/2FA toggle/replay, refresh token `family_id` replay-theft revocation, `remember_me` (`<=12h` vs `30d` & cookie `Max-Age`), Email OTP login & attempt cap, full TOTP setup + anti-replay step check + single-use backup code consumption + Email 2FA fallback + `/security-events` timeline, production `guest-demo`/`SECRET_KEY` guards, and untrusted WebAuthn origin rejection.
+- **Frontend Automated Suite (`cd frontend && npx vitest run --silent`)**:
+  - **Result**: **43 test files passed (43), 210 tests passed (210)**.
+  - Newly added suite `frontend/src/__tests__/AuthSecurity.test.jsx` (`5/5` passed): `sessionStorage` vs `localStorage` session scoping & logout cleanup, Password -> 2FA Challenge (`totp`/`backup_code`/`email_otp`), Email OTP tab & OAuth `#mfa_token` resume, client password policy blocking weak passwords before network requests in `Register` & `ResetPassword`, and `AccountSecurityCards` QR 2FA setup + 8 backup codes + security activity timeline.
+- **Frontend Lint (`oxlint`)**:
+  - Modified/added auth files (12 files): **0 errors**, 8 pre-existing warnings in `Register.jsx`/`Settings.jsx`.
+  - Full frontend lint: **0 errors**, 41 warnings (`oxlint`).
+- **Production Build & SEO Pre-render (`cd frontend && npm run build && rm -rf ../dist && cp -R dist ../dist`)**:
+  - **Result**: **`✓ built in 650ms`**, `[SEO AUDIT PASSED] Verified 77 pre-rendered pages, sitemap.xml, robots.txt, JSON-LD & 404.html`, synced cleanly to root `/dist`.

@@ -85,6 +85,12 @@ async def _market_sync_worker(interval_seconds: int):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if settings.ENVIRONMENT.lower() == "production":
+        sec = (settings.SECRET_KEY or "").strip()
+        if len(sec) < 32 or "change-in-production" in sec:
+            raise RuntimeError(
+                "Refusing to start in production with an insecure default SECRET_KEY. Set a strong >=32-char SECRET_KEY."
+            )
     # Startup actions
     await connect_to_databases()
     expiry_task = None

@@ -1,57 +1,177 @@
+import base64
+import hashlib
+import hmac
+import re
+import secrets
+import struct
+import time
+import urllib.parse
+import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Union, Any
-import jwt
+from typing import Any, List, Optional, Tuple, Union
+
 import bcrypt
+import jwt
 
 from app.core.config import settings
 
 ALGORITHM = "HS256"
 
+_COMMON_WEAK_PASSWORDS = {
+    "password",
+    "password1",
+    "password12",
+    "password123",
+    "password@123",
+    "12345678",
+    "123456789",
+    "1234567890",
+    "qwerty123",
+    "qwerty@123",
+    "admin123",
+    "admin@123",
+    "welcome123",
+    "letmein123",
+    "dragri123",
+    "dragriai",
+    "abcdefgh",
+    "iloveyou",
+}
+
+# Precomputed valid bcrypt hash used to equalize timing when account lookup misses
+_DUMMY_BCRYPT_HASH = bcrypt.hashpw(b"timing-equalizer-secret-placeholder", bcrypt.gensalt()).decode("utf-8")
+
+
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
+    return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
+
+
+def dummy_verify_password(plain_password: str) -> None:
+    """Run a constant-cost bcrypt comparison to prevent email-enumeration timing side-channels."""
+    try:
+        bcrypt.checkpw((plain_password or "").encode("utf-8"), _DUMMY_BCRYPT_HASH.encode("utf-8"))
+    except Exception:
+        pass
+
 
 def get_password_hash(password: str) -> str:
-    salt = bcrypt.gensalt()
-    hashed = bcrypt.hashpw(password.encode('utf-8'), salt)
-    return hashed.decode('utf-8')
+    salt = bcrypt.gensalt(rounds=12)
+    hashed = bcrypt.hashpw(password.encode("utf-8"), salt)
+    return hashed.decode("utf-8")
 
-import hashlib
-import uuid
+
+def validate_password_policy(
+    password: str,
+    *,
+    email: Optional[str] = None,
+    name: Optional[str] = None,
+) -> None:
+    """
+    Enforces production NIST/OWASP password hygiene:
+    - 8 to 128 characters
+    - Blocks common weak passwords and personal identifier reuse
+    - Requires at least 3 of 4 character classes (upper, lower, digit, symbol)
+    Raises ValueError with clear user-facing guidance on violation.
+    """
+    if not isinstance(password, str) or len(password) < 8:
+        raise ValueError("Password must be at least 8 characters long.")
+    if len(password) > 128:
+        raise ValueError("Password must be 128 characters or fewer.")
+
+    low = password.strip().lower()
+    if low in _COMMON_WEAK_PASSWORDS:
+        raise ValueError("This password is too common. Please choose a stronger unique password.")
+
+    if email and "@" in email:
+        local = email.split("@", 1)[0].strip().lower()
+        if len(local) >= 4 and local in low:
+            raise ValueError("Password cannot contain your email username.")
+
+    if name:
+        for part in re.split(r"\s+", name.strip().lower()):
+            if len(part) >= 4 and part in low:
+                raise ValueError("Password cannot contain your name.")
+
+    classes = 0
+    if re.search(r"[A-Z]", password):
+        classes += 1
+    if re.search(r"[a-z]", password):
+        classes += 1
+    if re.search(r"[0-9]", password):
+        classes += 1
+    if re.search(r"[^A-Za-z0-9]", password):
+        classes += 1
+
+    if classes < 3:
+        raise ValueError(
+            "Password must include at least 3 of the following: uppercase letter, lowercase letter, number, and special character."
+        )
+
 
 def hash_token(token: str) -> str:
     """Generate SHA-256 hash of token for secure indexing and lookup in database."""
-    return hashlib.sha256(token.encode('utf-8')).hexdigest()
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
-def create_access_token(subject: Union[str, Any], expires_delta: Optional[timedelta] = None) -> str:
+
+def create_access_token(
+    subject: Union[str, Any],
+    expires_delta: Optional[timedelta] = None,
+    token_version: int = 0,
+) -> str:
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
     else:
         expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    
+
     to_encode = {
         "exp": expire,
         "sub": str(subject),
         "type": "access",
-        "iat": datetime.now(timezone.utc)
+        "tv": int(token_version or 0),
+        "jti": str(uuid.uuid4()),
+        "iat": datetime.now(timezone.utc),
     }
-    encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)
-    return encoded_jwt
+    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)
 
-def create_refresh_token(subject: Union[str, Any], expires_delta: Optional[timedelta] = None) -> str:
+
+def create_refresh_token(
+    subject: Union[str, Any],
+    expires_delta: Optional[timedelta] = None,
+    family_id: Optional[str] = None,
+) -> str:
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
     else:
         expire = datetime.now(timezone.utc) + timedelta(days=getattr(settings, "REFRESH_TOKEN_EXPIRE_DAYS", 30))
-    
+
     to_encode = {
         "exp": expire,
         "sub": str(subject),
         "type": "refresh",
         "jti": str(uuid.uuid4()),
-        "iat": datetime.now(timezone.utc)
+        "fid": family_id or str(uuid.uuid4()),
+        "iat": datetime.now(timezone.utc),
     }
-    encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)
-    return encoded_jwt
+    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)
+
+
+def create_mfa_challenge_token(
+    subject: Union[str, Any],
+    remember_me: bool = True,
+    expires_delta: Optional[timedelta] = None,
+) -> str:
+    """Create short-lived 5-minute MFA step-up challenge token (cannot access protected routes)."""
+    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=5))
+    to_encode = {
+        "exp": expire,
+        "sub": str(subject),
+        "type": "mfa_challenge",
+        "rm": bool(remember_me),
+        "jti": str(uuid.uuid4()),
+        "iat": datetime.now(timezone.utc),
+    }
+    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)
+
 
 def create_reset_token(subject: Union[str, Any], expires_delta: Optional[timedelta] = None) -> str:
     """Create a dedicated single-use password reset token."""
@@ -61,7 +181,7 @@ def create_reset_token(subject: Union[str, Any], expires_delta: Optional[timedel
         "sub": str(subject),
         "type": "reset",
         "jti": str(uuid.uuid4()),
-        "iat": datetime.now(timezone.utc)
+        "iat": datetime.now(timezone.utc),
     }
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)
 
@@ -69,3 +189,80 @@ def create_reset_token(subject: Union[str, Any], expires_delta: Optional[timedel
 def decode_token(token: str) -> dict:
     """Safely decode and validate JWT signature and expiration."""
     return jwt.decode(token, settings.SECRET_KEY, algorithms=[ALGORITHM])
+
+
+# ─── RFC 6238 TOTP & Single-Use Backup Recovery Codes ────────────────────────
+
+def generate_totp_secret() -> str:
+    """Generate a cryptographically random 160-bit Base32 TOTP secret."""
+    return base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+
+
+def build_totp_uri(secret: str, account_label: str, issuer: str = "Dr Agri AI") -> str:
+    safe_issuer = urllib.parse.quote(issuer)
+    safe_label = urllib.parse.quote(f"{issuer}:{account_label}")
+    return f"otpauth://totp/{safe_label}?secret={secret}&issuer={safe_issuer}&algorithm=SHA1&digits=6&period=30"
+
+
+def _totp_code_for_step(secret: str, step: int, digits: int = 6) -> str:
+    padded = secret.strip().upper() + ("=" * ((8 - len(secret.strip()) % 8) % 8))
+    key = base64.b32decode(padded, casefold=True)
+    msg = struct.pack(">Q", step)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code_int = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
+    return str(code_int % (10 ** digits)).zfill(digits)
+
+
+def compute_totp_code(secret: str, for_time: Optional[int] = None) -> str:
+    ts = int(time.time() if for_time is None else for_time)
+    return _totp_code_for_step(secret, ts // 30)
+
+
+def verify_totp_code(
+    secret: str,
+    code: str,
+    *,
+    window: int = 1,
+    last_used_step: Optional[int] = None,
+    for_time: Optional[int] = None,
+) -> Tuple[bool, Optional[int]]:
+    """
+    Verifies a 6-digit TOTP code with +-window step tolerance and replay prevention.
+    Returns (is_valid, matched_step).
+    """
+    clean = re.sub(r"[\s-]", "", str(code or ""))
+    if not (secret and clean.isdigit() and len(clean) == 6):
+        return False, None
+
+    current_step = int(time.time() if for_time is None else for_time) // 30
+    for offset in range(-window, window + 1):
+        step = current_step + offset
+        if step < 0:
+            continue
+        if last_used_step is not None and step <= last_used_step:
+            continue
+        expected = _totp_code_for_step(secret, step)
+        if secrets.compare_digest(expected, clean):
+            return True, step
+    return False, None
+
+
+def generate_backup_codes(count: int = 8) -> Tuple[List[str], List[str]]:
+    """
+    Generates plaintext recovery codes (ABCD-EFGH) and matching SHA-256 hashes.
+    Plaintext codes are returned once; only hashes are stored in MongoDB.
+    """
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    plaintext: List[str] = []
+    hashed: List[str] = []
+    for _ in range(count):
+        raw = "".join(secrets.choice(alphabet) for _ in range(8))
+        formatted = f"{raw[:4]}-{raw[4:]}"
+        plaintext.append(formatted)
+        hashed.append(hash_token(raw))
+    return plaintext, hashed
+
+
+def normalize_backup_code(code: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(code or "").strip().upper())

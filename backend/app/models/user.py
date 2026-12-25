@@ -64,6 +64,10 @@ class UserResponse(UserBase):
     subscription: Optional[dict] = None
     is_premium: bool = False
     is_guest: bool = False
+    email_verified: bool = False
+    two_factor_enabled: bool = False
+    backup_codes_remaining: int = 0
+    last_login_at: Optional[datetime] = None
     
     model_config = {
         "from_attributes": True
