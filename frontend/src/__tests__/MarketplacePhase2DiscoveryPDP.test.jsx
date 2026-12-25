@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
@@ -182,5 +182,69 @@ describe('Phase 2 Marketplace Discovery, ProductCards & Dedicated 3-Section PDP'
       expect(screen.getByText('IIHR Partner Hub')).toBeTruthy();
     });
     expect(screen.getByText('Tomato Arka Samrat F1')).toBeTruthy();
+  });
+
+  it('hides 0.0 rating on unreviewed pesticide, opens 0-star review modal with category placeholder, and keeps SKU in accordions', async () => {
+    const pesticideProd = {
+      id: 'pest-cyper-1',
+      name: 'Cypermethrin 10% EC Insecticide',
+      category: 'Pesticide',
+      brand: 'Dr Agri Catalog Partner',
+      brand_verified: false,
+      seller_name: 'Dr Agri Catalog Partner',
+      seller_profile_present: false,
+      sku: 'AGRI-CYPER',
+      price: 340,
+      mrp_verified: false,
+      stock_quantity: 10,
+      gst_rate: 18,
+      tax_verified: false,
+      average_rating: 0,
+      review_count: 0,
+      images: ['/products/cypermethrin.jpg'],
+      reviews: [],
+    };
+    api.get.mockImplementation((url) => {
+      if (url === '/marketplace/supplies/pest-cyper-1') return Promise.resolve({ data: pesticideProd });
+      if (url === '/marketplace/products/pest-cyper-1/reviews') return Promise.resolve({ data: [] });
+      if (url === '/marketplace/recommendations') return Promise.resolve({ data: { related_products: [], frequently_bought_together: [] } });
+      if (url === '/marketplace/wishlist') return Promise.resolve({ data: { product_ids: [] } });
+      return Promise.resolve({ data: {} });
+    });
+
+    render(
+      <Provider store={makeStore()}>
+        <MemoryRouter initialEntries={['/marketplace/product/pest-cyper-1']}>
+          <Routes>
+            <Route path="/marketplace/product/:id" element={<ProductDetailsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Cypermethrin 10% EC Insecticide' })).toBeTruthy();
+    });
+
+    // Dedicated PDP header + fixed mobile bar present; SKU hidden until Specifications expanded
+    expect(screen.getByText('Product Details')).toBeTruthy();
+    expect(screen.getByTestId('pdp-mobile-purchase-bar')).toBeTruthy();
+    expect(screen.queryByText('AGRI-CYPER')).toBeNull();
+    expect(screen.queryByText('Frequently Bought Together')).toBeNull();
+    expect(screen.getAllByText(/Not specified by seller/i).length).toBeGreaterThanOrEqual(1);
+
+    // Expand Specifications accordion -> SKU appears cleanly
+    fireEvent.click(screen.getByRole('button', { name: 'Specifications' }));
+    expect(screen.getByText('AGRI-CYPER')).toBeTruthy();
+
+    // Zero reviews state: no 0.0 score or distribution filters shown
+    expect(screen.getByText('No reviews yet')).toBeTruthy();
+    expect(screen.queryByLabelText(/Verified Purchases Only/i)).toBeNull();
+
+    // Write a Review modal opens with 0 stars preselected and pesticide placeholder (no seed germination text)
+    fireEvent.click(screen.getByRole('button', { name: /Write a Review/i }));
+    const dialog = screen.getByRole('dialog', { name: /Write a Review/i });
+    expect(within(dialog).getByPlaceholderText(/pest\/disease control/i)).toBeTruthy();
+    expect(within(dialog).queryByPlaceholderText(/germination/i)).toBeNull();
   });
 });

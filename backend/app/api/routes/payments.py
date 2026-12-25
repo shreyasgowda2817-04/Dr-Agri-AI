@@ -269,14 +269,15 @@ async def _evaluate_coupon(db, code: Optional[str], subtotal: float, user_id: st
         vf = _ensure_utc(coupon["valid_from"])
         if vf and vf > now_dt:
             return {"valid": False, "discount": 0.0, "coupon": coupon, "reason": "This coupon is not active yet."}
-    if coupon.get("valid_until"):
-        vu = _ensure_utc(coupon["valid_until"])
+    exp_raw = coupon.get("expires_at") or coupon.get("valid_until")
+    if exp_raw:
+        vu = _ensure_utc(exp_raw)
         if vu and vu < now_dt:
             return {"valid": False, "discount": 0.0, "coupon": coupon, "reason": "This coupon has expired."}
 
-    max_uses = coupon.get("max_uses")
-    uses_cnt = int(coupon.get("uses_count") or 0)
-    if max_uses is not None and uses_cnt >= int(max_uses):
+    max_uses = coupon.get("usage_limit") if coupon.get("usage_limit") is not None else coupon.get("max_uses")
+    uses_cnt = int(coupon.get("used_count") if coupon.get("used_count") is not None else (coupon.get("uses_count") or 0))
+    if max_uses is not None and int(max_uses) > 0 and uses_cnt >= int(max_uses):
         return {"valid": False, "discount": 0.0, "coupon": coupon, "reason": "Coupon usage limit reached."}
 
     min_amt = float(coupon.get("min_order_amount") or 0.0)

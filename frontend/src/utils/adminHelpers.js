@@ -24,6 +24,7 @@ export const ADMIN_NAV_GROUPS = [
     iconKey: 'marketplace',
     items: [
       { id: 'products', label: 'Products', route: '/admin/products', description: 'Manage agricultural catalog, pricing, discounts, and bulk uploads' },
+      { id: 'data-quality', label: 'Data Quality Audit', route: '/admin/data-quality', description: 'Read-only catalog inspection across 12 product completeness and safety checks' },
       { id: 'moderation', label: 'Product Moderation', route: '/admin/moderation', description: 'Review and approve or reject seller-submitted product listings' },
       { id: 'coupons', label: 'Coupons & Promos', route: '/admin/coupons', description: 'Create, manage, and toggle discount coupon codes for checkout' },
       { id: 'categories', label: 'Categories', route: '/admin/categories', description: 'Catalog distribution and stock coverage across product categories' },

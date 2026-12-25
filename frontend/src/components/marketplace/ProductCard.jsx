@@ -18,12 +18,16 @@ const ProductCard = ({
 }) => {
   const { t } = useTranslation();
   const pricing = computeProductPricing(item, 1, 'onetime');
-  const discount = Math.round(pricing.discountPct || 0);
+  const verifiedMrpFlag = item.mrp_verified !== false;
   const originalPrice =
-    pricing.originalPrice > pricing.sellingPrice ? Math.round(pricing.originalPrice) : null;
-  const sellingPriceFormatted = Number.isInteger(pricing.sellingPrice)
-    ? pricing.sellingPrice.toLocaleString('en-IN')
-    : pricing.sellingPrice.toFixed(2);
+    verifiedMrpFlag && pricing.originalPrice > pricing.sellingPrice
+      ? Math.round(pricing.originalPrice)
+      : null;
+  const discount = originalPrice !== null ? Math.round(pricing.discountPct || 0) : 0;
+  const sellingPriceFormatted = Number(pricing.sellingPrice || 0).toLocaleString('en-IN', {
+    minimumFractionDigits: Number.isInteger(Number(pricing.sellingPrice || 0)) ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
   const originalPriceFormatted =
     originalPrice !== null ? Number(originalPrice).toLocaleString('en-IN') : null;
 
@@ -44,6 +48,11 @@ const ProductCard = ({
       <div className="relative bg-[#F8FAF8] dark:bg-[#081611] aspect-[4/3] w-full flex items-center justify-center overflow-hidden">
         <Link
           to={detailUrl}
+          onClick={() => {
+            try {
+              sessionStorage.setItem('dr_agri_mkt_scroll_y', String(window.scrollY || 0));
+            } catch {}
+          }}
           className="w-full h-full flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00875A]"
         >
           <SafeProductImage
@@ -104,7 +113,7 @@ const ProductCard = ({
                 e.stopPropagation();
                 onQuickView(item);
               }}
-              className="w-9 h-9 rounded-full border bg-white/95 dark:bg-[#13261F]/95 border-[#E5E7EB] dark:border-[#1E3B2F] text-[#64748B] dark:text-slate-300 hover:text-[#00875A] flex items-center justify-center transition-colors cursor-pointer"
+              className="hidden md:flex w-9 h-9 rounded-full border bg-white/95 dark:bg-[#13261F]/95 border-[#E5E7EB] dark:border-[#1E3B2F] text-[#64748B] dark:text-slate-300 hover:text-[#00875A] items-center justify-center transition-colors cursor-pointer"
             >
               <Eye size={15} />
             </button>
@@ -140,6 +149,11 @@ const ProductCard = ({
         {/* Product Name (15–16px bold, never truncated horizontally across scripts) */}
         <Link
           to={detailUrl}
+          onClick={() => {
+            try {
+              sessionStorage.setItem('dr_agri_mkt_scroll_y', String(window.scrollY || 0));
+            } catch {}
+          }}
           className="font-bold text-[#111827] dark:text-white text-[15px] sm:text-base leading-snug line-clamp-2 hover:text-[#00875A] dark:hover:text-[#D3F881] transition-colors break-words"
         >
           {item.name}
@@ -191,9 +205,9 @@ const ProductCard = ({
         )}
 
         {/* Bottom Price + Add / Quantity Stepper */}
-        <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-[#E5E7EB]/70 dark:border-[#1E3B2F]">
+        <div className="mt-auto pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#E5E7EB]/70 dark:border-[#1E3B2F]">
           <div className="min-w-0 flex flex-col">
-            <span className="text-[17px] sm:text-lg font-extrabold text-[#111827] dark:text-white leading-tight tabular-nums">
+            <span className="text-base sm:text-[17px] font-extrabold text-[#111827] dark:text-white leading-tight tabular-nums">
               ₹{sellingPriceFormatted}
             </span>
             {originalPriceFormatted && (
@@ -207,13 +221,13 @@ const ProductCard = ({
             <button
               type="button"
               disabled
-              className="min-h-[44px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-semibold cursor-not-allowed shrink-0"
+              className="min-h-[42px] px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-semibold cursor-not-allowed shrink-0"
             >
               {t('out_of_stock', 'Out of Stock')}
             </button>
           ) : cartQuantity > 0 && onUpdateCartQuantity ? (
             <div
-              className="min-h-[44px] inline-flex items-center rounded-xl bg-[#00875A] text-white overflow-hidden shrink-0"
+              className="min-h-[42px] inline-flex items-center rounded-xl bg-[#00875A] text-white overflow-hidden shrink-0"
               role="group"
               aria-label={`Quantity controls for ${item.name}`}
             >
@@ -224,12 +238,12 @@ const ProductCard = ({
                   e.stopPropagation();
                   onUpdateCartQuantity(item, cartQuantity - 1);
                 }}
-                className="w-9 h-11 flex items-center justify-center hover:bg-[#006B45] transition-colors cursor-pointer"
+                className="w-8 h-[42px] flex items-center justify-center hover:bg-[#006B45] transition-colors cursor-pointer"
               >
-                <Minus size={15} strokeWidth={2.5} />
+                <Minus size={14} strokeWidth={2.5} />
               </button>
               <span
-                className="min-w-[24px] text-center text-sm font-bold tabular-nums px-0.5"
+                className="min-w-[20px] text-center text-sm font-bold tabular-nums px-0.5"
                 data-testid={`card-qty-${item.id}`}
               >
                 {cartQuantity}
@@ -242,9 +256,9 @@ const ProductCard = ({
                   e.stopPropagation();
                   onUpdateCartQuantity(item, cartQuantity + 1);
                 }}
-                className="w-9 h-11 flex items-center justify-center hover:bg-[#006B45] transition-colors disabled:opacity-50 cursor-pointer"
+                className="w-8 h-[42px] flex items-center justify-center hover:bg-[#006B45] transition-colors disabled:opacity-50 cursor-pointer"
               >
-                <Plus size={15} strokeWidth={2.5} />
+                <Plus size={14} strokeWidth={2.5} />
               </button>
             </div>
           ) : (
@@ -255,7 +269,7 @@ const ProductCard = ({
                 e.stopPropagation();
                 onAddToCart?.(item, 1);
               }}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[#E8F5E9] hover:bg-[#00875A] text-[#006B45] hover:text-white dark:bg-[#00875A] dark:hover:bg-[#006B45] dark:text-white border border-[#00875A]/30 text-sm font-semibold inline-flex items-center justify-center gap-1 transition-colors shrink-0 cursor-pointer"
+              className="min-h-[42px] px-3 rounded-xl bg-[#E8F5E9] hover:bg-[#00875A] text-[#006B45] hover:text-white dark:bg-[#00875A] dark:hover:bg-[#006B45] dark:text-white border border-[#00875A]/30 text-sm font-semibold inline-flex items-center justify-center gap-1 transition-colors shrink-0 cursor-pointer"
             >
               <Plus size={16} strokeWidth={2.5} />
               <span>{t('mkt_add_short', 'Add')}</span>

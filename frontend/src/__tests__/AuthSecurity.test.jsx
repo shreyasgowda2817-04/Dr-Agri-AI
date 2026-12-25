@@ -477,9 +477,12 @@ describe('Enterprise Authentication & Security Flows', () => {
     fireEvent.submit(emailInput.closest('form'));
     await waitFor(() => {
       expect(screen.getByText("We couldn't sign you in right now. Please try again in a moment.")).toBeTruthy();
-      expect(screen.getByText(/req-abc-12345/)).toBeTruthy();
+      expect(screen.queryByText(/req-abc-12345/)).toBeNull();
+      expect(screen.getByRole('button', { name: /Technical details/i })).toBeTruthy();
       expect(screen.getByRole('button', { name: /Try Again/i })).toBeTruthy();
     });
+    fireEvent.click(screen.getByRole('button', { name: /Technical details/i }));
+    expect(screen.getByText(/req-abc-12345/)).toBeTruthy();
     expect(screen.queryByText(/Internal server error/i)).toBeNull();
 
     // Retry re-invokes login and handles timeout cleanly

@@ -75,10 +75,13 @@ def _build_category_specifications(p: dict, seller_name: str, seller_verified: b
     cat = str(p.get("category") or "General")
     cat_l = cat.lower()
     pid = str(p.get("id") or "")
+    has_seller = bool(seller_name and seller_name != "Dr Agri Catalog Partner")
+    seller_val = f"{seller_name}{' (Verified)' if seller_verified else ''}" if has_seller else "Not specified by seller"
     specs: List[Dict[str, str]] = [
         {"label": "Category", "value": cat},
         {"label": "Catalog SKU", "value": str(p.get("sku") or (f"AGRI-{pid[:6].upper()}" if pid else "Catalog Item"))},
-        {"label": "Seller", "value": f"{seller_name}{' (Verified)' if seller_verified else ''}"},
+        {"label": "Manufacturer / Brand", "value": str(p.get("manufacturer") or p.get("brand")) if (p.get("manufacturer") or p.get("brand")) else "Not specified by seller"},
+        {"label": "Seller", "value": seller_val},
     ]
     if p.get("pack_size") or p.get("weight") or p.get("unit"):
         specs.append({"label": "Pack / Unit", "value": str(p.get("pack_size") or p.get("weight") or p.get("unit"))})
@@ -90,7 +93,6 @@ def _build_category_specifications(p: dict, seller_name: str, seller_verified: b
         if p.get("plant_age_months"):
             specs.append({"label": "Plant Age", "value": f"{p.get('plant_age_months')} months"})
         specs.append({"label": "Dispatch Form", "value": str(p.get("dispatch_form") or "Live nursery polybag / root ball")})
-        specs.append({"label": "Care Guidance", "value": "Inspect leaf turgor on arrival; transplant during cool morning or evening hours."})
     elif cat_l == "seeds":
         if p.get("variety"):
             specs.append({"label": "Seed Variety", "value": str(p.get("variety"))})
@@ -98,24 +100,21 @@ def _build_category_specifications(p: dict, seller_name: str, seller_verified: b
             specs.append({"label": "Tested Germination", "value": str(p.get("germination_rate"))})
         if p.get("sowing_season"):
             specs.append({"label": "Suitable Season", "value": str(p.get("sowing_season"))})
-        specs.append({"label": "Seed Lot Verification", "value": "Check printed lot number and test date on packet before sowing."})
     elif "fertilizer" in cat_l:
         if p.get("npk_ratio"):
             specs.append({"label": "Nutrient Analysis", "value": str(p.get("npk_ratio"))})
-        specs.append({"label": "Origin Grade", "value": "Organic Input" if p.get("is_organic") else "Conventional Nutrient Input"})
-        specs.append({"label": "Application Check", "value": "Follow soil test rates and avoid excess application before heavy rain."})
+        if p.get("is_organic"):
+            specs.append({"label": "Classification", "value": "Organic Fertilizer (Seller-declared)"})
     elif cat_l in ("pesticide", "fungicide"):
         if p.get("active_ingredient"):
             specs.append({"label": "Active Ingredient", "value": str(p.get("active_ingredient"))})
         if p.get("pre_harvest_interval_days"):
             specs.append({"label": "Pre-Harvest Interval", "value": f"{p.get('pre_harvest_interval_days')} days"})
-        specs.append({"label": "Safety Requirement", "value": "Wear gloves and mask while mixing; read statutory bottle leaflet."})
-    elif cat_l == "equipment":
+    elif cat_l in ("equipment", "farming tools", "irrigation", "machinery"):
         if p.get("material"):
             specs.append({"label": "Build Material", "value": str(p.get("material"))})
         if p.get("warranty_months"):
             specs.append({"label": "Warranty", "value": f"{p.get('warranty_months')} months"})
-        specs.append({"label": "Handling & Storage", "value": "Clean and dry after field operation; store away from moisture."})
 
     crops_list = [str(c).strip() for c in (p.get("target_crops") or []) if str(c).strip()]
     if crops_list:
@@ -221,6 +220,9 @@ def _enrich_variant(v: dict, fallback_gst: float) -> dict:
     v_copy["discount_percentage"] = disc
     v_copy["stock_quantity"] = int(v_copy.get("stock_quantity") or 0)
     v_copy["gst_rate"] = float(v_copy.get("gst_rate") if v_copy.get("gst_rate") is not None else fallback_gst)
+    v_copy["image_url"] = str(v_copy["image_url"]).strip() if _is_valid_image_url(v_copy.get("image_url")) else None
+    if v_copy.get("sku"):
+        v_copy["sku"] = str(v_copy["sku"])
     return v_copy
 
 
@@ -259,9 +261,20 @@ def _enrich_product(
         seller_name = "Dr Agri Catalog Partner"
         seller_verified = False
 
+    raw_brand = str(raw.get("brand") or "").strip()
+    raw_manufacturer = str(raw.get("manufacturer") or "").strip()
+    raw_pack_size = str(raw.get("pack_size") or raw.get("weight") or raw.get("unit") or "").strip()
+
     p["seller_name"] = seller_name
     p["seller_verified"] = seller_verified
-    p["brand"] = str(p.get("brand") or seller_name)
+    p["seller_profile_present"] = bool(seller_doc or str(raw.get("seller_name") or "").strip())
+    p["brand"] = raw_brand if raw_brand else seller_name
+    p["brand_verified"] = bool(raw_brand)
+    p["manufacturer"] = raw_manufacturer or (raw_brand or None)
+    p["manufacturer_verified"] = bool(raw_manufacturer or raw_brand)
+    p["pack_size_verified"] = bool(raw_pack_size)
+    p["tax_verified"] = raw.get("gst_rate") is not None
+    p["storage_instructions"] = str(raw.get("storage_instructions") or "").strip() or None
     p["sku"] = str(p.get("sku") or (f"AGRI-{pid[:6].upper()}" if pid else "AGRI-ITEM"))
     p["gst_rate"] = float(p.get("gst_rate") if p.get("gst_rate") is not None else _default_gst_rate(cat))
     p["return_policy_days"] = int(
@@ -285,6 +298,7 @@ def _enrich_product(
     p["price"] = price
     p["discount_percentage"] = disc
     p["original_price"] = orig_price
+    p["mrp_verified"] = bool(explicit_orig and float(explicit_orig) > price)
 
     raw_variants = p.get("variants") if isinstance(p.get("variants"), list) else []
     p["variants"] = [_enrich_variant(v, p["gst_rate"]) for v in raw_variants]
@@ -663,7 +677,12 @@ async def get_marketplace_recommendations(
         for p in visible
     ]
 
-    based_on_crops = [p for p in enriched if p.get("ai_guidance", {}).get("recommended") and p.get("id") != product_id][:limit]
+    based_on_crops = [
+        p for p in enriched
+        if p.get("ai_guidance", {}).get("recommended")
+        and p.get("id") != product_id
+        and int(p.get("stock_quantity") or 0) > 0
+    ][:limit]
 
     anchor = next((p for p in enriched if p.get("id") == product_id), None) if product_id else None
     related_products: List[dict] = []
@@ -674,7 +693,7 @@ async def get_marketplace_recommendations(
         a_crops = {str(c).lower() for c in (anchor.get("target_crops") or []) if c}
         scored_rel = []
         for cand in enriched:
-            if cand["id"] == anchor["id"]:
+            if cand["id"] == anchor["id"] or int(cand.get("stock_quantity") or 0) <= 0:
                 continue
             score = 0
             if str(cand.get("category") or "").lower() == a_cat:
@@ -686,7 +705,7 @@ async def get_marketplace_recommendations(
         scored_rel.sort(key=lambda pair: (pair[1], float(pair[0].get("average_rating") or 0.0)), reverse=True)
         related_products = [pair[0] for pair in scored_rel[:limit]]
 
-        # Check real order co-occurrence first
+        # Check real verified order co-occurrence first (never fabricate chemical mixes)
         try:
             co_counts: Dict[str, int] = {}
             past_orders = await db["orders"].find({"status": {"$nin": ["cancelled", "cancelled_cod"]}}).limit(200).to_list(200)
@@ -697,25 +716,22 @@ async def get_marketplace_recommendations(
                         if other_pid and other_pid != anchor["id"]:
                             co_counts[other_pid] = co_counts.get(other_pid, 0) + 1
             if co_counts:
-                emap = {p["id"]: p for p in enriched}
+                emap = {p["id"]: p for p in enriched if int(p.get("stock_quantity") or 0) > 0}
                 ranked_ids = sorted(co_counts.keys(), key=lambda pid: co_counts[pid], reverse=True)
                 frequently_bought_together = [emap[pid] for pid in ranked_ids if pid in emap][:3]
         except Exception:
             pass
 
-        if not frequently_bought_together:
-            # Deterministic complementary pairing by input category
-            complementary_map = {
-                "seeds": ("bio fertilizer", "organic fertilizer", "fertilizer"),
-                "nursery": ("organic fertilizer", "bio fertilizer"),
-                "fertilizer": ("seeds", "pesticide"),
-                "pesticide": ("equipment", "fungicide"),
-                "fungicide": ("equipment", "bio fertilizer"),
-            }
-            targets = complementary_map.get(a_cat, ("organic fertilizer", "fertilizer"))
+        # Only pair non-chemical seed/nursery inputs with verified crop-matched bio/organic nutrients;
+        # never invent chemical-to-chemical combinations without verified purchase history.
+        if not frequently_bought_together and a_cat in ("seeds", "nursery") and a_crops:
+            safe_bio_targets = ("bio fertilizer", "organic fertilizer")
             frequently_bought_together = [
                 p for p in enriched
-                if p["id"] != anchor["id"] and str(p.get("category") or "").lower() in targets and int(p.get("stock_quantity") or 0) > 0
+                if p["id"] != anchor["id"]
+                and str(p.get("category") or "").lower() in safe_bio_targets
+                and int(p.get("stock_quantity") or 0) > 0
+                and bool(a_crops & {str(c).lower() for c in (p.get("target_crops") or []) if c})
             ][:3]
 
     return {
@@ -1097,6 +1113,18 @@ async def get_recently_viewed(
     ]
 
 
+def _parse_offer_dt(val: Any) -> Optional[datetime]:
+    if not val:
+        return None
+    if isinstance(val, datetime):
+        return val if val.tzinfo else val.replace(tzinfo=timezone.utc)
+    try:
+        dt = datetime.fromisoformat(str(val).replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
 @router.get("/offers")
 async def get_active_offers(db=Depends(get_mongo_db)):
     """Returns active coupons & delivery threshold offers configured in MongoDB business settings."""
@@ -1108,22 +1136,33 @@ async def get_active_offers(db=Depends(get_mongo_db)):
         coupons = []
     active_coupons = []
     for c in (coupons or []):
-        if c.get("max_uses") is not None and int(c.get("uses_count") or 0) >= int(c["max_uses"]):
+        code = str(c.get("code") or "").strip().upper()
+        if not code:
             continue
-        vu = c.get("valid_until")
-        if vu and isinstance(vu, datetime):
-            vu_utc = vu if vu.tzinfo else vu.replace(tzinfo=timezone.utc)
-            if vu_utc < now_dt:
-                continue
+        limit_val = c.get("usage_limit") if c.get("usage_limit") is not None else c.get("max_uses")
+        used_val = int(c.get("used_count") if c.get("used_count") is not None else (c.get("uses_count") or 0))
+        if limit_val is not None and int(limit_val) > 0 and used_val >= int(limit_val):
+            continue
+        vu_utc = _parse_offer_dt(c.get("expires_at") or c.get("valid_until"))
+        if vu_utc and vu_utc < now_dt:
+            continue
+        raw_dtype = str(c.get("discount_type") or "percentage").strip().lower()
+        norm_dtype = "flat" if raw_dtype == "flat" else "percentage"
+        raw_dval = c.get("discount_value") if c.get("discount_value") is not None else c.get("discount_percentage")
+        dval = float(raw_dval or 0.0)
+        if dval <= 0:
+            continue
+        pct_val = dval if norm_dtype == "percentage" else float(c.get("discount_percentage") or 0.0)
+        max_cap = c.get("max_discount_cap") if c.get("max_discount_cap") is not None else c.get("max_discount_amount")
         active_coupons.append({
             "id": str(c.get("id") or c.get("_id") or ""),
-            "code": c.get("code"),
-            "discount_type": c.get("discount_type") or "percentage",
-            "discount_percentage": float(c.get("discount_percentage") or 0.0),
-            "discount_value": float(c.get("discount_value") if c.get("discount_value") is not None else (c.get("discount_percentage") or 0.0)),
+            "code": code,
+            "discount_type": norm_dtype,
+            "discount_percentage": round(pct_val, 2),
+            "discount_value": round(dval, 2),
             "min_order_amount": float(c.get("min_order_amount") or 0.0),
-            "max_discount_cap": float(c["max_discount_cap"]) if c.get("max_discount_cap") is not None else None,
-            "description": c.get("description") or f"Save on eligible agricultural inputs with {c.get('code')}",
+            "max_discount_cap": float(max_cap) if max_cap is not None else None,
+            "description": c.get("description") or f"Save on eligible agricultural inputs with {code}",
         })
 
     delivery_offer = {

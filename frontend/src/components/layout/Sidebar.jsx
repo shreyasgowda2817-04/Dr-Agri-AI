@@ -74,7 +74,7 @@ const Sidebar = ({ isOpen, setIsOpen }) => {
             onClick={handleNavClick}
             className="flex items-center space-x-3 hover:opacity-90 transition cursor-pointer min-w-0 group"
           >
-            <LogoIcon size={38} className="drop-shadow-sm" />
+            <LogoIcon size={38} />
             <div className={`flex items-center gap-1.5 ${!isOpen ? 'lg:hidden' : 'flex'}`}>
               <span className="font-extrabold text-xl tracking-tight text-gray-900 dark:text-white truncate">{t("dr_agri_ai")}</span>
               {(user?.is_premium || user?.tier === 'pro') && (

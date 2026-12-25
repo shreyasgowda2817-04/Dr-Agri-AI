@@ -1,11 +1,13 @@
-const CACHE_NAME = 'dr-agri-v6';
+const CACHE_NAME = 'dr-agri-v7';
 const urlsToCache = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/favicon.svg',
-  '/logo-192.webp',
-  '/logo-192.png'
+  '/icons/favicon.ico?v=2',
+  '/icons/favicon-16x16.png?v=2',
+  '/icons/favicon-32x32.png?v=2',
+  '/icons/apple-touch-icon.png?v=2',
+  '/icons/icon-192x192.png?v=2'
 ];
 
 self.addEventListener('install', event => {
@@ -127,8 +129,8 @@ self.addEventListener('push', (event) => {
   const title = data.title || 'Dr Agri AI';
   const options = {
     body: data.body || '',
-    icon: '/logo-192.png',
-    badge: '/logo-192.png',
+    icon: '/icons/icon-192x192.png?v=2',
+    badge: '/icons/icon-96x96.png?v=2',
     tag: data.id || data.category || 'dragri-alert',
     data: { url: data.url || '/notifications' },
     renotify: false,

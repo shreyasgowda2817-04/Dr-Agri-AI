@@ -17,6 +17,7 @@ import NotificationDropdown from './NotificationDropdown';
 import { setAppLanguage } from '../../utils/languageUtils';
 import NotificationListener from '../NotificationListener';
 import WorkspaceSwitcher from './WorkspaceSwitcher';
+import { LogoIcon } from '../common/AppLogo';
 
 const GROUP_ICONS = {
   users: Users,
@@ -162,9 +163,7 @@ const AdminLayout = () => {
       >
         <div className={`h-16 px-4 border-b border-[#E2E8F0] dark:border-slate-800 flex items-center justify-between shrink-0 ${!isSidebarOpen ? 'lg:justify-center' : ''}`}>
           <Link to={homeRoute} className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#047857] flex items-center justify-center text-white shrink-0">
-              <ShieldCheck size={18} />
-            </div>
+            <LogoIcon size={32} />
             <div className={`${!isSidebarOpen ? 'lg:hidden' : 'block'} min-w-0`}>
               <p className="agri-sidebar-brand text-[#0F172A] dark:text-white leading-none">
                 {isWarehouseManager ? 'Dr Agri Warehouse' : 'Dr Agri Admin'}

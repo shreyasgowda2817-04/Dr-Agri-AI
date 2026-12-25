@@ -222,6 +222,74 @@ const Register = () => {
     }
   };
 
+  const handleRequestEmailSignupOtp = async () => {
+    if (isLoading || otpResendCooldown > 0) return;
+    if (!formData.name.trim()) {
+      setErrorInfo({ message: t('auth_err_full_name', 'Please enter your full name.') });
+      return;
+    }
+    if (!validateEmailFormat(formData.email)) {
+      setErrorInfo({ message: t('auth_err_invalid_email', 'Please enter a valid email address.') });
+      return;
+    }
+    if (!acceptedTerms) {
+      setErrorInfo({ message: 'Please accept the Terms of Service and Privacy Policy to continue.' });
+      return;
+    }
+    lastRetryRef.current = handleRequestEmailSignupOtp;
+    setErrorInfo(null);
+    setIsLoading(true);
+    try {
+      const langLocale = currentLang.startsWith('kn')
+        ? 'kn-IN'
+        : currentLang.startsWith('hi')
+          ? 'hi-IN'
+          : 'en-US';
+      const res = await api.post('/auth/email-otp/request', {
+        email: formData.email.trim(),
+        preferred_language: langLocale,
+      });
+      setOtpSent(true);
+      setOtp('');
+      setOtpExpirySecs(Number(res.data?.expires_in_seconds || 300));
+      setOtpResendCooldown(Number(res.data?.resend_after_seconds || 30));
+      toast.success(t('auth_otp_sent_toast', 'Verification code sent to your email.'));
+    } catch (err) {
+      setErrorInfo(parseAuthError(err, t, { context: 'otp' }));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleVerifyEmailSignup = async (e) => {
+    e.preventDefault();
+    if (isLoading || !otp.trim()) return;
+    lastRetryRef.current = () => handleVerifyEmailSignup({ preventDefault: () => {} });
+    setErrorInfo(null);
+    setIsLoading(true);
+    try {
+      const langLocale = currentLang.startsWith('kn')
+        ? 'kn-IN'
+        : currentLang.startsWith('hi')
+          ? 'hi-IN'
+          : 'en-US';
+      const res = await api.post('/auth/email-otp/verify', {
+        email: formData.email.trim(),
+        otp: otp.trim(),
+        name: formData.name.trim(),
+        preferred_language: langLocale,
+        remember_me: true,
+        is_registration: true,
+        accepted_terms: true,
+      });
+      completeSignup(res.data);
+    } catch (err) {
+      setErrorInfo(parseAuthError(err, t, { context: 'otp' }));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleVerifyMobileSignup = async (e) => {
     e.preventDefault();
     if (isLoading || !otp.trim()) return;
@@ -268,29 +336,33 @@ const Register = () => {
         onRetry={errorInfo?.retryable ? () => lastRetryRef.current?.() : null}
       />
 
-      {providers.mobile_otp && (
+      {(providers.mobile_otp || providers.email_otp) && (
         <div
-          className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/60 rounded-xl mb-5"
+          className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 p-1 bg-slate-100 dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/60 rounded-xl mb-5"
           role="tablist"
           aria-label="Registration method"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={regMode === 'mobile_otp'}
-            onClick={() => {
-              userSelectedModeRef.current = true;
-              setRegMode('mobile_otp');
-              setErrorInfo(null);
-            }}
-            className={`min-h-[44px] px-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
-              regMode === 'mobile_otp'
-                ? 'bg-white dark:bg-[#096B50] text-[#103D32] dark:text-white shadow-2xs'
-                : 'text-slate-600 dark:text-emerald-100/80'
-            }`}
-          >
-            {t('auth_mobile_otp', 'Mobile OTP')}
-          </button>
+          {providers.mobile_otp && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={regMode === 'mobile_otp'}
+              onClick={() => {
+                userSelectedModeRef.current = true;
+                setRegMode('mobile_otp');
+                setOtpSent(false);
+                setOtp('');
+                setErrorInfo(null);
+              }}
+              className={`min-h-[44px] px-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
+                regMode === 'mobile_otp'
+                  ? 'bg-white dark:bg-[#096B50] text-[#103D32] dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-emerald-100/80'
+              }`}
+            >
+              {t('auth_mobile_otp', 'Mobile OTP')}
+            </button>
+          )}
           <button
             type="button"
             role="tab"
@@ -298,6 +370,8 @@ const Register = () => {
             onClick={() => {
               userSelectedModeRef.current = true;
               setRegMode('email');
+              setOtpSent(false);
+              setOtp('');
               setErrorInfo(null);
             }}
             className={`min-h-[44px] px-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
@@ -308,10 +382,191 @@ const Register = () => {
           >
             {t('auth_email_password', 'Email & Password')}
           </button>
+          {providers.email_otp && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={regMode === 'email_otp'}
+              onClick={() => {
+                userSelectedModeRef.current = true;
+                setRegMode('email_otp');
+                setOtpSent(false);
+                setOtp('');
+                setErrorInfo(null);
+              }}
+              className={`min-h-[44px] px-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
+                regMode === 'email_otp'
+                  ? 'bg-white dark:bg-[#096B50] text-[#103D32] dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-emerald-100/80'
+              }`}
+            >
+              {t('auth_email_otp', 'Email OTP')}
+            </button>
+          )}
         </div>
       )}
 
-      {regMode === 'mobile_otp' && providers.mobile_otp ? (
+      {regMode === 'email_otp' && providers.email_otp ? (
+        <form onSubmit={handleVerifyEmailSignup} noValidate className="space-y-3.5">
+          <div>
+            <label htmlFor="reg-otp-name" className="block text-slate-700 dark:text-emerald-100 text-sm font-bold mb-1.5">
+              {t('reg_full_name', 'Full Name')}
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+                <User size={18} />
+              </div>
+              <input
+                id="reg-otp-name"
+                type="text"
+                name="name"
+                required
+                disabled={otpSent}
+                placeholder="Enter your full name"
+                className={`${inputBase} disabled:opacity-70`}
+                value={formData.name}
+                onChange={handleChange}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="reg-otp-email" className="block text-slate-700 dark:text-emerald-100 text-sm font-bold mb-1.5">
+              {t('email_address', 'Email Address')}
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+                <Mail size={18} />
+              </div>
+              <input
+                id="reg-otp-email"
+                type="email"
+                name="email"
+                required
+                disabled={otpSent}
+                autoComplete="email"
+                placeholder="Enter your email"
+                className={`${inputBase} disabled:opacity-70`}
+                value={formData.email}
+                onChange={handleChange}
+              />
+            </div>
+            {otpSent && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOtpSent(false);
+                  setOtp('');
+                  setOtpExpirySecs(0);
+                  setOtpResendCooldown(0);
+                  setErrorInfo(null);
+                }}
+                className="mt-1.5 min-h-[40px] text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline cursor-pointer"
+              >
+                {t('auth_change_email', 'Change email address')}
+              </button>
+            )}
+          </div>
+
+          <label className="min-h-[44px] flex items-start gap-2.5 cursor-pointer py-1">
+            <input
+              type="checkbox"
+              checked={acceptedTerms}
+              onChange={(e) => setAcceptedTerms(e.target.checked)}
+              className="w-4 h-4 mt-1 accent-[#096B50] dark:accent-[#D3F881] rounded shrink-0 dark:[color-scheme:dark]"
+            />
+            <span className="text-xs text-slate-600 dark:text-emerald-100/85 leading-relaxed">
+              {t('reg_terms_prefix', 'I agree to the')}{' '}
+              <Link to="/terms" className="font-bold text-[#096B50] dark:text-[#D3F881] hover:underline">
+                {t('reg_terms_service', 'Terms of Service')}
+              </Link>{' '}
+              &{' '}
+              <Link to="/privacy" className="font-bold text-[#096B50] dark:text-[#D3F881] hover:underline">
+                {t('reg_privacy_policy', 'Privacy Policy')}
+              </Link>
+            </span>
+          </label>
+
+          {!otpSent ? (
+            <button
+              type="button"
+              onClick={handleRequestEmailSignupOtp}
+              disabled={isLoading}
+              className="w-full min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3 rounded-xl font-bold transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+            >
+              {isLoading ? (
+                <>
+                  <Loader2 className="animate-spin" size={18} />
+                  <span>{t('auth_sending_code', 'Sending code...')}</span>
+                </>
+              ) : (
+                t('auth_send_otp', 'Send 6-Digit Code')
+              )}
+            </button>
+          ) : (
+            <>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="reg-email-otp-code" className="text-slate-700 dark:text-emerald-100 text-sm font-bold">
+                    Enter 6-Digit Email Code
+                  </label>
+                  {otpExpirySecs > 0 && (
+                    <span className="text-xs font-semibold text-slate-500 dark:text-emerald-200/80 inline-flex items-center gap-1">
+                      <Clock size={12} />
+                      {formatMMSS(otpExpirySecs)}
+                    </span>
+                  )}
+                </div>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
+                    <KeyRound size={18} />
+                  </div>
+                  <input
+                    id="reg-email-otp-code"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    required
+                    placeholder="000000"
+                    className={`${inputBase} tracking-widest font-bold`}
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRequestEmailSignupOtp}
+                  disabled={isLoading || otpResendCooldown > 0}
+                  className="min-h-[48px] px-4 rounded-xl border border-slate-200 dark:border-emerald-900/70 text-xs font-bold text-slate-700 dark:text-emerald-100 disabled:opacity-60 cursor-pointer shrink-0"
+                >
+                  {otpResendCooldown > 0
+                    ? t('auth_resend_in', {
+                        seconds: otpResendCooldown,
+                        defaultValue: `Resend in ${otpResendCooldown}s`,
+                      })
+                    : t('auth_resend_code', 'Resend code')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isLoading || otp.length < 4}
+                  className="flex-1 min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3 rounded-xl font-bold transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                >
+                  {isLoading ? (
+                    <Loader2 className="animate-spin" size={18} />
+                  ) : (
+                    t('reg_complete_signup', 'Complete Registration')
+                  )}
+                </button>
+              </div>
+            </>
+          )}
+        </form>
+      ) : regMode === 'mobile_otp' && providers.mobile_otp ? (
         <form onSubmit={handleVerifyMobileSignup} className="space-y-4">
           <div>
             <label

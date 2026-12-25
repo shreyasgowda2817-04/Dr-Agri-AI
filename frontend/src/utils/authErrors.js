@@ -76,15 +76,22 @@ export function parseAuthError(err, t, { context = 'login' } = {}) {
 
   if (status === 502 || status === 503 || status === 504) {
     const safe503 = sanitizeBackendDetail(rawDetail);
+    const isEmailDelivery =
+      safe503 && /\b(verification code|verification email|reset email|unable to send)\b/i.test(safe503);
     const isDeliverySpecific =
       context !== 'login' &&
       safe503 &&
-      /\b(sms|otp|reset email|verification email)\b/i.test(safe503);
+      /\b(sms|otp|reset email|verification email|verification code|unable to send)\b/i.test(safe503);
     return {
-      code: 'unavailable',
-      message: isDeliverySpecific
-        ? safe503
-        : translate('auth_err_unavailable', 'Our service is temporarily unavailable. Please try again later.'),
+      code: isEmailDelivery ? 'email_delivery_failed' : 'unavailable',
+      message: isEmailDelivery
+        ? translate(
+            'auth_err_email_delivery',
+            'Unable to send verification code. Please try again shortly or continue with Google.'
+          )
+        : isDeliverySpecific
+          ? safe503
+          : translate('auth_err_unavailable', 'Our service is temporarily unavailable. Please try again later.'),
       retryable: true,
       requestId,
     };
@@ -101,9 +108,16 @@ export function parseAuthError(err, t, { context = 'login' } = {}) {
   }
 
   if (status === 429 || status === 423) {
+    const safe429 = sanitizeBackendDetail(rawDetail);
+    const isCooldown =
+      context === 'otp' &&
+      safe429 &&
+      /\b(wait|seconds|cooldown)\b/i.test(safe429);
     return {
-      code: 'rate_limit',
-      message: translate('auth_err_too_many_attempts', 'Too many attempts. Please wait before trying again.'),
+      code: isCooldown ? 'otp_cooldown' : 'rate_limit',
+      message: isCooldown
+        ? translate('auth_err_otp_cooldown', 'Please wait 30 seconds before requesting another code.')
+        : translate('auth_err_too_many_attempts', 'Too many attempts. Please wait before trying again.'),
       retryable: false,
       requestId,
     };
@@ -120,9 +134,12 @@ export function parseAuthError(err, t, { context = 'login' } = {}) {
     }
     if (context === 'otp') {
       const safeOtp = sanitizeBackendDetail(rawDetail);
+      const isExpired = safeOtp && /\bexpired\b/i.test(safeOtp);
       return {
-        code: 'invalid_otp',
-        message: safeOtp || translate('auth_err_invalid_otp', 'Invalid or expired verification code. Please try again.'),
+        code: isExpired ? 'otp_expired' : 'invalid_otp',
+        message: isExpired
+          ? translate('auth_err_otp_expired', 'Your code has expired. Request a new code.')
+          : translate('auth_err_otp_incorrect', 'Incorrect verification code. Please try again.'),
         retryable: false,
         requestId,
       };
@@ -133,6 +150,18 @@ export function parseAuthError(err, t, { context = 'login' } = {}) {
       retryable: false,
       requestId,
     };
+  }
+
+  if (status === 400 && context === 'otp') {
+    const safe400 = sanitizeBackendDetail(rawDetail);
+    if (safe400 && /\bexpired\b/i.test(safe400)) {
+      return {
+        code: 'otp_expired',
+        message: translate('auth_err_otp_expired', 'Your code has expired. Request a new code.'),
+        retryable: false,
+        requestId,
+      };
+    }
   }
 
   if (status === 403) {

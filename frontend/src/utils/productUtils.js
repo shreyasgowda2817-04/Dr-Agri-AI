@@ -22,42 +22,21 @@ export function isValidImageUrl(url) {
 }
 
 export function getCategoryFallbackSvgUrl(category = 'Product', name = '') {
-  const cat = String(category || 'Product').trim();
-  const low = cat.toLowerCase();
-  let glyph = '📦';
-  let subtitle = cat || 'Agri Supply';
-
-  if (low.includes('nursery')) {
-    glyph = '🪴';
-    subtitle = 'Live Nursery Plant';
-  } else if (low.includes('seed')) {
-    glyph = '🌱';
-    subtitle = 'Agricultural Seeds';
-  } else if (low.includes('organic')) {
-    glyph = '♻️';
-    subtitle = 'Organic Input';
-  } else if (low.includes('bio') || low.includes('fertilizer')) {
-    glyph = '🧪';
-    subtitle = 'Crop Nutrition';
-  } else if (low.includes('pesticide') || low.includes('fungicide')) {
-    glyph = '🛡️';
-    subtitle = 'Crop Protection';
-  } else if (low.includes('equipment')) {
-    glyph = '🚜';
-    subtitle = 'Farm Equipment';
-  }
-
+  const subtitle = String(category || 'Agricultural Input').trim().replace(/[<>&"']/g, ' ');
   const safeTitle = String(name || subtitle)
     .replace(/[<>&"']/g, ' ')
-    .slice(0, 28);
-  const safeSub = String(subtitle).replace(/[<>&"']/g, ' ');
+    .slice(0, 32);
 
+  // Honest "Product Image Unavailable" placeholder (never fabricates chemical bottles or synthetic labels)
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
-    <rect width="400" height="400" fill="#F0FDF4"/>
-    <circle cx="200" cy="175" r="74" fill="#DCFCE7" stroke="#047857" stroke-opacity="0.2" stroke-width="3"/>
-    <text x="200" y="196" text-anchor="middle" font-size="68">${glyph}</text>
-    <text x="200" y="286" text-anchor="middle" font-family="system-ui, sans-serif" font-size="16" font-weight="700" fill="#065F46">${safeSub}</text>
-    <text x="200" y="314" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="#475569">${safeTitle}</text>
+    <rect width="400" height="400" fill="#F8FAF8"/>
+    <rect x="132" y="102" width="136" height="110" rx="16" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="2.5"/>
+    <path d="M168 176 L192 148 L214 170 L226 158 L244 176 Z" fill="#CBD5E1"/>
+    <circle cx="176" cy="134" r="10" fill="#CBD5E1"/>
+    <line x1="150" y1="120" x2="250" y2="196" stroke="#94A3B8" stroke-width="3" stroke-linecap="round"/>
+    <text x="200" y="246" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" font-weight="700" fill="#111827">Product Image Unavailable</text>
+    <text x="200" y="272" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#00875A">${subtitle}</text>
+    <text x="200" y="294" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11.5" fill="#64748B">${safeTitle}</text>
   </svg>`;
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
 }
@@ -137,6 +116,7 @@ export function getCategorySpecifications(product) {
   if (!product) return [];
   const cat = String(product.category || 'General');
   const catLow = cat.toLowerCase();
+  const hasRealSeller = Boolean(product.seller_profile_present !== false && product.seller_name && product.seller_name !== 'Dr Agri Catalog Partner');
   const rows = [
     { label: 'Category', value: cat },
     {
@@ -144,10 +124,14 @@ export function getCategorySpecifications(product) {
       value: product.sku || (product.id ? `AGRI-${String(product.id).slice(0, 6).toUpperCase()}` : 'Catalog Item'),
     },
     {
+      label: 'Manufacturer / Brand',
+      value: product.manufacturer || (product.brand_verified !== false && product.brand && product.brand !== 'Dr Agri Catalog Partner' ? product.brand : 'Not specified by seller'),
+    },
+    {
       label: 'Seller',
-      value: product.seller_name
+      value: hasRealSeller
         ? `${product.seller_name}${product.seller_verified ? ' (Verified)' : ''}`
-        : 'Dr Agri Catalog Partner',
+        : 'Not specified by seller',
     },
   ];
   if (product.pack_size || product.weight || product.unit) {
@@ -160,22 +144,20 @@ export function getCategorySpecifications(product) {
   if (catLow === 'nursery') {
     if (product.variety) rows.push({ label: 'Variety / Rootstock', value: String(product.variety) });
     if (product.plant_age_months) rows.push({ label: 'Plant Age', value: `${product.plant_age_months} months` });
-    rows.push({ label: 'Dispatch Form', value: product.dispatch_form || 'Live nursery polybag / root ball' });
-    rows.push({ label: 'Care Guidance', value: 'Transplant in morning/evening; water root zone gently after planting.' });
+    if (product.dispatch_form) rows.push({ label: 'Dispatch Form', value: String(product.dispatch_form) });
   } else if (catLow === 'seeds') {
     if (product.variety) rows.push({ label: 'Seed Variety', value: String(product.variety) });
     if (product.germination_rate) rows.push({ label: 'Germination Standard', value: String(product.germination_rate) });
-    rows.push({ label: 'Sowing Guidance', value: 'Verify lot number and moisture seal on seed packet before sowing.' });
+    if (product.sowing_season) rows.push({ label: 'Suitable Season', value: String(product.sowing_season) });
   } else if (catLow.includes('fertilizer')) {
     if (product.npk_ratio) rows.push({ label: 'Nutrient Ratio', value: String(product.npk_ratio) });
-    rows.push({ label: 'Input Grade', value: product.is_organic ? 'Organic Input' : 'Conventional Nutrient Input' });
+    if (product.is_organic) rows.push({ label: 'Input Grade', value: 'Organic Fertilizer' });
   } else if (catLow === 'pesticide' || catLow === 'fungicide') {
     if (product.active_ingredient) rows.push({ label: 'Active Ingredient', value: String(product.active_ingredient) });
-    rows.push({ label: 'Protective Gear', value: 'Wear gloves and protective mask while mixing or spraying.' });
-  } else if (catLow === 'equipment') {
+    if (product.pre_harvest_interval_days) rows.push({ label: 'Pre-Harvest Interval', value: `${product.pre_harvest_interval_days} days` });
+  } else if (catLow === 'equipment' || catLow.includes('tool') || catLow === 'irrigation' || catLow === 'machinery') {
     if (product.material) rows.push({ label: 'Build Material', value: String(product.material) });
     if (product.warranty_months) rows.push({ label: 'Warranty', value: `${product.warranty_months} months` });
-    rows.push({ label: 'Maintenance', value: 'Clean soil/residue and dry before storage.' });
   }
 
   const crops = (product.target_crops || []).filter((c) => String(c || '').trim());
@@ -189,4 +171,40 @@ export function getCategorySpecifications(product) {
     rows.push({ label: 'Target Issues', value: Array.from(new Set(issues)).join(', ') });
   }
   return rows;
+}
+
+export function getReviewPlaceholderByCategory(category = '', t) {
+  const low = String(category || '').toLowerCase();
+  if (low.includes('seed') || low.includes('nursery')) {
+    return t
+      ? t('pdp_review_ph_seeds', 'Share germination rate, seedling health on arrival, or packaging condition...')
+      : 'Share germination rate, seedling health on arrival, or packaging condition...';
+  }
+  if (low.includes('pesticide') || low.includes('fungicide')) {
+    return t
+      ? t('pdp_review_ph_protection', 'Share pest/disease control results, seal integrity, and spraying experience...')
+      : 'Share pest/disease control results, seal integrity, and spraying experience...';
+  }
+  if (low.includes('fertilizer') || low.includes('organic') || low.includes('bio')) {
+    return t
+      ? t('pdp_review_ph_fertilizer', 'Share crop growth response, solubility, and bag condition...')
+      : 'Share crop growth response, solubility, and bag condition...';
+  }
+  if (low.includes('equipment') || low.includes('tool') || low.includes('irrigation') || low.includes('machinery')) {
+    return t
+      ? t('pdp_review_ph_equipment', 'Share build quality, setup ease, and field durability...')
+      : 'Share build quality, setup ease, and field durability...';
+  }
+  return t
+    ? t('pdp_review_ph_default', 'Share product quality, packaging, and field performance...')
+    : 'Share product quality, packaging, and field performance...';
+}
+
+export function formatInrPrice(value) {
+  const num = Number(value || 0);
+  if (!Number.isFinite(num)) return '0';
+  return num.toLocaleString('en-IN', {
+    minimumFractionDigits: Number.isInteger(num) ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
 }

@@ -257,7 +257,7 @@ const Home = ({ forcedLang = null }) => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center h-18 sm:h-20 gap-3">
             <Link to="/" className="flex items-center gap-2.5 group shrink-0">
-              <LogoIcon size={40} className="shadow-md rounded-2xl" />
+              <LogoIcon size={40} />
               <div className="flex items-center gap-1.5">
                 <span className="text-xl sm:text-2xl font-black tracking-tight text-[#103D32] dark:text-white">{t('dr_agri')}</span>
                 <span className="px-1.5 py-0.5 rounded-md text-xs font-bold uppercase tracking-wider bg-[#096B50] text-[#D3F881]">AI</span>

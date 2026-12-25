@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.rate_limit import limiter
 
 from app.core.config import settings
@@ -140,10 +141,21 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Attach rate limiter to app
+# Attach rate limiter & structured error reference handlers
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_with_request_id(request: Request, exc: StarletteHTTPException):
+    req_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
+    payload = {"detail": exc.detail}
+    if exc.status_code >= 500 or exc.status_code == 429:
+        payload["request_id"] = req_id
+    headers = dict(getattr(exc, "headers", None) or {})
+    headers["X-Request-Id"] = req_id
+    return JSONResponse(status_code=exc.status_code, content=payload, headers=headers)
 
 # Custom Security Headers & Structured Error Monitoring Middleware
 @app.middleware("http")

@@ -43,6 +43,9 @@ const AdminMarketplaceGovModule = ({ mode }) => {
   const [settleAmount, setSettleAmount] = useState('');
   const [settleRef, setSettleRef] = useState('');
 
+  const [auditData, setAuditData] = useState(null);
+  const [auditSeverity, setAuditSeverity] = useState('all');
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setErrorInfo(null);
@@ -53,6 +56,10 @@ const AdminMarketplaceGovModule = ({ mode }) => {
       } else if (mode === 'moderation') {
         const { data } = await api.get(`/admin/products/moderation?moderation_status=${modFilter}`);
         setModProducts(Array.isArray(data) ? data : []);
+      } else if (mode === 'data-quality') {
+        const qs = auditSeverity !== 'all' ? `?severity=${encodeURIComponent(auditSeverity)}` : '';
+        const { data } = await api.get(`/admin/products/data-quality-audit${qs}`);
+        setAuditData(data || null);
       } else if (mode === 'coupons') {
         const { data } = await api.get('/admin/coupons');
         setCoupons(Array.isArray(data) ? data : []);
@@ -68,7 +75,7 @@ const AdminMarketplaceGovModule = ({ mode }) => {
     } finally {
       setLoading(false);
     }
-  }, [mode, sellerFilter, modFilter, reviewFilter]);
+  }, [mode, sellerFilter, modFilter, reviewFilter, auditSeverity]);
 
   useEffect(() => {
     loadData();
@@ -335,6 +342,114 @@ const AdminMarketplaceGovModule = ({ mode }) => {
                     <button type="button" onClick={() => handleModerateReview(r.id, 'approved')} className="px-2.5 py-1 rounded-lg bg-[#047857] text-white text-xs font-semibold cursor-pointer">Approve</button>
                     <button type="button" onClick={() => handleModerateReview(r.id, 'hidden')} className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-xs font-semibold cursor-pointer">Hide</button>
                     <button type="button" onClick={() => handleModerateReview(r.id, 'removed')} className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer">Remove</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {!loading && mode === 'data-quality' && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold flex items-center gap-2">
+                <ShieldCheck size={18} className="text-[#047857]" /> Product Data Quality Audit (Read-Only)
+              </h2>
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Flags missing images, generic brands, tax mismatches, and unsafe claims without modifying customer catalog records.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={auditSeverity}
+                onChange={(e) => setAuditSeverity(e.target.value)}
+                className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-xs font-semibold"
+              >
+                <option value="all">All Severities</option>
+                <option value="critical">Critical Only</option>
+                <option value="warning">Warnings Only</option>
+                <option value="info">Info Only</option>
+              </select>
+              <button
+                type="button"
+                onClick={() =>
+                  exportRowsToCsv(
+                    'product-data-quality-audit',
+                    (auditData?.items || []).map((it) => ({
+                      id: it.id,
+                      name: it.name,
+                      category: it.category,
+                      price: it.price,
+                      stock: it.stock_quantity,
+                      issue_count: it.issue_count,
+                      issues: (it.issues || []).map((i) => `${i.severity}:${i.label}`).join('; '),
+                    }))
+                  )
+                }
+                disabled={!auditData?.items?.length}
+                className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] dark:border-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Export CSV
+              </button>
+              <button type="button" onClick={loadData} className="p-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 cursor-pointer" aria-label="Refresh audit">
+                <RefreshCw size={15} />
+              </button>
+            </div>
+          </div>
+
+          {auditData && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-xl border border-[#E2E8F0] dark:border-slate-800 p-3">
+                <p className="text-xs text-[#64748B]">Total Products</p>
+                <p className="text-lg font-bold">{auditData.total_products}</p>
+              </div>
+              <div className="rounded-xl border border-[#E2E8F0] dark:border-slate-800 p-3">
+                <p className="text-xs text-[#64748B]">Products Flagged</p>
+                <p className="text-lg font-bold text-amber-600">{auditData.products_with_issues}</p>
+              </div>
+              <div className="rounded-xl border border-[#E2E8F0] dark:border-slate-800 p-3">
+                <p className="text-xs text-[#64748B]">Critical Findings</p>
+                <p className="text-lg font-bold text-rose-600">{auditData.severity_counts?.critical || 0}</p>
+              </div>
+              <div className="rounded-xl border border-[#E2E8F0] dark:border-slate-800 p-3">
+                <p className="text-xs text-[#64748B]">Warnings / Info</p>
+                <p className="text-lg font-bold text-[#0F172A] dark:text-white">
+                  {(auditData.severity_counts?.warning || 0)} / {(auditData.severity_counts?.info || 0)}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {!auditData?.items?.length ? (
+            <p className="text-sm text-[#64748B] text-center py-6">No flagged product records match the selected filter.</p>
+          ) : (
+            <div className="divide-y divide-[#E2E8F0] dark:divide-slate-800">
+              {auditData.items.map((item) => (
+                <div key={item.id} className="py-3 flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <SafeProductImage src={item.image_url} alt={item.name} category={item.category} className="w-12 h-12 rounded-xl object-contain bg-[#F8FAFC] border border-[#E2E8F0]" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#0F172A] dark:text-white">{item.name}</p>
+                      <p className="text-xs text-[#64748B]">{item.category} • {formatInr(item.price)} • Stock: {item.stock_quantity}</p>
+                      <div className="flex flex-wrap gap-1.5 mt-1.5">
+                        {(item.issues || []).map((iss, idx) => (
+                          <span
+                            key={`${item.id}-${idx}`}
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
+                              iss.severity === 'critical'
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300'
+                                : iss.severity === 'warning'
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300'
+                                : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            {iss.label}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
               ))}

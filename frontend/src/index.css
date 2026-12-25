@@ -156,6 +156,13 @@ html, body {
   overflow-x: hidden;
 }
 
+.agri-select-clean {
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  background-image: none !important;
+}
+
 /* Smooth page transitions (200-300ms) */
 .agri-transition {
   transition: all 250ms cubic-bezier(0.4, 0, 0.2, 1);
@@ -271,6 +278,17 @@ textarea:focus-visible {
 .dark textarea:focus-visible {
   outline: 2px solid #D3F881;
   outline-offset: 2px;
+}
+
+/* Clean cross-browser select without double dropdown arrows */
+select.agri-select-clean {
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  background-image: none !important;
+}
+select.agri-select-clean::-ms-expand {
+  display: none;
 }
 
 /* Respect user reduced-motion OS accessibility setting */

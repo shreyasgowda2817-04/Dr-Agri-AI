@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef } from 'react';
 import {
   Users, ShoppingBag, IndianRupee, Activity, Cpu, Server, RefreshCw, Download, Upload,
-  RotateCcw, CheckCircle2, ArrowUpRight, AlertTriangle, Calendar, Clock, ShieldCheck
+  RotateCcw, CheckCircle2, ArrowUpRight, AlertTriangle, Calendar, Clock, ShieldCheck, Mail, Send
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
@@ -34,6 +34,7 @@ const AdminOverviewModule = ({
   analytics,
   errorLogs = [],
   aiHealth,
+  emailHealth,
   loading,
   errorInfo,
   dateRange = 'all',
@@ -43,6 +44,7 @@ const AdminOverviewModule = ({
   onRefresh,
   onNavigateTab,
   onResetAiHealth,
+  onSendTestEmail,
   onResolveError,
   onSyncMarketData,
   onImportMarketCsv,
@@ -53,7 +55,20 @@ const AdminOverviewModule = ({
   const [errorPageSize, setErrorPageSize] = useState(10);
   const [syncingMarket, setSyncingMarket] = useState(false);
   const [importingCsv, setImportingCsv] = useState(false);
+  const [testEmailTarget, setTestEmailTarget] = useState('');
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
   const csvInputRef = useRef(null);
+
+  const handleSendTestEmailClick = async (e) => {
+    e.preventDefault();
+    if (!onSendTestEmail || sendingTestEmail) return;
+    setSendingTestEmail(true);
+    try {
+      await onSendTestEmail(testEmailTarget.trim());
+    } finally {
+      setSendingTestEmail(false);
+    }
+  };
 
   const agmarknet = analytics?.agmarknet_monitoring || {
     data_gov_api_configured: Boolean(analytics?.system_health?.data_gov_api_configured),
@@ -736,6 +751,97 @@ const AdminOverviewModule = ({
                   );
                 })}
               </div>
+            )}
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-[#E2E8F0] dark:border-slate-800 p-5 shadow-2xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="agri-section-title text-[#0F172A] dark:text-white flex items-center gap-2">
+                  <Mail size={18} className="text-[#047857]" /> Transactional Email Service
+                </h2>
+                <p className="text-sm text-[#64748B] dark:text-slate-400 mt-0.5">
+                  Primary provider: {(emailHealth?.active_primary_provider || 'none').toUpperCase()} (Pref: {emailHealth?.configured_provider || 'auto'})
+                </p>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                  emailHealth?.configured
+                    ? 'bg-emerald-50 text-[#047857] border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                    : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800'
+                }`}
+              >
+                {emailHealth?.configured ? 'Configured & Ready' : 'Not Configured'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-slate-800/50 border border-[#E2E8F0] dark:border-slate-700">
+                <p className="text-xs text-[#64748B] dark:text-slate-400">Active Chain</p>
+                <p className="text-sm font-bold text-[#0F172A] dark:text-white mt-0.5">
+                  {(emailHealth?.available_providers || []).length > 0
+                    ? emailHealth.available_providers.join(' → ')
+                    : 'None'}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-slate-800/50 border border-[#E2E8F0] dark:border-slate-700">
+                <p className="text-xs text-[#64748B] dark:text-slate-400">Successful Submissions</p>
+                <p className="text-lg font-bold text-[#047857] dark:text-emerald-300 mt-0.5 tabular-nums">
+                  {emailHealth?.successful_submissions ?? 0}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-slate-800/50 border border-[#E2E8F0] dark:border-slate-700">
+                <p className="text-xs text-[#64748B] dark:text-slate-400">Failed Submissions</p>
+                <p className="text-lg font-bold text-rose-600 dark:text-rose-400 mt-0.5 tabular-nums">
+                  {emailHealth?.failed_submissions ?? 0}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-slate-800/50 border border-[#E2E8F0] dark:border-slate-700">
+                <p className="text-xs text-[#64748B] dark:text-slate-400">Last Accepted</p>
+                <p className="text-xs font-semibold text-[#0F172A] dark:text-white mt-1 truncate">
+                  {emailHealth?.last_successful_submission
+                    ? new Date(emailHealth.last_successful_submission).toLocaleString()
+                    : 'No submissions yet'}
+                </p>
+              </div>
+            </div>
+
+            {Array.isArray(emailHealth?.config_issues) && emailHealth.config_issues.length > 0 && (
+              <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                {emailHealth.config_issues.map((issue, idx) => (
+                  <p key={idx} className="font-medium flex items-center gap-1.5">
+                    <AlertTriangle size={14} className="shrink-0" />
+                    <span>{issue}</span>
+                  </p>
+                ))}
+              </div>
+            )}
+
+            {emailHealth?.last_sanitized_error && (
+              <p className="text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-lg px-3 py-2">
+                <strong>Last Sanitized Error:</strong> {emailHealth.last_sanitized_error}
+              </p>
+            )}
+
+            {onSendTestEmail && (
+              <form onSubmit={handleSendTestEmailClick} className="flex flex-wrap items-center gap-2 pt-1">
+                <input
+                  type="email"
+                  value={testEmailTarget}
+                  onChange={(e) => setTestEmailTarget(e.target.value)}
+                  placeholder="Recipient email (blank uses your admin email)"
+                  aria-label="Test email recipient"
+                  className="flex-1 min-w-[220px] px-3 py-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-sm text-[#0F172A] dark:text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={sendingTestEmail}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#047857] hover:bg-[#065F46] disabled:opacity-60 text-white text-sm font-semibold transition cursor-pointer"
+                >
+                  <Send size={14} />
+                  <span>{sendingTestEmail ? 'Sending...' : 'Send Test Email'}</span>
+                </button>
+              </form>
             )}
           </div>
 

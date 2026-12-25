@@ -85,6 +85,7 @@ const Admin = ({ defaultTab = 'overview' }) => {
   const [analytics, setAnalytics] = useState(null);
   const [errorLogs, setErrorLogs] = useState([]);
   const [aiHealth, setAiHealth] = useState(null);
+  const [emailHealth, setEmailHealth] = useState(null);
   const [auditLogs, setAuditLogs] = useState([]);
   const [subSummary, setSubSummary] = useState({ total: 0, expiring_soon_count: 0, subscriptions: [] });
   const [tickets, setTickets] = useState([]);
@@ -193,14 +194,16 @@ const Admin = ({ defaultTab = 'overview' }) => {
           tabToLoad === 'overview' && dateRange !== 'all'
             ? `/admin/analytics?days=${encodeURIComponent(dateRange)}`
             : '/admin/analytics';
-        const [aRes, eRes, aiRes] = await Promise.all([
+        const [aRes, eRes, aiRes, emailRes] = await Promise.all([
           fetchWithCache(analyticsUrl),
           fetchWithCache('/admin/error-logs').catch(() => ({ data: [] })),
           fetchWithCache('/admin/ai-health').catch(() => ({ data: null })),
+          fetchWithCache('/admin/email-health').catch(() => ({ data: null })),
         ]);
         setAnalytics(aRes.data || {});
         setErrorLogs(Array.isArray(eRes.data) ? eRes.data : []);
         if (aiRes?.data) setAiHealth(aiRes.data);
+        if (emailRes?.data) setEmailHealth(emailRes.data);
       } else if (DELIVERY_SUITE_TABS.has(tabToLoad)) {
         // AdminDeliverySuite manages its own live data & WebSocket refreshes directly
       } else if (
@@ -631,6 +634,7 @@ const Admin = ({ defaultTab = 'overview' }) => {
           analytics={analytics}
           errorLogs={errorLogs}
           aiHealth={aiHealth}
+          emailHealth={emailHealth}
           loading={loadingTab}
           errorInfo={tabErrors[activeTab]}
           dateRange={dateRange}
@@ -639,6 +643,24 @@ const Admin = ({ defaultTab = 'overview' }) => {
           onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
           onRefresh={() => fetchTabData(activeTab)}
           onNavigateTab={handleSelectTab}
+          onSendTestEmail={async (recipientEmail) => {
+            try {
+              const { data } = await api.post('/admin/email-health/test', {
+                recipient_email: recipientEmail || undefined,
+              });
+              if (data?.status) setEmailHealth(data.status);
+              if (data?.sent) {
+                toast.success(`Provider (${data.provider}) accepted diagnostic email.`);
+              } else {
+                toast.error(data?.reason || 'Diagnostic email submission failed.');
+              }
+              return data;
+            } catch (err) {
+              const msg = err.response?.data?.detail || 'Test email trigger failed';
+              toast.error(msg);
+              return { sent: false, reason: msg };
+            }
+          }}
           onResetAiHealth={async () => {
             try {
               await api.post('/admin/ai-health/reset');
@@ -690,6 +712,7 @@ const Admin = ({ defaultTab = 'overview' }) => {
 
       {(activeTab === 'sellers' ||
         activeTab === 'moderation' ||
+        activeTab === 'data-quality' ||
         activeTab === 'coupons' ||
         activeTab === 'reviews' ||
         activeTab === 'settlements') && (

@@ -391,6 +391,21 @@ const Marketplace = () => {
     fetchData();
   }, [fetchData]);
 
+  // Restore scroll position cleanly when returning Back from a Product Details page
+  useEffect(() => {
+    if (loading || supplies.length === 0) return;
+    try {
+      const savedY = sessionStorage.getItem('dr_agri_mkt_scroll_y');
+      if (savedY !== null) {
+        sessionStorage.removeItem('dr_agri_mkt_scroll_y');
+        const yNum = Number(savedY);
+        if (Number.isFinite(yNum) && yNum > 0) {
+          requestAnimationFrame(() => window.scrollTo({ top: yNum, behavior: 'auto' }));
+        }
+      }
+    } catch {}
+  }, [loading, supplies.length]);
+
   // Hydrate authenticated wishlist & saved delivery addresses once
   useEffect(() => {
     if (!user || !token) return;
@@ -934,19 +949,17 @@ const Marketplace = () => {
     <div className="min-h-screen w-full bg-[#F8FAF8] dark:bg-[#071A14] text-[#111827] dark:text-slate-100">
       {/* ─── Compact White Header (Single unified DOM tree across Mobile & Desktop) ─── */}
       <header className="bg-white dark:bg-[#0F2920] border-b border-[#E5E7EB] dark:border-[#1E3B2F] sticky top-0 z-30 w-full">
-        <div className="max-w-[1440px] mx-auto px-3 sm:px-5 lg:px-6 py-2.5 md:py-3 grid grid-cols-[1fr_auto] md:grid-cols-[auto_minmax(240px,1fr)_auto] items-center gap-x-3 gap-y-2">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-5 lg:px-6 py-2.5 xl:py-3 grid grid-cols-[1fr_auto] xl:grid-cols-[auto_minmax(240px,1fr)_auto] items-center gap-x-3 gap-y-2">
           {/* Brand Title */}
-          <div className="flex items-center gap-2.5 min-w-0 order-1">
-            <LogoIcon size={32} className="shrink-0" />
-            <div className="min-w-0">
-              <h1 className="text-[17px] sm:text-xl font-bold tracking-tight text-[#111827] dark:text-white leading-tight truncate">
-                {t('dr_agri_marketplace', 'Dr Agri Marketplace')}
-              </h1>
-            </div>
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 order-1">
+            <LogoIcon size={28} className="shrink-0" />
+            <h1 className="text-[13.5px] min-[360px]:text-[15.5px] sm:text-xl font-bold tracking-tight text-[#111827] dark:text-white leading-tight whitespace-nowrap truncate">
+              {t('dr_agri_marketplace', 'Dr Agri Marketplace')}
+            </h1>
           </div>
 
           {/* Right Header Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 justify-self-end order-2 md:order-3">
+          <div className="flex items-center gap-1 sm:gap-2 justify-self-end order-2 xl:order-3 shrink-0">
             {/* Desktop Delivery Location Button */}
             <button
               type="button"
@@ -961,19 +974,21 @@ const Marketplace = () => {
               <ChevronDown size={13} className="text-[#64748B] shrink-0" />
             </button>
 
-            {/* Wishlist Button */}
+            {/* Wishlist Button (hide 0 badge cleanly) */}
             <button
               type="button"
               onClick={() => setActiveTab(activeTab === 'wishlist' ? 'supplies' : 'wishlist')}
               aria-label={`Wishlist (${wishlist.length})`}
-              className={`relative min-w-[44px] min-h-[44px] px-2.5 rounded-xl border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              className={`relative min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] px-2 rounded-xl border flex items-center justify-center gap-1 transition-colors cursor-pointer ${
                 activeTab === 'wishlist'
                   ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-300 text-rose-600'
                   : 'bg-[#F8FAF8] dark:bg-[#0B1F17] border-[#E5E7EB] dark:border-[#1E3B2F] text-[#111827] dark:text-slate-200 hover:border-rose-300'
               }`}
             >
-              <Heart size={19} fill={wishlist.length > 0 ? 'currentColor' : 'none'} className={wishlist.length > 0 ? 'text-rose-500' : ''} />
-              <span className="text-xs font-bold tabular-nums">{wishlist.length}</span>
+              <Heart size={18} fill={wishlist.length > 0 ? 'currentColor' : 'none'} className={wishlist.length > 0 ? 'text-rose-500' : ''} />
+              {wishlist.length > 0 && (
+                <span className="text-xs font-bold tabular-nums">{wishlist.length}</span>
+              )}
             </button>
 
             {/* Desktop Orders Shortcut */}
@@ -985,17 +1000,19 @@ const Marketplace = () => {
               <span>{t('my_orders', 'My Orders')}</span>
             </Link>
 
-            {/* Shopping Cart Button */}
+            {/* Shopping Cart Button (hide 0 badge cleanly) */}
             <button
               type="button"
               onClick={() => dispatch(openCart())}
               aria-label={`Shopping cart (${cartCount})`}
-              className="relative min-w-[44px] min-h-[44px] px-3 rounded-xl bg-[#00875A] hover:bg-[#006B45] text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="relative min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] px-2.5 sm:px-3 rounded-xl bg-[#00875A] hover:bg-[#006B45] text-white flex items-center justify-center gap-1 transition-colors cursor-pointer"
             >
-              <ShoppingCart size={18} />
-              <span className="text-xs font-bold tabular-nums" data-testid="mkt-header-cart-count">
-                {cartCount}
-              </span>
+              <ShoppingCart size={17} />
+              {cartCount > 0 && (
+                <span className="text-xs font-bold tabular-nums" data-testid="mkt-header-cart-count">
+                  {cartCount}
+                </span>
+              )}
               {cartTotal > 0 && (
                 <span className="hidden sm:inline text-xs font-bold pl-1 border-l border-white/25 tabular-nums">
                   ₹{Math.round(cartTotal).toLocaleString('en-IN')}
@@ -1008,9 +1025,9 @@ const Marketplace = () => {
               type="button"
               onClick={() => setShowMenuDrawer(true)}
               aria-label="Marketplace menu"
-              className="min-w-[44px] min-h-[44px] px-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#1E3B2F] bg-white dark:bg-[#0B1F17] text-[#111827] dark:text-slate-200 hover:border-[#00875A] flex items-center justify-center cursor-pointer"
+              className="min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] px-2 rounded-xl border border-[#E5E7EB] dark:border-[#1E3B2F] bg-white dark:bg-[#0B1F17] text-[#111827] dark:text-slate-200 hover:border-[#00875A] flex items-center justify-center cursor-pointer"
             >
-              <Menu size={20} />
+              <Menu size={19} />
             </button>
           </div>
 
@@ -1033,8 +1050,8 @@ const Marketplace = () => {
             </button>
           </div>
 
-          {/* Search Bar (Sticky on Mobile as row 4, Centered on Desktop) */}
-          <div className="col-span-full md:col-span-1 order-4 md:order-2 md:max-w-xl md:w-full md:justify-self-center relative">
+          {/* Search Bar (Sticky on Mobile/Tablet as full row, Centered on XL Desktop) */}
+          <div className="col-span-full xl:col-span-1 order-4 xl:order-2 xl:max-w-xl xl:w-full xl:justify-self-center relative">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#64748B]" size={18} />
             <input
               type="text"
@@ -1125,23 +1142,16 @@ const Marketplace = () => {
         </div>
       </header>
 
-      {/* ─── Main Container (max-w 1440px, proper mobile bottom padding) ─── */}
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-5 lg:px-6 pt-3 sm:pt-4 pb-28 md:pb-12 space-y-3 sm:space-y-4">
+      {/* ─── Main Container (max-w 1440px, tight compact spacing + mobile nav clearance) ─── */}
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-5 lg:px-6 pt-2 sm:pt-3.5 pb-28 md:pb-12 space-y-2.5 sm:space-y-4">
         {activeTab === 'supplies' && (
           <>
             {/* Compact Promo Banner (64–88px) */}
             <MarketplacePromoBanner deliveryOffer={deliveryOffer} coupons={activeOffers} />
 
-            {/* Sponsored Ad Placement (Preserved cleanly, hidden for Pro subscribers) */}
-            <SponsoredAds
-              placement="marketplace"
-              layout="banner"
-              crop={cropFilter !== 'all' ? cropFilter : ''}
-            />
-
-            {/* Horizontally Scrollable Visual Category Cards (4 visible on mobile) */}
+            {/* Horizontally Scrollable Visual Category Cards */}
             <section aria-label={t('mkt_category_label', 'Category')}>
-              <div className="flex gap-2.5 overflow-x-auto pb-1.5 snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="flex gap-2 overflow-x-auto pb-1 snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {VISUAL_CATEGORIES.map((cat) => {
                   const isActive = category === cat.value;
                   return (
@@ -1149,23 +1159,23 @@ const Marketplace = () => {
                       key={cat.id}
                       type="button"
                       onClick={() => setCategory((prev) => (prev === cat.value && cat.value !== 'all' ? 'all' : cat.value))}
-                      className={`w-[calc((100%-30px)/4)] min-w-[78px] sm:w-28 snap-start shrink-0 rounded-2xl p-2 flex flex-col items-center text-center gap-1.5 border transition-colors cursor-pointer ${
+                      className={`min-w-[82px] w-[calc((100%-24px)/4)] sm:w-28 snap-start shrink-0 rounded-2xl p-1.5 sm:p-2 flex flex-col items-center text-center gap-1 border transition-colors cursor-pointer ${
                         isActive
                           ? 'bg-[#E8F5E9] dark:bg-[#133528] border-[#00875A] ring-1 ring-[#00875A]'
                           : 'bg-white dark:bg-[#0F2920] border-[#E5E7EB] dark:border-[#1E3B2F] hover:border-[#00875A]/50'
                       }`}
                     >
-                      <div className={`w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden flex items-center justify-center ${cat.bgClass}`}>
+                      <div className={`w-11 h-11 sm:w-14 sm:h-14 rounded-xl p-1 overflow-hidden flex items-center justify-center ${cat.bgClass}`}>
                         <SafeProductImage
                           src={cat.thumb}
                           alt=""
                           category={cat.value === 'all' ? 'Seeds' : cat.value}
                           loading="eager"
-                          className="w-full h-full object-cover"
+                          className="w-full h-full object-contain rounded-lg"
                         />
                       </div>
                       <span
-                        className={`text-[12px] sm:text-[13px] font-bold leading-tight line-clamp-2 break-words ${
+                        className={`text-[11px] sm:text-[13px] font-bold leading-tight line-clamp-2 break-words ${
                           isActive ? 'text-[#006B45] dark:text-[#D3F881]' : 'text-[#111827] dark:text-slate-100'
                         }`}
                       >
@@ -1182,13 +1192,13 @@ const Marketplace = () => {
               <button
                 type="button"
                 onClick={() => setShowFiltersPanel((v) => !v)}
-                className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-sm font-semibold inline-flex items-center gap-2 shrink-0 transition-colors cursor-pointer ${
+                className={`min-h-[42px] px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
                   showFiltersPanel || activeFilterCount > 0
                     ? 'bg-[#E8F5E9] dark:bg-[#133528] border-[#00875A] text-[#006B45] dark:text-[#D3F881]'
                     : 'bg-white dark:bg-[#0F2920] border-[#E5E7EB] dark:border-[#1E3B2F] text-[#111827] dark:text-slate-100'
                 }`}
               >
-                <SlidersHorizontal size={15} />
+                <SlidersHorizontal size={14} />
                 <span>{t('mkt_filters', 'Filters')}</span>
                 {activeFilterCount > 0 && (
                   <span className="px-1.5 py-0.5 rounded-full bg-[#00875A] text-white text-[11px] font-bold leading-none">
@@ -1197,36 +1207,30 @@ const Marketplace = () => {
                 )}
               </button>
 
-              <div className="relative shrink-0">
-                <select
-                  value={sort}
-                  onChange={(e) => setSort(e.target.value)}
-                  aria-label="Sort products"
-                  className="appearance-none min-h-[44px] pl-3.5 pr-8 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#1E3B2F] bg-white dark:bg-[#0F2920] text-sm font-semibold text-[#111827] dark:text-slate-100 outline-none focus:ring-2 focus:ring-[#00875A] cursor-pointer"
-                >
-                  {SORT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {t(opt.labelKey, opt.defaultLabel)}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] pointer-events-none" />
-              </div>
+              <select
+                value={sort}
+                onChange={(e) => setSort(e.target.value)}
+                aria-label="Sort products"
+                className="min-h-[42px] px-3 py-1.5 rounded-xl border border-[#E5E7EB] dark:border-[#1E3B2F] bg-white dark:bg-[#0F2920] text-xs sm:text-sm font-semibold text-[#111827] dark:text-slate-100 outline-none focus:ring-2 focus:ring-[#00875A] max-w-[144px] sm:max-w-none truncate cursor-pointer shrink-0"
+              >
+                {SORT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {t(opt.labelKey, opt.defaultLabel)}
+                  </option>
+                ))}
+              </select>
 
-              <div className="relative shrink-0">
-                <select
-                  value={cropFilter}
-                  onChange={(e) => setCropFilter(e.target.value)}
-                  aria-label="Filter products by crop"
-                  className="appearance-none min-h-[44px] pl-3.5 pr-8 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#1E3B2F] bg-white dark:bg-[#0F2920] text-sm font-semibold text-[#111827] dark:text-slate-100 outline-none focus:ring-2 focus:ring-[#00875A] cursor-pointer"
-                >
-                  <option value="all">{t('mkt_all_crops', 'All Crops')}</option>
-                  {facets.crops.map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-                <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] pointer-events-none" />
-              </div>
+              <select
+                value={cropFilter}
+                onChange={(e) => setCropFilter(e.target.value)}
+                aria-label="Filter products by crop"
+                className="min-h-[42px] px-3 py-1.5 rounded-xl border border-[#E5E7EB] dark:border-[#1E3B2F] bg-white dark:bg-[#0F2920] text-xs sm:text-sm font-semibold text-[#111827] dark:text-slate-100 outline-none focus:ring-2 focus:ring-[#00875A] max-w-[140px] sm:max-w-none truncate cursor-pointer shrink-0"
+              >
+                <option value="all">{t('mkt_all_crops', 'All Crops')}</option>
+                {facets.crops.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
 
               {compareMode && (
                 <div className="flex items-center gap-2 shrink-0">
@@ -1362,7 +1366,13 @@ const Marketplace = () => {
                   </div>
                 ) : (
                   <div className="space-y-5">
-                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3 sm:gap-4">
+                    <div
+                      className={`grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 ${
+                        showFiltersPanel
+                          ? 'lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5'
+                          : 'lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6'
+                      }`}
+                    >
                       {visibleSupplies.map((item) => (
                         <ProductCard
                           key={item.id}
@@ -1393,6 +1403,13 @@ const Marketplace = () => {
                     )}
                   </div>
                 )}
+
+                {/* Sponsored Ad Banner (Placed below catalog strip so product cards appear first above the fold) */}
+                <SponsoredAds
+                  placement="marketplace"
+                  layout="banner"
+                  crop={cropFilter !== 'all' ? cropFilter : ''}
+                />
 
                 {/* Recently Viewed Strip */}
                 {recentlyViewed.length > 0 && category === 'all' && !search && (

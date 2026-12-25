@@ -97,13 +97,17 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_ID: str | None = None
     GOOGLE_CLIENT_SECRET: str | None = None
 
-    # Email (SMTP or SendGrid REST API)
+    # Email (HTTPS transactional delivery: SendGrid, Resend, or explicit SMTP)
+    EMAIL_PROVIDER: str = "auto"
+    EMAIL_FROM_NAME: str = "Dr Agri AI"
     SMTP_SERVER: str = "smtp.gmail.com"
     SMTP_PORT: int = 587
     EMAIL_USER: str | None = None
     EMAIL_PASS: str | None = None
     SENDGRID_API_KEY: str | None = None
     SENDGRID_FROM_EMAIL: str | None = None
+    RESEND_API_KEY: str | None = None
+    RESEND_FROM_EMAIL: str | None = None
 
     # SMS (Twilio)
     TWILIO_ACCOUNT_SID: str | None = None

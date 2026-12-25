@@ -1,16 +1,18 @@
 import inspect
+import os
 import uuid
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, EmailStr, Field
 
 from app.api.dependencies import get_current_admin
 from app.core.config import settings
 from app.core.database import get_mongo_db
+from app.core.rate_limit import limiter
 from app.core.security import get_password_hash
 from app.models.mongo_models import MongoProduct, MongoUser, UserRole
 from app.models.user import UserResponse
@@ -417,6 +419,7 @@ class ProductCreate(BaseModel):
     name: str
     category: str
     brand: Optional[str] = None
+    manufacturer: Optional[str] = None
     sku: Optional[str] = None
     pack_size: Optional[str] = None
     unit: Optional[str] = None
@@ -428,10 +431,12 @@ class ProductCreate(BaseModel):
     dosage_per_acre: Optional[str] = None
     usage_instructions: Optional[str] = None
     safety_precautions: Optional[str] = None
+    storage_instructions: Optional[str] = None
     return_policy_days: Optional[int] = None
     is_organic: bool = False
     image_url: Optional[str] = None
     images: List[str] = []
+    variants: List[Dict[str, Any]] = []
     target_crops: List[str] = []
     target_diseases: List[str] = []
     stock_quantity: int = 100
@@ -443,6 +448,7 @@ class ProductUpdate(BaseModel):
     name: Optional[str] = None
     category: Optional[str] = None
     brand: Optional[str] = None
+    manufacturer: Optional[str] = None
     sku: Optional[str] = None
     pack_size: Optional[str] = None
     unit: Optional[str] = None
@@ -454,10 +460,12 @@ class ProductUpdate(BaseModel):
     dosage_per_acre: Optional[str] = None
     usage_instructions: Optional[str] = None
     safety_precautions: Optional[str] = None
+    storage_instructions: Optional[str] = None
     return_policy_days: Optional[int] = None
     is_organic: Optional[bool] = None
     image_url: Optional[str] = None
     images: Optional[List[str]] = None
+    variants: Optional[List[Dict[str, Any]]] = None
     target_crops: Optional[List[str]] = None
     target_diseases: Optional[List[str]] = None
     stock_quantity: Optional[int] = None
@@ -504,6 +512,196 @@ async def get_admin_products(
             or q in (r.get("description") or "").lower()
         ]
     return results
+
+
+_AUDIT_EXPECTED_CATEGORIES = {
+    "seeds",
+    "nursery",
+    "fertilizer",
+    "organic fertilizer",
+    "bio fertilizer",
+    "pesticide",
+    "fungicide",
+    "equipment",
+    "farming tools",
+    "irrigation",
+    "machinery",
+    "organic",
+}
+_AUDIT_GENERIC_BRANDS = {"", "dr agri catalog partner", "generic", "unknown", "n/a", "na", "none", "unbranded"}
+_AUDIT_NON_SUBSCRIPTION_CATEGORIES = {"equipment", "farming tools", "irrigation", "machinery", "nursery", "seeds"}
+_AUDIT_SYNTHETIC_CHEMICAL_KEYWORDS = ("npk", "urea", "dap", "mop", "cypermethrin", "imidacloprid", "carbendazim", "glyphosate", "chlorpyrifos", "mancozeb")
+
+
+def _check_product_data_quality(p: dict, sellers_map: Dict[str, dict], public_dir: str) -> List[Dict[str, str]]:
+    """Read-only 12-point product catalog data-quality audit (never modifies records)."""
+    issues: List[Dict[str, str]] = []
+    name = str(p.get("name") or "").strip()
+    cat = str(p.get("category") or "").strip()
+    cat_l = cat.lower()
+    desc = str(p.get("description") or "").strip()
+
+    # 1. Missing, broken, or local missing-file / blocked-host image
+    img = str(p.get("image_url") or "").strip()
+    bad_hosts = ("chatgpt.com", "share.google", "google.com/url", "localhost:0")
+    if not img:
+        issues.append({"code": "missing_image", "severity": "critical", "label": "Missing product image URL"})
+    elif any(h in img.lower() for h in bad_hosts):
+        issues.append({"code": "invalid_image_url", "severity": "critical", "label": "Blocked or non-direct image URL"})
+    elif img.startswith("/") and not img.startswith("//") and public_dir and os.path.isdir(public_dir):
+        disk_path = os.path.join(public_dir, img.lstrip("/").split("?")[0])
+        if not os.path.isfile(disk_path):
+            issues.append({"code": "broken_local_image", "severity": "critical", "label": f"Local image asset missing on disk: {img}"})
+
+    # 2. Missing brand or manufacturer or placeholder brand
+    brand = str(p.get("brand") or "").strip()
+    manufacturer = str(p.get("manufacturer") or "").strip()
+    if brand.lower() in _AUDIT_GENERIC_BRANDS and not manufacturer:
+        issues.append({"code": "missing_brand_or_manufacturer", "severity": "warning", "label": "Missing verified manufacturer / brand"})
+
+    # 3. Missing pack size / unit
+    pack_val = str(p.get("pack_size") or p.get("weight") or p.get("unit") or "").strip()
+    has_variants = isinstance(p.get("variants"), list) and len(p["variants"]) > 0
+    if not pack_val and not has_variants:
+        issues.append({"code": "missing_pack_size", "severity": "warning", "label": "Missing pack size, weight, or unit"})
+
+    # 4. Irregular / unverified decimals or non-positive price
+    try:
+        price = float(p.get("price") or 0.0)
+    except Exception:
+        price = 0.0
+    if price <= 0:
+        issues.append({"code": "invalid_price", "severity": "critical", "label": "Selling price is zero or invalid"})
+    elif round(price - round(price), 2) != 0 and abs(price * 100 - round(price * 100)) < 1e-6:
+        cents = int(round((price % 1) * 100))
+        if cents not in (0, 50, 99, 95):
+            issues.append({"code": "irregular_decimal_price", "severity": "info", "label": f"Unrounded decimal price (₹{price:.2f})"})
+
+    # 5. Discount mismatch with MRP
+    disc = float(p.get("discount_percentage") or 0.0)
+    orig = p.get("original_price") or p.get("mrp")
+    if orig is not None:
+        try:
+            orig_f = float(orig)
+            if orig_f > 0 and orig_f < price:
+                issues.append({"code": "mrp_lower_than_price", "severity": "critical", "label": f"MRP (₹{orig_f}) is lower than selling price (₹{price})"})
+            elif orig_f > price and disc <= 0:
+                issues.append({"code": "discount_percentage_missing", "severity": "info", "label": "MRP exceeds price but discount_percentage is 0"})
+        except Exception:
+            pass
+    elif disc > 0:
+        issues.append({"code": "discount_without_mrp", "severity": "warning", "label": f"{disc:.0f}% discount claimed without stored MRP"})
+
+    # 6. Stock quantity anomalies
+    stock = p.get("stock_quantity")
+    if stock is None or int(stock) < 0:
+        issues.append({"code": "stock_anomaly", "severity": "critical", "label": "Missing or negative stock quantity"})
+    elif int(stock) == 0 and bool(p.get("is_active", True)):
+        issues.append({"code": "zero_stock_active", "severity": "info", "label": "Active product currently has 0 stock"})
+
+    # 7. Missing or mismatched GST tax rate
+    gst = p.get("gst_rate")
+    if gst is None:
+        issues.append({"code": "missing_gst_rate", "severity": "warning", "label": "GST rate missing (relying on category default)"})
+    else:
+        try:
+            gst_f = float(gst)
+            if gst_f < 0 or gst_f > 28:
+                issues.append({"code": "invalid_gst_rate", "severity": "critical", "label": f"Invalid GST rate: {gst_f}%"})
+            elif cat_l in ("seeds", "nursery") and gst_f > 0:
+                issues.append({"code": "tax_category_mismatch", "severity": "warning", "label": f"Non-zero GST ({gst_f}%) on {cat}"})
+        except Exception:
+            issues.append({"code": "invalid_gst_rate", "severity": "critical", "label": "Non-numeric GST rate"})
+
+    # 8. Generic or repetitive description
+    if not desc or len(desc) < 25 or "trusted by thousands of farmers" in desc.lower():
+        issues.append({"code": "generic_description", "severity": "warning", "label": "Missing or generic catalog description"})
+
+    # 9. Unsupported organic claim on synthetic pesticides / NPK fertilizers
+    if bool(p.get("is_organic")) and (
+        cat_l in ("pesticide", "fungicide", "equipment")
+        or any(k in name.lower() for k in _AUDIT_SYNTHETIC_CHEMICAL_KEYWORDS)
+    ):
+        issues.append({"code": "unsupported_organic_claim", "severity": "critical", "label": "Organic flag set on synthetic/chemical or equipment item"})
+
+    # 10. Category completeness
+    if not cat or cat_l not in _AUDIT_EXPECTED_CATEGORIES:
+        issues.append({"code": "unrecognized_category", "severity": "warning", "label": f"Unrecognized category: {cat or 'Empty'}"})
+
+    # 11. Seller link / verification status
+    sid = str(p.get("seller_id") or "").strip()
+    sname = str(p.get("seller_name") or "").strip()
+    if not sid and (not sname or sname.lower() == "dr agri catalog partner"):
+        issues.append({"code": "missing_seller_link", "severity": "warning", "label": "No registered seller linked to product"})
+    elif sid and sid not in sellers_map and not sname:
+        issues.append({"code": "orphan_seller_id", "severity": "warning", "label": f"Seller ID {sid} not found in users"})
+
+    # 12. Subscription eligibility mismatch
+    if p.get("is_subscription_eligible") is True and cat_l in _AUDIT_NON_SUBSCRIPTION_CATEGORIES:
+        issues.append({"code": "unsupported_subscription_eligibility", "severity": "warning", "label": f"Subscription enabled on non-recurring category ({cat})"})
+
+    return issues
+
+
+@router.get("/products/data-quality-audit")
+async def get_admin_products_data_quality_audit(
+    severity: Optional[str] = None,
+    issue_code: Optional[str] = None,
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Read-only product catalog data quality audit across all 12 verification checks."""
+    products = await db["products"].find().to_list(length=1000)
+    sellers = await _safe_find_list(db["users"], {"role": {"$in": ["SELLER", "ADMIN"]}}, limit=500)
+    sellers_map = {str(u.get("id") or u.get("_id") or ""): u for u in sellers if (u.get("id") or u.get("_id"))}
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
+    public_dir = os.path.join(repo_root, "frontend", "public")
+
+    issue_counts: Dict[str, int] = {}
+    severity_counts = {"critical": 0, "warning": 0, "info": 0}
+    audited_rows = []
+    products_with_issues = 0
+
+    for raw in (products or []):
+        pid = str(raw.get("id") or raw.get("_id") or "")
+        issues = _check_product_data_quality(raw, sellers_map, public_dir)
+        if issues:
+            products_with_issues += 1
+        for iss in issues:
+            issue_counts[iss["code"]] = issue_counts.get(iss["code"], 0) + 1
+            if iss["severity"] in severity_counts:
+                severity_counts[iss["severity"]] += 1
+
+        if severity and not any(i["severity"] == severity for i in issues):
+            continue
+        if issue_code and not any(i["code"] == issue_code for i in issues):
+            continue
+        if issues:
+            audited_rows.append({
+                "id": pid,
+                "name": raw.get("name") or "Unnamed Product",
+                "category": raw.get("category") or "Uncategorized",
+                "price": float(raw.get("price") or 0.0),
+                "stock_quantity": int(raw.get("stock_quantity") or 0),
+                "image_url": raw.get("image_url"),
+                "seller_name": raw.get("seller_name"),
+                "is_active": bool(raw.get("is_active", True)),
+                "issue_count": len(issues),
+                "issues": issues,
+            })
+
+    audited_rows.sort(key=lambda r: (r["issue_count"], str(r["name"])), reverse=True)
+    total_products = len(products or [])
+    clean_products = max(0, total_products - products_with_issues)
+    return {
+        "read_only": True,
+        "total_products": total_products,
+        "clean_products": clean_products,
+        "products_with_issues": products_with_issues,
+        "severity_counts": severity_counts,
+        "issue_counts": issue_counts,
+        "items": audited_rows,
+    }
 
 
 @router.post("/products")
@@ -682,6 +880,7 @@ async def get_admin_experts(
             }
         )
     return results
+
 
 
 @router.post("/experts")
@@ -863,6 +1062,7 @@ async def get_admin_global_inventory(
     return results
 
 
+
 @router.get("/inventory/logs")
 async def get_admin_inventory_logs(
     action: Optional[str] = None,
@@ -980,6 +1180,7 @@ async def get_admin_orders(
             or q in str(r.get("razorpay_payment_id") or "").lower()
         ]
     return results
+
 
 
 @router.patch("/orders/{order_ref}/status")
@@ -1152,6 +1353,67 @@ async def reset_ai_health(
         target_id="gemini_model_chain",
     )
     return {"message": "AI health tracker state reset successfully"}
+
+
+class AdminTestEmailPayload(BaseModel):
+    recipient_email: Optional[EmailStr] = None
+
+
+@router.get("/email-health")
+async def get_admin_email_health(
+    current_admin: UserResponse = Depends(get_current_admin),
+):
+    """Returns configured transactional email provider health and sanitized event metrics (no secrets)."""
+    from app.services.email import get_email_service_status
+
+    return get_email_service_status()
+
+
+@router.post("/email-health/test")
+@limiter.limit("3/minute")
+async def send_admin_test_email(
+    request: Request,
+    payload: AdminTestEmailPayload = AdminTestEmailPayload(),
+    current_admin: UserResponse = Depends(get_current_admin),
+    db=Depends(get_mongo_db),
+):
+    """Protected admin-only endpoint to verify live transactional email provider submission."""
+    from app.services.email import get_email_service_status, send_transactional_email
+
+    target_email = str(payload.recipient_email or current_admin.email or "").strip().lower()
+    if not target_email or "@" not in target_email:
+        raise HTTPException(status_code=400, detail="A valid target email address is required.")
+
+    req_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
+    result = await send_transactional_email(
+        to_email=target_email,
+        subject="Dr Agri AI — Admin Transactional Email Diagnostic",
+        text_body=(
+            "This is an authorized Dr Agri AI Admin email delivery test.\n"
+            f"Reference ID: {req_id}\n"
+            "Provider acceptance confirms API/SMTP transport connectivity."
+        ),
+        html_body=(
+            "<div style='font-family:sans-serif;padding:20px;border:1px solid #e2e8f0;border-radius:12px;'>"
+            "<h2 style='color:#096B50;margin-top:0;'>Dr Agri AI — Email Service Diagnostic</h2>"
+            "<p>Authorized admin diagnostic test succeeded in reaching the configured email provider.</p>"
+            f"<p style='font-size:12px;color:#64748B;'>Reference ID: {req_id}</p></div>"
+        ),
+        ref_tag="admin_diagnostic",
+        request_id=req_id,
+    )
+    await record_admin_audit(
+        db,
+        current_admin,
+        action="TEST_EMAIL_SERVICE",
+        target_type="email_service",
+        target_id=result.get("provider") or "unconfigured",
+        details={"sent": bool(result.get("sent")), "request_id": req_id},
+    )
+    return {
+        **result,
+        "status": get_email_service_status(),
+    }
 
 
 @router.post("/commodity/sync")
@@ -1887,6 +2149,7 @@ async def get_admin_disease_scans(
     return results
 
 
+
 class AssignDeliveryPayload(BaseModel):
     driver_id: str
     status: Optional[str] = None
@@ -2090,6 +2353,7 @@ async def list_admin_sellers(
         results.append(doc)
     results.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
     return results
+
 
 
 @router.patch("/sellers/{seller_id}/verify")

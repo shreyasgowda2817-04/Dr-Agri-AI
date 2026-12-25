@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import hashlib
+import hmac
 import inspect
 import json
 import logging
@@ -46,7 +47,12 @@ from app.core.security import (
 )
 from app.models.mongo_models import MongoRefreshToken, MongoUser, UserRole
 from app.models.user import UserCreate, UserResponse
-from app.services.email import send_auth_otp_email, send_reset_password_email, send_security_alert_email
+from app.services.email import (
+    is_email_delivery_configured,
+    send_auth_otp_email,
+    send_reset_password_email,
+    send_security_alert_email,
+)
 
 if settings.CLOUDINARY_CLOUD_NAME:
     cloudinary.config(
@@ -308,12 +314,7 @@ def _sms_provider_configured() -> bool:
 
 
 def _email_provider_configured() -> bool:
-    has_sendgrid = bool(
-        (getattr(settings, "SENDGRID_API_KEY", None) or "").strip()
-        and ((getattr(settings, "SENDGRID_FROM_EMAIL", None) or "").strip() or (settings.EMAIL_USER or "").strip())
-    )
-    has_smtp = bool((settings.EMAIL_USER or "").strip() and (settings.EMAIL_PASS or "").strip())
-    return has_sendgrid or has_smtp
+    return is_email_delivery_configured()
 
 
 @router.get("/providers")
@@ -983,68 +984,99 @@ class EmailOtpVerifyPayload(BaseModel):
     accepted_terms: Optional[bool] = None
 
 
+_otp_issue_locks: Dict[str, asyncio.Lock] = {}
+
+
+def _get_otp_lock(key: str) -> asyncio.Lock:
+    if len(_otp_issue_locks) > 5000:
+        _otp_issue_locks.clear()
+    lock = _otp_issue_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _otp_issue_locks[key] = lock
+    return lock
+
+
+def _hash_email_otp(email: str, purpose: str, otp_code: str) -> str:
+    secret = (settings.SECRET_KEY or "dev-fallback-key").encode("utf-8")
+    msg = f"{email.strip().lower()}:{purpose}:{otp_code.strip()}".encode("utf-8")
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
+
+
 async def _issue_email_otp(
     db,
     email: str,
     purpose: str = "login",
     purpose_label: str = "Sign-In Verification",
-    ttl_minutes: int = 10,
+    ttl_minutes: int = 5,
+    request_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     normalized_email = email.strip().lower()
-    now = datetime.now(timezone.utc)
-    existing = await db["email_otps"].find_one({"email": normalized_email, "purpose": purpose})
-    if existing and existing.get("created_at"):
-        created_at = _ensure_utc(existing.get("created_at"))
-        expires_at = _ensure_utc(existing.get("expires_at"))
-        if created_at and expires_at and expires_at > now:
-            elapsed = (now - created_at).total_seconds()
-            if elapsed < 30:
-                wait_secs = max(1, int(30 - elapsed))
-                raise HTTPException(
-                    status_code=429,
-                    detail=f"Please wait {wait_secs} seconds before requesting another email code.",
-                )
+    req_id = request_id or str(uuid.uuid4())
+    lock = _get_otp_lock(f"{normalized_email}:{purpose}")
 
-    provider_configured = _email_provider_configured()
-    if not provider_configured and settings.ENVIRONMENT.lower() == "production":
-        raise HTTPException(
-            status_code=503,
-            detail="Email OTP delivery is not configured on this server.",
-        )
+    async with lock:
+        now = datetime.now(timezone.utc)
+        existing = await db["email_otps"].find_one({"email": normalized_email, "purpose": purpose})
+        if existing and existing.get("created_at"):
+            created_at = _ensure_utc(existing.get("created_at"))
+            expires_at = _ensure_utc(existing.get("expires_at"))
+            if created_at and expires_at and expires_at > now:
+                elapsed = (now - created_at).total_seconds()
+                if elapsed < 30:
+                    raise HTTPException(
+                        status_code=429,
+                        detail="Please wait 30 seconds before requesting another code.",
+                    )
 
-    otp_code = f"{secrets.randbelow(900000) + 100000}"
-    await db["email_otps"].delete_many({"email": normalized_email, "purpose": purpose})
-    await db["email_otps"].insert_one(
-        {
-            "id": str(uuid.uuid4()),
-            "email": normalized_email,
-            "purpose": purpose,
-            "otp_hash": hash_token(f"{normalized_email}:{purpose}:{otp_code}"),
-            "attempts": 0,
-            "created_at": now,
-            "expires_at": now + timedelta(minutes=ttl_minutes),
-        }
-    )
-    mail_status = await send_auth_otp_email(normalized_email, otp_code, purpose_label, ttl_minutes)
-    mail_sent = bool(mail_status.get("sent")) if isinstance(mail_status, dict) else bool(mail_status)
+        provider_configured = _email_provider_configured()
+        if not provider_configured and settings.ENVIRONMENT.lower() == "production":
+            logger.warning("EMAIL_OTP_UNCONFIGURED request_id=%s purpose=%s", req_id, purpose)
+            raise HTTPException(
+                status_code=503,
+                detail="Unable to send verification code. Please try again shortly or continue with Google.",
+            )
 
-    if provider_configured and not mail_sent:
+        otp_code = f"{secrets.randbelow(900000) + 100000}"
+        otp_hash = _hash_email_otp(normalized_email, purpose, otp_code)
         await db["email_otps"].delete_many({"email": normalized_email, "purpose": purpose})
-        raise HTTPException(
-            status_code=503,
-            detail="Could not deliver verification email. Check your email address or try again.",
+        await db["email_otps"].insert_one(
+            {
+                "id": str(uuid.uuid4()),
+                "email": normalized_email,
+                "purpose": purpose,
+                "otp_hash": otp_hash,
+                "attempts": 0,
+                "created_at": now,
+                "expires_at": now + timedelta(minutes=ttl_minutes),
+            }
         )
+        mail_status = await send_auth_otp_email(
+            normalized_email,
+            otp_code,
+            purpose_label,
+            ttl_minutes,
+            request_id=req_id,
+        )
+        mail_sent = bool(mail_status.get("sent")) if isinstance(mail_status, dict) else bool(mail_status)
 
-    resp: Dict[str, Any] = {
-        "message": "Verification code sent to your email." if mail_sent else "Email verification code generated.",
-        "email": _mask_email(normalized_email),
-        "expires_in_seconds": ttl_minutes * 60,
-        "resend_after_seconds": 30,
-        "delivery_mode": "email" if mail_sent else "sandbox_preview",
-    }
-    if not mail_sent and settings.ENVIRONMENT.lower() != "production":
-        resp["dev_otp_preview"] = otp_code
-    return resp
+        if provider_configured and not mail_sent:
+            await db["email_otps"].delete_many({"email": normalized_email, "purpose": purpose})
+            raise HTTPException(
+                status_code=503,
+                detail="Unable to send verification code. Please try again shortly or continue with Google.",
+            )
+
+        resp: Dict[str, Any] = {
+            "message": "Verification code sent to your email." if mail_sent else "Email verification code generated.",
+            "email": _mask_email(normalized_email),
+            "expires_in_seconds": ttl_minutes * 60,
+            "resend_after_seconds": 30,
+            "delivery_mode": "email" if mail_sent else "sandbox_preview",
+        }
+        if not mail_sent and settings.ENVIRONMENT.lower() != "production":
+            resp["dev_otp_preview"] = otp_code
+        return resp
 
 
 async def _verify_email_otp_record(db, email: str, otp: str, purpose: str = "login") -> None:
@@ -1052,19 +1084,26 @@ async def _verify_email_otp_record(db, email: str, otp: str, purpose: str = "log
     record = await db["email_otps"].find_one({"email": normalized_email, "purpose": purpose})
     now = datetime.now(timezone.utc)
     if not record:
-        raise HTTPException(status_code=400, detail="Verification code expired or not requested.")
+        raise HTTPException(status_code=400, detail="Your code has expired. Request a new code.")
     exp = _ensure_utc(record.get("expires_at"))
     if exp and exp <= now:
         await db["email_otps"].delete_one({"email": normalized_email, "purpose": purpose})
-        raise HTTPException(status_code=400, detail="Verification code expired. Please request a new code.")
+        raise HTTPException(status_code=400, detail="Your code has expired. Request a new code.")
     if int(record.get("attempts") or 0) >= 5:
         await db["email_otps"].delete_one({"email": normalized_email, "purpose": purpose})
         raise HTTPException(status_code=429, detail="Too many failed code attempts. Request a new verification code.")
-    expected_hash = hash_token(f"{normalized_email}:{purpose}:{otp.strip()}")
+    expected_hash = _hash_email_otp(normalized_email, purpose, otp.strip())
     if not secrets.compare_digest(expected_hash, str(record.get("otp_hash") or "")):
         await db["email_otps"].update_one({"email": normalized_email, "purpose": purpose}, {"$inc": {"attempts": 1}})
-        raise HTTPException(status_code=401, detail="Invalid email verification code.")
-    await db["email_otps"].delete_one({"email": normalized_email, "purpose": purpose})
+        raise HTTPException(status_code=401, detail="Incorrect verification code. Please try again.")
+
+    # Atomic single-use deletion to prevent concurrent duplicate verifications
+    if hasattr(db["email_otps"], "find_one_and_delete"):
+        consumed = await db["email_otps"].find_one_and_delete({"email": normalized_email, "purpose": purpose, "otp_hash": expected_hash})
+        if not consumed:
+            raise HTTPException(status_code=400, detail="Your code has expired. Request a new code.")
+    else:
+        await db["email_otps"].delete_one({"email": normalized_email, "purpose": purpose})
 
 
 @router.post("/email-otp/request")
@@ -1074,8 +1113,16 @@ async def request_email_otp(
     payload: EmailOtpRequestPayload,
     db=Depends(get_mongo_db),
 ):
-    """Send a single-use 6-digit login code to user's email (SMTP/SendGrid)."""
-    return await _issue_email_otp(db, str(payload.email), purpose="login", purpose_label="Sign-In OTP", ttl_minutes=10)
+    """Send a single-use 6-digit verification code to user's email (HTTPS primary / SMTP fallback)."""
+    req_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
+    return await _issue_email_otp(
+        db,
+        str(payload.email),
+        purpose="login",
+        purpose_label="Sign-In Verification",
+        ttl_minutes=5,
+        request_id=req_id,
+    )
 
 
 @router.post("/email-otp/verify")
@@ -1147,7 +1194,15 @@ async def request_verify_own_email(
     """Send an email verification code to the currently logged-in user's registered email."""
     if not current_user.email or current_user.email.endswith(".dragri.local"):
         raise HTTPException(status_code=400, detail="Add a valid email address in your profile first.")
-    return await _issue_email_otp(db, current_user.email, purpose="email_verify", purpose_label="Confirm Email Address", ttl_minutes=15)
+    req_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
+    return await _issue_email_otp(
+        db,
+        current_user.email,
+        purpose="email_verify",
+        purpose_label="Confirm Email Address",
+        ttl_minutes=5,
+        request_id=req_id,
+    )
 
 
 class VerifyEmailConfirmPayload(BaseModel):
@@ -1398,7 +1453,15 @@ async def send_mfa_email_otp(
     user_dict = await _find_user_by_identifier(db, decoded["sub"])
     if not user_dict or not user_dict.get("email"):
         raise HTTPException(status_code=400, detail="Email 2FA is unavailable for this account.")
-    return await _issue_email_otp(db, user_dict["email"], purpose="mfa_2fa", purpose_label="Two-Factor Sign-In", ttl_minutes=5)
+    req_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
+    return await _issue_email_otp(
+        db,
+        user_dict["email"],
+        purpose="mfa_2fa",
+        purpose_label="Two-Factor Sign-In",
+        ttl_minutes=5,
+        request_id=req_id,
+    )
 
 
 @router.post("/2fa/verify-login")
@@ -1982,10 +2045,16 @@ async def forgot_password(request: Request, data: ForgotPasswordRequest, db=Depe
         logger.error("Forgot password DB failure request_id=%s exc=%s", getattr(request.state, "request_id", None), type(exc).__name__)
         raise HTTPException(status_code=503, detail="Our service is temporarily unavailable. Please try again later.")
 
+    req_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
     reset_link = f"{settings.FRONTEND_URL.rstrip('/')}/reset-password?token={reset_token}"
-    success = await asyncio.to_thread(send_reset_password_email, user_dict["email"], reset_link)
+    raw_reset = send_reset_password_email(user_dict["email"], reset_link, request_id=req_id)
+    mail_status = await raw_reset if inspect.isawaitable(raw_reset) else raw_reset
+    success = bool(mail_status.get("sent")) if isinstance(mail_status, dict) else bool(mail_status)
     if not success and settings.ENVIRONMENT.lower() == "production":
-        raise HTTPException(status_code=503, detail="Could not deliver reset email right now. Please try again later.")
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to send reset email right now. Please try again later.",
+        )
 
     resp: Dict[str, Any] = {"message": "If an account with that email exists, a reset link has been sent."}
     if not success and settings.ENVIRONMENT.lower() != "production":

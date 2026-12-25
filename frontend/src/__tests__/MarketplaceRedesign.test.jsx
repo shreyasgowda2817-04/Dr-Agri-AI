@@ -147,7 +147,7 @@ describe('Marketplace Mobile & Desktop Redesign', () => {
 
     // Compact header & genuine configured offer banner
     expect(screen.getByText('Dr Agri Marketplace')).toBeTruthy();
-    expect(screen.getByText(/Free delivery on orders above ₹999/i)).toBeTruthy();
+    expect(screen.getByText(/Free delivery above ₹999/i)).toBeTruthy();
 
     // Horizontal visual categories + filter/sort/crop controls
     expect(screen.getByRole('button', { name: 'Seeds' })).toBeTruthy();

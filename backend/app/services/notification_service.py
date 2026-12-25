@@ -678,26 +678,45 @@ async def send_web_push_to_user(db, user_id: str, payload: Dict[str, Any]) -> Di
 def _send_notification_email_sync(to_email: str, subject: str, text_body: str) -> str:
     if not to_email or "@" not in to_email:
         return "no_email"
-    if not settings.EMAIL_USER or not settings.EMAIL_PASS:
+    from app.services.email import _resolve_email_config, _send_otp_via_smtp_sync
+
+    cfg = _resolve_email_config()
+    if not cfg["configured"]:
         return "unconfigured"
-    try:
-        msg = MIMEMultipart()
-        msg["From"] = settings.EMAIL_USER
-        msg["To"] = to_email
-        msg["Subject"] = subject
-        msg.attach(MIMEText(text_body, "plain"))
-        if int(settings.SMTP_PORT) == 465:
-            server = smtplib.SMTP_SSL(settings.SMTP_SERVER, int(settings.SMTP_PORT), timeout=8)
-        else:
-            server = smtplib.SMTP(settings.SMTP_SERVER, int(settings.SMTP_PORT), timeout=8)
-            server.starttls()
-        with server:
-            server.login(settings.EMAIL_USER, settings.EMAIL_PASS)
-            server.send_message(msg)
-        return "delivered"
-    except Exception as exc:
-        logger.warning("Notification email failed: %s", type(exc).__name__)
-        return "failed"
+
+    html_body = f"<p style='font-family:sans-serif;white-space:pre-line'>{text_body}</p>"
+    for provider in cfg["chain"]:
+        try:
+            if provider == "sendgrid":
+                r = httpx.post(
+                    "https://api.sendgrid.com/v3/mail/send",
+                    headers={"Authorization": f"Bearer {cfg['sg_key']}", "Content-Type": "application/json"},
+                    json={
+                        "personalizations": [{"to": [{"email": to_email}]}],
+                        "from": {"email": cfg["sg_from"], "name": cfg["from_name"]},
+                        "subject": subject,
+                        "content": [{"type": "text/plain", "value": text_body}, {"type": "text/html", "value": html_body}],
+                    },
+                    timeout=8.0,
+                )
+                if 200 <= r.status_code < 300:
+                    return "delivered"
+            elif provider == "resend":
+                r = httpx.post(
+                    "https://api.resend.com/emails",
+                    headers={"Authorization": f"Bearer {cfg['rs_key']}", "Content-Type": "application/json"},
+                    json={"from": f"{cfg['from_name']} <{cfg['rs_from']}>", "to": [to_email], "subject": subject, "text": text_body},
+                    timeout=8.0,
+                )
+                if 200 <= r.status_code < 300:
+                    return "delivered"
+            elif provider == "smtp":
+                smtp_res = _send_otp_via_smtp_sync(to_email, "notification", subject, text_body, html_body, cfg)
+                if smtp_res.get("sent"):
+                    return "delivered"
+        except Exception as exc:
+            logger.warning("Notification email (%s) failed: %s", provider, type(exc).__name__)
+    return "failed"
 
 
 async def _send_notification_sms(phone: Optional[str], body: str) -> str:
@@ -1207,8 +1226,9 @@ class NotificationService:
     def send_email(user_email: str, subject: str, body: str, user_prefs: dict = None):
         if user_prefs and user_prefs.get("email_alerts") is False:
             return "skipped_pref"
-        if not settings.EMAIL_USER or not settings.EMAIL_PASS:
-            logger.info("Email skipped (unconfigured SMTP) for %s", user_email)
+        from app.services.email import is_email_delivery_configured
+        if not is_email_delivery_configured():
+            logger.info("Email skipped (unconfigured provider)")
             return "unconfigured"
         return _send_notification_email_sync(user_email, subject, body)
 

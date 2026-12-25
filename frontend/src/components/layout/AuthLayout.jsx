@@ -38,7 +38,7 @@ const AuthLayout = () => {
             to="/"
             className="inline-flex items-center gap-3 mb-12 hover:opacity-95 transition min-h-[44px]"
           >
-            <LogoIcon size={48} className="shadow-lg shadow-emerald-950/50" />
+            <LogoIcon size={48} />
             <div className="flex items-center gap-2">
               <span className="text-3xl font-extrabold tracking-tight text-white">
                 {t('dr_agri', 'Dr Agri AI')}

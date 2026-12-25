@@ -377,9 +377,9 @@ const Login = () => {
       });
       setEmailOtpSent(true);
       setEmailOtp('');
-      setEmailOtpExpirySecs(Number(res.data?.expires_in_seconds || 600));
+      setEmailOtpExpirySecs(Number(res.data?.expires_in_seconds || 300));
       setEmailOtpCooldown(Number(res.data?.resend_after_seconds || 30));
-      toast.success('Verification code sent to your email.');
+      toast.success(t('auth_otp_sent_toast', 'Verification code sent to your email.'));
     } catch (err) {
       setErrorInfo(parseAuthError(err, t, { context: 'otp' }));
     } finally {
@@ -934,11 +934,14 @@ const Login = () => {
                 <button
                   type="button"
                   onClick={handleRequestEmailOtp}
-                  disabled={isLoading}
+                  disabled={isLoading || emailOtpCooldown > 0}
                   className="w-full min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3 rounded-xl font-bold transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                 >
                   {isLoading ? (
-                    <Loader2 className="animate-spin" size={18} />
+                    <>
+                      <Loader2 className="animate-spin" size={18} />
+                      <span>{t('auth_sending_code', 'Sending code...')}</span>
+                    </>
                   ) : (
                     t('auth_send_otp', 'Send 6-Digit Code')
                   )}

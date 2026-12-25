@@ -74,7 +74,7 @@ const ChatbotWidget = () => {
     location.pathname.startsWith("/agronomy") ||
     location.pathname.startsWith("/admin") ||
     location.pathname.startsWith("/deliveries") ||
-    location.pathname.startsWith("/marketplace/checkout") ||
+    location.pathname.startsWith("/marketplace") ||
     location.pathname.startsWith("/onboarding");
 
   const [isOpen, setIsOpen] = useState(false);
@@ -344,7 +344,7 @@ const ChatbotWidget = () => {
   }
 
   return (
-    <div className={`fixed bottom-20 pb-[env(safe-area-inset-bottom,0px)] md:bottom-6 md:pb-0 right-3 sm:right-6 ${isOpen ? 'z-50' : 'z-30'} max-w-[calc(100vw-1.5rem)] sm:max-w-[calc(100vw-2rem)]`}>
+    <div className={`fixed bottom-20 mb-4 md:mb-0 pb-[env(safe-area-inset-bottom,0px)] md:bottom-6 md:pb-0 right-3 sm:right-6 ${isOpen ? 'z-50' : 'z-30'} max-w-[calc(100vw-1.5rem)] sm:max-w-[calc(100vw-2rem)]`}>
       <AnimatePresence>
         {isOpen && (
           <motion.div

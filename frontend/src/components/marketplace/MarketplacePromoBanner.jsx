@@ -13,52 +13,58 @@ const MarketplacePromoBanner = ({
   const freeAboveAmount = Number(deliveryOffer?.free_delivery_above || 0);
   const primaryCoupon = Array.isArray(coupons) && coupons.length > 0 ? coupons[0] : null;
 
+  const rawDiscountVal =
+    primaryCoupon?.discount_type === 'flat'
+      ? Number(primaryCoupon?.discount_value || 0)
+      : Number(primaryCoupon?.discount_percentage || 0);
+  const showCouponLine = Boolean(primaryCoupon && rawDiscountVal > 0);
+
   return (
     <section
       aria-label={t('mkt_promo_banner_label', 'Marketplace delivery and offers')}
-      className="relative overflow-hidden rounded-2xl bg-[#E8F5E9] dark:bg-[#102E22] border border-[#00875A]/15 dark:border-[#1E3B2F] px-3.5 sm:px-5 py-2.5 min-h-[68px] max-h-[88px] flex items-center justify-between gap-3"
+      className="relative overflow-hidden rounded-2xl bg-[#E8F5E9] dark:bg-[#102E22] border border-[#00875A]/15 dark:border-[#1E3B2F] px-3 sm:px-5 py-2.5 min-h-[64px] flex items-center justify-between gap-2.5"
     >
-      <div className="flex items-center gap-3 min-w-0 z-10">
-        <div className="w-11 h-11 rounded-xl bg-white/90 dark:bg-[#0B1F17] border border-[#00875A]/20 flex items-center justify-center text-[#00875A] dark:text-[#D3F881] shrink-0">
-          <Truck size={22} />
+      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 z-10">
+        <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-white/90 dark:bg-[#0B1F17] border border-[#00875A]/20 flex items-center justify-center text-[#00875A] dark:text-[#D3F881] shrink-0">
+          <Truck size={19} />
         </div>
 
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           {hasFreeDelivery ? (
-            <p className="text-sm sm:text-base font-bold text-[#111827] dark:text-white leading-snug truncate">
+            <p className="text-[13px] sm:text-[15px] font-bold text-[#111827] dark:text-white leading-snug break-words">
               {t('mkt_free_delivery_banner', {
                 amount: freeAboveAmount.toLocaleString('en-IN'),
-                defaultValue: `Free delivery on orders above ₹${freeAboveAmount.toLocaleString('en-IN')}`,
+                defaultValue: `Free delivery above ₹${freeAboveAmount.toLocaleString('en-IN')}`,
               })}
             </p>
           ) : (
-            <p className="text-sm sm:text-base font-bold text-[#111827] dark:text-white leading-snug truncate">
+            <p className="text-[13px] sm:text-[15px] font-bold text-[#111827] dark:text-white leading-snug break-words">
               {t('mkt_verified_hub_banner', 'Certified agricultural inputs from verified suppliers')}
             </p>
           )}
 
-          {primaryCoupon ? (
-            <p className="text-xs sm:text-[13px] font-medium text-[#006B45] dark:text-[#D3F881] flex items-center gap-1.5 truncate mt-0.5">
-              <Tag size={12} className="shrink-0 text-[#EA580C]" />
-              <span className="truncate">
+          {showCouponLine ? (
+            <p className="text-xs sm:text-[13px] font-medium text-[#006B45] dark:text-[#D3F881] flex items-start gap-1 mt-0.5 leading-snug break-words">
+              <Tag size={12} className="shrink-0 text-[#EA580C] mt-0.5" />
+              <span className="break-words whitespace-normal">
                 {primaryCoupon.discount_type === 'flat'
-                  ? `₹${primaryCoupon.discount_value} ${t('mkt_off_short', 'OFF')}`
-                  : `${primaryCoupon.discount_percentage}% ${t('mkt_off_short', 'OFF')}`}{' '}
+                  ? `₹${rawDiscountVal.toLocaleString('en-IN')} ${t('mkt_off_short', 'OFF')}`
+                  : `${rawDiscountVal}% ${t('mkt_off_short', 'OFF')}`}{' '}
                 {t('mkt_at_cart_with_code', 'at cart with code')}{' '}
                 <strong className="font-bold">{primaryCoupon.code}</strong>
               </span>
             </p>
           ) : (
-            <p className="text-xs text-[#64748B] dark:text-slate-300 truncate mt-0.5">
-              {t('mkt_direct_hub_sub', 'Direct dispatch to village and PIN code hubs')}
+            <p className="text-xs text-[#64748B] dark:text-slate-300 leading-snug mt-0.5 break-words whitespace-normal">
+              {t('mkt_direct_hub_sub', 'Direct dispatch from verified regional hubs')}
             </p>
           )}
         </div>
       </div>
 
       {/* Agricultural landscape vector artwork + optional cart shortcut */}
-      <div className="flex items-center gap-3 shrink-0 z-10">
-        {primaryCoupon && (
+      <div className="flex items-center gap-2 sm:gap-3 shrink-0 z-10">
+        {showCouponLine && (
           <Link
             to="/marketplace/cart"
             className="hidden sm:inline-flex items-center px-3 py-1.5 rounded-xl bg-white dark:bg-[#0B1F17] border border-[#00875A]/25 text-xs font-semibold text-[#006B45] dark:text-[#D3F881] hover:bg-[#00875A] hover:text-white transition-colors"
@@ -70,7 +76,7 @@ const MarketplacePromoBanner = ({
         <svg
           aria-hidden="true"
           viewBox="0 0 140 68"
-          className="w-24 sm:w-32 h-14 shrink-0 select-none"
+          className="hidden min-[380px]:block w-16 sm:w-28 h-11 sm:h-14 shrink-0 select-none"
           fill="none"
         >
           <circle cx="114" cy="18" r="10" fill="#FDE68A" />

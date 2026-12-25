@@ -1,20 +1,32 @@
 import { useSelector } from 'react-redux';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import SEO from '../../seo/SEO.jsx';
+import { LogoIcon } from '../common/AppLogo';
 
 const ProtectedRoute = () => {
   const { user, isAuthenticated, isInitializing, authLoading, hasResolvedInitialAuth } = useSelector((state) => state.auth);
   const location = useLocation();
 
-  // Only show full-screen initial auth loader once before initial session check finishes
+  // Only show initial splash screen once before session resolution completes (no artificial delay)
   if (!hasResolvedInitialAuth && (isInitializing || authLoading)) {
     return (
       <>
-        <SEO title="Verifying Session | Dr Agri AI" pathname={location.pathname} noindex nofollow trackView={false} />
-        <div className="flex h-screen items-center justify-center bg-[#103D32] text-white select-none">
-          <div className="flex flex-col items-center gap-3">
-            <div className="w-10 h-10 rounded-full border-2 border-emerald-500/20 border-t-[#D3F881] animate-spin"></div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-200/70">Verifying session...</p>
+        <SEO title="Dr Agri AI" pathname={location.pathname} noindex nofollow trackView={false} />
+        <div
+          className="flex h-screen flex-col items-center justify-center bg-white text-[#111827] select-none px-4"
+          role="status"
+          aria-live="polite"
+          data-testid="pwa-splash-screen"
+        >
+          <div className="flex flex-col items-center gap-3.5">
+            <LogoIcon size={72} />
+            <h1 className="text-xl font-extrabold tracking-tight text-[#111827]">
+              Dr Agri AI
+            </h1>
+            <div className="w-28 h-1 rounded-full bg-slate-100 overflow-hidden">
+              <div className="h-full w-1/2 rounded-full bg-[#00875A] animate-pulse" />
+            </div>
+            <p className="text-xs font-medium text-slate-500">Verifying session...</p>
           </div>
         </div>
       </>

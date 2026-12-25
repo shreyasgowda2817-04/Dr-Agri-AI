@@ -380,9 +380,9 @@ const CartSidebar = () => {
                   </div>
                   {savedAddresses.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
-                      {savedAddresses.map((addr) => (
+                      {savedAddresses.map((addr, idx) => (
                         <div
-                          key={addr.id}
+                          key={addr.id || addr._id || `addr-${idx}`}
                           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
                             selectedAddressId === addr.id
                               ? 'border-[#047857] bg-emerald-50 text-[#047857]'

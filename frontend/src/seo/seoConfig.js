@@ -25,7 +25,7 @@ export const SEO_BRAND = {
   contactEmail: 'support@dragri.ai',
   githubUrl: 'https://github.com/shreyasgowda2817-04/Dr-Agri-AI',
   defaultOgImage: `${SEO_SITE_URL}/images/og/og-default.png`,
-  logoUrl: `${SEO_SITE_URL}/logo-192.png`,
+  logoUrl: `${SEO_SITE_URL}/icons/icon-512x512.png?v=2`,
 };
 
 export const SEO_LANGUAGES = {
