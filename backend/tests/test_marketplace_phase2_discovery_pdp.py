@@ -116,6 +116,18 @@ def test_phase2_faceted_filtering_pagination_and_moderation_hide():
         assert body["items"][0]["id"] == "p2"
         assert "GreenEarth" in body["facets"]["brands"]
 
+        # Popularity sort & offers business config response
+        res_pop = client.get("/api/v1/marketplace/supplies?sort=popularity")
+        assert res_pop.status_code == 200
+        assert res_pop.json()[0]["id"] == "p1"
+
+        res_offers = client.get("/api/v1/marketplace/offers")
+        assert res_offers.status_code == 200
+        offers_body = res_offers.json()
+        assert "coupons" in offers_body
+        assert offers_body["delivery_offer"]["free_delivery_configured"] is True
+        assert offers_body["delivery_offer"]["free_delivery_above"] == 999.0
+
         # Autocomplete suggestions
         auto = client.get("/api/v1/marketplace/autocomplete?q=Tomato")
         assert auto.status_code == 200

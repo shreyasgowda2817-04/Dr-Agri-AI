@@ -4,7 +4,12 @@ import cloudinary
 import cloudinary.uploader
 import os
 from app.core.config import settings
-from app.services.delivery_engine import record_status_event, validate_coords, emit_delivery_event
+from app.services.delivery_engine import (
+    emit_delivery_event,
+    get_delivery_settings,
+    record_status_event,
+    validate_coords,
+)
 from app.api.dependencies import get_current_user, get_optional_current_user, require_non_guest
 from app.models.user import UserResponse
 from app.models.marketplace import (
@@ -225,6 +230,7 @@ def _enrich_product(
     rev_stats_map: Dict[str, Dict[str, Any]],
     farmer_crops: Optional[List[dict]] = None,
     farmer_reports: Optional[List[dict]] = None,
+    order_counts_map: Optional[Dict[str, int]] = None,
 ) -> dict:
     p = dict(raw)
     p.pop("_id", None)
@@ -292,6 +298,11 @@ def _enrich_product(
     else:
         p["average_rating"] = 0.0
         p["review_count"] = 0
+
+    if order_counts_map and pid in order_counts_map:
+        p["order_count"] = int(order_counts_map[pid])
+    else:
+        p["order_count"] = int(p.get("order_count") or 0)
 
     explicit_sub = p.get("is_subscription_eligible")
     if isinstance(explicit_sub, bool):
@@ -470,6 +481,8 @@ async def get_supplies(
     min_rating: Optional[float] = Query(default=None, ge=0.0, le=5.0),
     in_stock: bool = Query(default=False),
     organic_only: bool = Query(default=False),
+    verified_only: bool = Query(default=False),
+    discounted_only: bool = Query(default=False),
     featured: bool = Query(default=False),
     sort: str = Query(default="relevance"),
     page: int = Query(default=1, ge=1),
@@ -482,8 +495,23 @@ async def get_supplies(
     products = await db["products"].find().to_list(500)
     visible = [p for p in (products or []) if _is_public_catalog_product(p)]
     sellers_map, rev_stats_map, farmer_crops, farmer_reports = await _load_marketplace_context(db, current_user)
+    order_counts_map: Dict[str, int] = {}
+    try:
+        ord_cur = db["orders"].aggregate([
+            {"$match": {"delivery_status": {"$ne": "Cancelled"}, "status": {"$ne": "cancelled"}}},
+            {"$unwind": "$items"},
+            {"$group": {"_id": "$items.id", "qty": {"$sum": {"$ifNull": ["$items.quantity", 1]}}}},
+        ])
+        ord_rows = await ord_cur.to_list(500)
+        if isinstance(ord_rows, list):
+            for row in ord_rows:
+                if row.get("_id"):
+                    order_counts_map[str(row["_id"])] = int(row.get("qty") or 0)
+    except Exception:
+        order_counts_map = {}
+
     enriched = [
-        _enrich_product(p, sellers_map, rev_stats_map, farmer_crops, farmer_reports)
+        _enrich_product(p, sellers_map, rev_stats_map, farmer_crops, farmer_reports, order_counts_map)
         for p in visible
     ]
 
@@ -517,6 +545,13 @@ async def get_supplies(
         filtered = [p for p in filtered if int(p.get("stock_quantity") or 0) > 0]
     if organic_only:
         filtered = [p for p in filtered if bool(p.get("is_organic"))]
+    if verified_only:
+        filtered = [p for p in filtered if bool(p.get("seller_verified"))]
+    if discounted_only:
+        filtered = [
+            p for p in filtered
+            if float(p.get("discount_percentage") or 0) > 0 or float(p.get("original_price") or 0) > float(p.get("price") or 0)
+        ]
     if featured:
         filtered = [p for p in filtered if bool(p.get("is_featured")) or float(p.get("discount_percentage") or 0) > 0]
 
@@ -528,7 +563,16 @@ async def get_supplies(
             scored_map = {p["id"]: sc for p, sc in scored}
             filtered.sort(key=lambda item: (scored_map.get(item["id"], 0), float(item.get("average_rating") or 0.0)), reverse=True)
 
-    if sort == "price_asc":
+    if sort == "popularity":
+        filtered.sort(
+            key=lambda item: (
+                int(item.get("order_count") or 0),
+                int(item.get("review_count") or 0),
+                float(item.get("average_rating") or 0.0),
+            ),
+            reverse=True,
+        )
+    elif sort == "price_asc":
         filtered.sort(key=lambda item: float(item.get("price") or 0.0))
     elif sort == "price_desc":
         filtered.sort(key=lambda item: float(item.get("price") or 0.0), reverse=True)
@@ -1055,9 +1099,13 @@ async def get_recently_viewed(
 
 @router.get("/offers")
 async def get_active_offers(db=Depends(get_mongo_db)):
-    """Returns active coupons & promotional catalog offers configured in MongoDB."""
+    """Returns active coupons & delivery threshold offers configured in MongoDB business settings."""
     now_dt = datetime.now(timezone.utc)
-    coupons = await db["coupons"].find({"is_active": True}).to_list(50)
+    coupons = []
+    try:
+        coupons = await db["coupons"].find({"is_active": True}).to_list(50)
+    except Exception:
+        coupons = []
     active_coupons = []
     for c in (coupons or []):
         if c.get("max_uses") is not None and int(c.get("uses_count") or 0) >= int(c["max_uses"]):
@@ -1077,7 +1125,28 @@ async def get_active_offers(db=Depends(get_mongo_db)):
             "max_discount_cap": float(c["max_discount_cap"]) if c.get("max_discount_cap") is not None else None,
             "description": c.get("description") or f"Save on eligible agricultural inputs with {c.get('code')}",
         })
-    return {"coupons": active_coupons}
+
+    delivery_offer = {
+        "free_delivery_configured": False,
+        "free_delivery_above": None,
+        "base_delivery_fee": 40.0,
+    }
+    try:
+        cfg = await get_delivery_settings(db)
+        raw_threshold = cfg.get("free_delivery_threshold")
+        base_fee = float(cfg.get("base_delivery_fee", 40.0))
+        if raw_threshold is not None and float(raw_threshold) > 0:
+            delivery_offer = {
+                "free_delivery_configured": True,
+                "free_delivery_above": float(raw_threshold),
+                "base_delivery_fee": base_fee,
+            }
+        else:
+            delivery_offer["base_delivery_fee"] = base_fee
+    except Exception:
+        pass
+
+    return {"coupons": active_coupons, "delivery_offer": delivery_offer}
 
 @router.post("/listings", response_model=CropListing)
 async def create_crop_listing(listing: CropListing, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):

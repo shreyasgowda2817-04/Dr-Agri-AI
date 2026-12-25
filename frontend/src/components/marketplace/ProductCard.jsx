@@ -1,4 +1,4 @@
-import { Eye, Heart, Scale, ShieldCheck, ShoppingCart, Star, Truck } from 'lucide-react';
+import { Eye, Heart, Minus, Plus, Scale, ShieldCheck, Star } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import SafeProductImage from './SafeProductImage';
@@ -8,53 +8,78 @@ const ProductCard = ({
   item,
   inWishlist = false,
   isCompared = false,
+  cartQuantity = 0,
+  isBusy = false,
   onToggleWishlist,
   onToggleCompare,
   onAddToCart,
+  onUpdateCartQuantity,
   onQuickView,
-  pinEstimate = null,
 }) => {
   const { t } = useTranslation();
   const pricing = computeProductPricing(item, 1, 'onetime');
-  const discount = pricing.discountPct;
+  const discount = Math.round(pricing.discountPct || 0);
   const originalPrice =
-    pricing.originalPrice > pricing.sellingPrice ? pricing.originalPrice.toFixed(2) : null;
+    pricing.originalPrice > pricing.sellingPrice ? Math.round(pricing.originalPrice) : null;
+  const sellingPriceFormatted = Number.isInteger(pricing.sellingPrice)
+    ? pricing.sellingPrice.toLocaleString('en-IN')
+    : pricing.sellingPrice.toFixed(2);
+  const originalPriceFormatted =
+    originalPrice !== null ? Number(originalPrice).toLocaleString('en-IN') : null;
+
   const stars = Number(item.average_rating || 0);
   const reviewsCount = Number(item.review_count || 0);
   const stockQty = Number(item.stock_quantity ?? 0);
+  const outOfStock = stockQty <= 0;
   const packLabel = item.pack_size || item.unit || item.variants?.[0]?.label || null;
-  const brandLabel = item.brand || item.seller_name || 'Dr Agri Catalog Partner';
+  const brandLabel = item.brand || item.seller_name || null;
   const detailUrl = `/marketplace/product/${item.id}`;
 
   return (
-    <div className="bg-white dark:bg-[#11261E] rounded-2xl border border-slate-200/80 dark:border-[#1E3B2F] shadow-xs hover:shadow-md overflow-hidden flex flex-col group transition-all">
-      {/* Image Container */}
-      <div className="relative bg-[#F8FAFC] dark:bg-[#0B1B15] h-44 sm:h-48 flex items-center justify-center overflow-hidden">
-        <Link to={detailUrl} className="w-full h-full flex items-center justify-center">
+    <article
+      className="bg-white dark:bg-[#0F2920] rounded-2xl border border-[#E5E7EB] dark:border-[#1E3B2F] hover:border-[#00875A]/40 transition-colors overflow-hidden flex flex-col h-full group"
+      data-testid={`product-card-${item.id}`}
+    >
+      {/* Image Frame */}
+      <div className="relative bg-[#F8FAF8] dark:bg-[#081611] aspect-[4/3] w-full flex items-center justify-center overflow-hidden">
+        <Link
+          to={detailUrl}
+          className="w-full h-full flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00875A]"
+        >
           <SafeProductImage
             src={item.image_url}
             alt={item.name}
             category={item.category}
-            className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+            loading="lazy"
+            className={`w-full h-full object-cover transition-transform duration-300 motion-reduce:transition-none ${
+              outOfStock ? 'opacity-60 grayscale-[35%]' : 'group-hover:scale-[1.03]'
+            }`}
           />
         </Link>
 
-        {/* Discount & Organic badges (strictly factual) */}
-        <div className="absolute top-2.5 left-2.5 flex flex-col gap-1">
+        {/* Top-left discount & organic pills */}
+        <div className="absolute top-2 left-2 flex flex-col gap-1 pointer-events-none">
           {discount > 0 && (
-            <span className="bg-rose-600 text-white text-[11px] font-bold px-2 py-0.5 rounded-lg shadow-xs">
-              -{discount}%
+            <span className="bg-[#EA580C] text-white text-[11px] font-bold px-2 py-0.5 rounded-lg leading-tight">
+              {discount}% {t('mkt_off_short', 'OFF')}
             </span>
           )}
           {item.is_organic && (
-            <span className="bg-emerald-700 text-white text-[10px] font-bold px-2 py-0.5 rounded-lg shadow-xs">
+            <span className="bg-[#00875A] text-white text-[10px] font-semibold px-2 py-0.5 rounded-lg leading-tight">
               {t('mkt_organic_badge', 'Organic')}
             </span>
           )}
         </div>
 
-        {/* Wishlist + Quick View actions */}
-        <div className="absolute top-2.5 right-2.5 flex flex-col gap-1.5">
+        {/* Out of stock badge */}
+        {outOfStock && (
+          <div className="absolute bottom-2 left-2 bg-slate-900/80 text-white text-[11px] font-semibold px-2.5 py-1 rounded-lg">
+            {t('out_of_stock', 'Out of Stock')}
+          </div>
+        )}
+
+        {/* Top-right wishlist & quick view */}
+        <div className="absolute top-2 right-2 flex flex-col gap-1.5">
           <button
             type="button"
             aria-label={inWishlist ? `Remove ${item.name} from wishlist` : `Save ${item.name} to wishlist`}
@@ -62,14 +87,15 @@ const ProductCard = ({
               e.stopPropagation();
               onToggleWishlist?.(item.id);
             }}
-            className={`p-2 rounded-full shadow-xs border transition cursor-pointer ${
+            className={`w-9 h-9 rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
               inWishlist
-                ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 text-rose-600'
-                : 'bg-white/90 dark:bg-[#13261F]/90 border-slate-200 dark:border-[#1E3B2F] text-slate-400 hover:text-rose-500'
+                ? 'bg-rose-50 dark:bg-rose-950/70 border-rose-200 dark:border-rose-800 text-rose-600'
+                : 'bg-white/95 dark:bg-[#13261F]/95 border-[#E5E7EB] dark:border-[#1E3B2F] text-[#64748B] hover:text-rose-500'
             }`}
           >
-            <Heart size={14} fill={inWishlist ? 'currentColor' : 'none'} />
+            <Heart size={16} fill={inWishlist ? 'currentColor' : 'none'} />
           </button>
+
           {onQuickView && (
             <button
               type="button"
@@ -78,134 +104,166 @@ const ProductCard = ({
                 e.stopPropagation();
                 onQuickView(item);
               }}
-              className="p-2 rounded-full shadow-xs border bg-white/90 dark:bg-[#13261F]/90 border-slate-200 dark:border-[#1E3B2F] text-slate-500 dark:text-slate-300 hover:text-[#047857] transition cursor-pointer"
+              className="w-9 h-9 rounded-full border bg-white/95 dark:bg-[#13261F]/95 border-[#E5E7EB] dark:border-[#1E3B2F] text-[#64748B] dark:text-slate-300 hover:text-[#00875A] flex items-center justify-center transition-colors cursor-pointer"
             >
-              <Eye size={14} />
+              <Eye size={15} />
             </button>
           )}
         </div>
       </div>
 
       {/* Card Body */}
-      <div className="p-4 flex flex-col flex-1 gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-bold text-[#047857] dark:text-[#D3F881] uppercase tracking-wide truncate">
-            {item.category}
-          </span>
-          {packLabel && (
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#1E3B2F] text-slate-600 dark:text-slate-300 shrink-0">
+      <div className="p-3 sm:p-3.5 flex flex-col flex-1 gap-1.5">
+        {/* Pack weight & Verified Seller row */}
+        <div className="flex items-center justify-between gap-1.5 min-h-[20px]">
+          {packLabel ? (
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#F8FAF8] dark:bg-[#132E24] border border-[#E5E7EB] dark:border-[#1E3B2F] text-[#64748B] dark:text-slate-300 truncate max-w-[65%]">
               {packLabel}
+            </span>
+          ) : (
+            <span className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 truncate">
+              {item.category}
+            </span>
+          )}
+
+          {item.seller_verified && (
+            <span
+              className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#00875A] dark:text-[#D3F881] shrink-0"
+              title={t('mkt_verified_seller', 'Verified Seller')}
+            >
+              <ShieldCheck size={13} className="shrink-0" />
+              <span className="hidden sm:inline">{t('mkt_verified_short', 'Verified')}</span>
             </span>
           )}
         </div>
 
+        {/* Product Name (15–16px bold, never truncated horizontally across scripts) */}
         <Link
           to={detailUrl}
-          className="font-bold text-slate-900 dark:text-white text-sm sm:text-base leading-snug line-clamp-2 hover:text-[#047857] dark:hover:text-[#D3F881] transition"
+          className="font-bold text-[#111827] dark:text-white text-[15px] sm:text-base leading-snug line-clamp-2 hover:text-[#00875A] dark:hover:text-[#D3F881] transition-colors break-words"
         >
           {item.name}
         </Link>
 
-        {/* Brand & Seller */}
-        <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1 truncate">
-          {item.seller_verified && <ShieldCheck size={12} className="text-[#047857] dark:text-[#D3F881] shrink-0" />}
-          <span className="truncate">{brandLabel}</span>
-        </div>
+        {/* Brand Name */}
+        {brandLabel && (
+          <p className="text-xs font-medium text-[#64748B] dark:text-slate-400 truncate">
+            {brandLabel}
+          </p>
+        )}
 
-        {/* Genuine Rating */}
-        <div className="flex items-center gap-1.5 text-xs">
+        {/* Actual Customer Ratings */}
+        <div className="flex items-center gap-1 text-xs min-h-[18px]">
           {reviewsCount > 0 ? (
             <>
-              <div className="flex items-center">
-                {[1, 2, 3, 4, 5].map((s) => (
-                  <Star
-                    key={s}
-                    size={12}
-                    className={
-                      s <= Math.round(stars)
-                        ? 'text-amber-400 fill-amber-400'
-                        : 'text-slate-200 dark:text-slate-700 fill-slate-200 dark:fill-slate-700'
-                    }
-                  />
-                ))}
-              </div>
-              <span className="font-bold text-slate-700 dark:text-slate-200">{stars.toFixed(1)}</span>
-              <span className="text-slate-400">({reviewsCount})</span>
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#E8F5E9] dark:bg-[#133528] text-[#006B45] dark:text-[#D3F881] font-bold text-[11px]">
+                <Star size={11} className="fill-current" />
+                {stars.toFixed(1)}
+              </span>
+              <span className="text-[11px] text-[#64748B] dark:text-slate-400">
+                ({reviewsCount})
+              </span>
             </>
           ) : (
-            <span className="text-slate-400 font-medium">{t('mkt_unrated', 'Unrated')}</span>
+            <span className="text-[11px] text-[#64748B] dark:text-slate-400">
+              {t('mkt_unrated', 'Unrated')}
+            </span>
           )}
         </div>
 
-        {/* Delivery Serviceability Estimate when PIN checked */}
-        {pinEstimate && (
-          <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
-            <Truck size={12} className="shrink-0" />
-            <span className="truncate">{pinEstimate}</span>
-          </div>
-        )}
-
-        <div className="mt-auto pt-2 space-y-2.5">
-          {/* Price & MRP */}
-          <div className="flex items-baseline gap-2">
-            <span className="font-extrabold text-lg text-slate-900 dark:text-white">
-              ₹{pricing.sellingPrice.toFixed(2)}
-            </span>
-            {originalPrice && (
-              <span className="text-xs text-slate-400 line-through">₹{originalPrice}</span>
-            )}
-          </div>
-
-          {/* Stock & Compare */}
-          <div className="flex items-center justify-between gap-2">
-            <span
-              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
-                stockQty > 0
-                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
-                  : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-              }`}
-            >
-              {stockQty > 0 ? `${stockQty} ${t('mkt_in_stock_short', 'in stock')}` : t('out_of_stock', 'Out of stock')}
-            </span>
-
-            {onToggleCompare && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleCompare(item.id);
-                }}
-                className={`text-[11px] font-semibold px-2 py-1 rounded-lg border transition inline-flex items-center gap-1 cursor-pointer ${
-                  isCompared
-                    ? 'bg-[#047857] text-white border-[#047857]'
-                    : 'bg-slate-50 dark:bg-[#0B1B15] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-[#1E3B2F] hover:border-[#047857]'
-                }`}
-              >
-                <Scale size={11} />
-                {isCompared ? 'Compared' : 'Compare'}
-              </button>
-            )}
-          </div>
-
+        {/* Compare toggle only when Compare Mode is enabled */}
+        {onToggleCompare && (
           <button
             type="button"
-            disabled={stockQty <= 0}
             onClick={(e) => {
               e.stopPropagation();
-              onAddToCart?.(item, 1);
+              onToggleCompare(item.id);
             }}
-            className={`w-full py-2.5 px-3 rounded-xl text-sm font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
-              stockQty > 0
-                ? 'bg-[#047857] hover:bg-[#065f46] text-white shadow-xs'
-                : 'bg-slate-200 dark:bg-slate-800 text-slate-500 cursor-not-allowed'
+            className={`mt-0.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border transition inline-flex items-center justify-center gap-1 cursor-pointer ${
+              isCompared
+                ? 'bg-[#00875A] text-white border-[#00875A]'
+                : 'bg-[#F8FAF8] dark:bg-[#0B1B15] text-[#111827] dark:text-slate-200 border-[#E5E7EB] dark:border-[#1E3B2F] hover:border-[#00875A]'
             }`}
           >
-            <ShoppingCart size={15} />
-            <span>{stockQty > 0 ? t('add_to_cart', 'Add to Cart') : t('out_of_stock', 'Out of Stock')}</span>
+            <Scale size={12} />
+            <span>{isCompared ? t('mkt_compared', 'Compared') : t('mkt_compare', 'Compare')}</span>
           </button>
+        )}
+
+        {/* Bottom Price + Add / Quantity Stepper */}
+        <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-[#E5E7EB]/70 dark:border-[#1E3B2F]">
+          <div className="min-w-0 flex flex-col">
+            <span className="text-[17px] sm:text-lg font-extrabold text-[#111827] dark:text-white leading-tight tabular-nums">
+              ₹{sellingPriceFormatted}
+            </span>
+            {originalPriceFormatted && (
+              <span className="text-xs text-[#64748B] dark:text-slate-400 line-through leading-tight tabular-nums">
+                ₹{originalPriceFormatted}
+              </span>
+            )}
+          </div>
+
+          {outOfStock ? (
+            <button
+              type="button"
+              disabled
+              className="min-h-[44px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-semibold cursor-not-allowed shrink-0"
+            >
+              {t('out_of_stock', 'Out of Stock')}
+            </button>
+          ) : cartQuantity > 0 && onUpdateCartQuantity ? (
+            <div
+              className="min-h-[44px] inline-flex items-center rounded-xl bg-[#00875A] text-white overflow-hidden shrink-0"
+              role="group"
+              aria-label={`Quantity controls for ${item.name}`}
+            >
+              <button
+                type="button"
+                aria-label={`Decrease quantity for ${item.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onUpdateCartQuantity(item, cartQuantity - 1);
+                }}
+                className="w-9 h-11 flex items-center justify-center hover:bg-[#006B45] transition-colors cursor-pointer"
+              >
+                <Minus size={15} strokeWidth={2.5} />
+              </button>
+              <span
+                className="min-w-[24px] text-center text-sm font-bold tabular-nums px-0.5"
+                data-testid={`card-qty-${item.id}`}
+              >
+                {cartQuantity}
+              </span>
+              <button
+                type="button"
+                disabled={cartQuantity >= stockQty}
+                aria-label={`Increase quantity for ${item.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onUpdateCartQuantity(item, cartQuantity + 1);
+                }}
+                className="w-9 h-11 flex items-center justify-center hover:bg-[#006B45] transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                <Plus size={15} strokeWidth={2.5} />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              aria-label={`Add ${item.name} to cart`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onAddToCart?.(item, 1);
+              }}
+              className="min-h-[44px] px-3.5 rounded-xl bg-[#E8F5E9] hover:bg-[#00875A] text-[#006B45] hover:text-white dark:bg-[#00875A] dark:hover:bg-[#006B45] dark:text-white border border-[#00875A]/30 text-sm font-semibold inline-flex items-center justify-center gap-1 transition-colors shrink-0 cursor-pointer"
+            >
+              <Plus size={16} strokeWidth={2.5} />
+              <span>{t('mkt_add_short', 'Add')}</span>
+            </button>
+          )}
         </div>
       </div>
-    </div>
+    </article>
   );
 };
 

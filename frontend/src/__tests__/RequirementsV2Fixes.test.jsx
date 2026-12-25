@@ -323,7 +323,7 @@ describe('Requirements V2 Regression Suite (P0 & P1)', () => {
     expect(botDom.firstChild).toBeNull();
     unmountBot();
 
-    // Marketplace cards hide + Compare clutter until Compare Mode is activated
+    // Marketplace cards hide + Compare clutter until Compare Mode is activated via Marketplace Menu
     render(
       <Provider store={store}>
         <MemoryRouter>
@@ -335,6 +335,7 @@ describe('Requirements V2 Regression Suite (P0 & P1)', () => {
       expect(screen.getByText('Neem Cake')).toBeTruthy();
     });
     expect(screen.queryByRole('button', { name: /^\+? ?Compare$/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Marketplace menu/i }));
     fireEvent.click(screen.getByRole('button', { name: /Compare Products/i }));
     expect(screen.getByRole('button', { name: /^Compare$/i })).toBeTruthy();
   });

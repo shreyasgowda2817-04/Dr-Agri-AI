@@ -344,7 +344,7 @@ const ChatbotWidget = () => {
   }
 
   return (
-    <div className="fixed bottom-20 md:bottom-6 right-3 sm:right-6 z-50 max-w-[calc(100vw-1.5rem)] sm:max-w-[calc(100vw-2rem)]">
+    <div className={`fixed bottom-20 pb-[env(safe-area-inset-bottom,0px)] md:bottom-6 md:pb-0 right-3 sm:right-6 ${isOpen ? 'z-50' : 'z-30'} max-w-[calc(100vw-1.5rem)] sm:max-w-[calc(100vw-2rem)]`}>
       <AnimatePresence>
         {isOpen && (
           <motion.div

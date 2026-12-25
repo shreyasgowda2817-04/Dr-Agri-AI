@@ -75,7 +75,7 @@ const cartSlice = createSlice({
   initialState,
   reducers: {
     addItem: (state, action) => {
-      const product = action.payload;
+      const { _openDrawer = true, ...product } = action.payload || {};
       const incomingQty = Math.max(1, Number(product.quantity || 1));
       const key = getCartLineKey(product);
       const existingItem = state.items.find((item) => getCartLineKey(item) === key);
@@ -94,7 +94,9 @@ const cartSlice = createSlice({
         });
       }
       state.totalAmount = calculateTotal(state.items);
-      state.isOpen = true;
+      if (_openDrawer) {
+        state.isOpen = true;
+      }
       saveCartToStorage(state);
     },
     removeItem: (state, action) => {

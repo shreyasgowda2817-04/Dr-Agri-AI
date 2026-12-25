@@ -22,6 +22,7 @@ const DashboardLayout = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const isAiAssistant = location.pathname.startsWith('/agronomy');
+  const isMarketplaceHome = location.pathname === '/marketplace';
 
   // Desktop defaults to open, mobile/tablet defaults to closed
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => {
@@ -87,7 +88,7 @@ const DashboardLayout = () => {
         }`}
       >
         {/* Top Navbar */}
-        <header className="bg-white dark:bg-gray-800 border-b border-gray-100 dark:border-gray-700 h-16 sm:h-20 flex items-center justify-between px-3 sm:px-6 lg:px-8 sticky top-0 z-30 shadow-sm transition-colors w-full">
+        <header className={`${isMarketplaceHome ? 'hidden' : 'flex'} bg-white dark:bg-gray-800 border-b border-gray-100 dark:border-gray-700 h-16 sm:h-20 items-center justify-between px-3 sm:px-6 lg:px-8 sticky top-0 z-30 shadow-sm transition-colors w-full`}>
           <div className="flex-1 flex items-center gap-2 sm:gap-4 min-w-0 mr-2 sm:mr-4">
             <button
               onClick={() => setIsSidebarOpen(!isSidebarOpen)}
@@ -247,8 +248,8 @@ const DashboardLayout = () => {
           </div>
         </header>
 
-        <main className={`flex-grow flex flex-col min-w-0 w-full max-w-full ${isAiAssistant ? 'p-0 overflow-hidden pb-20 md:pb-0' : 'pt-2 sm:pt-4 pb-20 md:pb-0'}`}>
-          <div className={`w-full flex-grow min-w-0 ${isAiAssistant ? 'p-0 max-w-full h-full' : 'max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8'}`}>
+        <main className={`flex-grow flex flex-col min-w-0 w-full max-w-full ${isAiAssistant ? 'p-0 overflow-hidden pb-20 md:pb-0' : isMarketplaceHome ? 'p-0 pb-20 md:pb-0' : 'pt-2 sm:pt-4 pb-20 md:pb-0'}`}>
+          <div className={`w-full flex-grow min-w-0 ${isAiAssistant ? 'p-0 max-w-full h-full' : isMarketplaceHome ? 'p-0 max-w-full' : 'max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8'}`}>
             <Suspense fallback={<LoadingState label="Loading page..." cards={3} />}>
               <Outlet />
             </Suspense>
