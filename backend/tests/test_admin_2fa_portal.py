@@ -1,7 +1,7 @@
 import copy
 import logging
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -79,6 +79,24 @@ class _MemCol:
                 _apply_update(d, upd)
                 count += 1
         return MagicMock(matched_count=count, modified_count=count)
+
+    async def delete_one(self, flt):
+        for i, d in enumerate(self.docs):
+            if _match(d, flt):
+                self.docs.pop(i)
+                return MagicMock(deleted_count=1)
+        return MagicMock(deleted_count=0)
+
+    async def delete_many(self, flt):
+        before = len(self.docs)
+        self.docs = [d for d in self.docs if not _match(d, flt)]
+        return MagicMock(deleted_count=before - len(self.docs))
+
+    async def find_one_and_delete(self, flt=None):
+        for i, d in enumerate(self.docs):
+            if _match(d, flt):
+                return copy.deepcopy(self.docs.pop(i))
+        return None
 
 
 class _MemDB:
@@ -230,6 +248,52 @@ def test_admin_2fa_enrollment_unlocks_admin_portal_and_updates_session_without_r
         assert refreshed.status_code == 200
         assert refreshed.json()["user"]["two_factor_enabled"] is True
         assert refreshed.json()["user"]["mfa_enrollment_required"] is False
+
+        # 6. Admin logged in via Email OTP can also confirm 2FA setup with a fresh 6-digit email_otp
+        otp_admin_doc = {
+            "id": "adm-otp-reauth",
+            "_id": "adm-otp-reauth",
+            "name": "OTP Reauth Admin",
+            "email": "otpadm@dragri.in",
+            "role": "ADMIN",
+            "password_hash": get_password_hash("SomeOldUnknownPass#99"),
+            "is_active": True,
+            "is_onboarded": True,
+            "two_factor_enabled": False,
+            "token_version": 0,
+            "created_at": datetime.now(timezone.utc),
+        }
+        db["users"].docs.append(otp_admin_doc)
+        reauth_login = client.post(
+            "/api/v1/auth/login",
+            data={"username": "otpadm@dragri.in", "password": "SomeOldUnknownPass#99"},
+        ).json()
+        reauth_headers = {"Authorization": f"Bearer {reauth_login['access_token']}"}
+        s2 = client.post("/api/v1/auth/2fa/setup", headers=reauth_headers).json()
+
+        send_mock = AsyncMock(return_value={"sent": True, "provider": "brevo"})
+        with patch("app.api.routes.auth._email_provider_configured", return_value=True), patch(
+            "app.api.routes.auth.send_auth_otp_email", new=send_mock
+        ):
+            otp_req = client.post("/api/v1/auth/2fa/setup-email-otp", headers=reauth_headers)
+            assert otp_req.status_code == 200
+            email_code = send_mock.call_args.args[1]
+
+        bad_otp_enable = client.post(
+            "/api/v1/auth/2fa/enable",
+            headers=reauth_headers,
+            json={"code": compute_totp_code(s2["secret"]), "email_otp": "000000"},
+        )
+        assert bad_otp_enable.status_code == 401
+
+        ok_otp_enable = client.post(
+            "/api/v1/auth/2fa/enable",
+            headers=reauth_headers,
+            json={"code": compute_totp_code(s2["secret"]), "email_otp": email_code},
+        )
+        assert ok_otp_enable.status_code == 200
+        assert ok_otp_enable.json()["enabled"] is True
+        assert ok_otp_enable.json()["user"]["mfa_enrollment_required"] is False
     finally:
         settings.ENVIRONMENT = orig_env
         settings.REQUIRE_ADMIN_2FA = orig_req_2fa

@@ -68,12 +68,24 @@ const ForgotPassword = () => {
           <p className="text-sm text-slate-600 dark:text-emerald-100/80 mb-6 leading-relaxed">
             If an account exists for <strong>{email}</strong>, a reset link valid for 15 minutes has been dispatched.
           </p>
-          <Link
-            to="/login"
-            className="inline-flex items-center justify-center min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white px-6 py-2.5 rounded-xl font-bold transition shadow-xs"
-          >
-            {t('back_to_login', 'Back to Login')}
-          </Link>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+            <Link
+              to="/login"
+              className="w-full sm:w-auto inline-flex items-center justify-center min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white px-6 py-2.5 rounded-xl font-bold transition shadow-xs"
+            >
+              {t('back_to_login', 'Back to Login')}
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                setSuccess(false);
+                setErrorInfo(null);
+              }}
+              className="w-full sm:w-auto inline-flex items-center justify-center min-h-[48px] px-5 py-2.5 rounded-xl border border-emerald-300 dark:border-emerald-700 text-[#096B50] dark:text-[#D3F881] font-bold hover:bg-emerald-100/60 dark:hover:bg-emerald-900/40 transition cursor-pointer"
+            >
+              {t('rec_try_another_email', 'Use a different email')}
+            </button>
+          </div>
         </div>
       ) : (
         <form onSubmit={handleSubmit} noValidate className="space-y-4">

@@ -1228,6 +1228,7 @@ async def confirm_own_email(
 class TwoFactorEnablePayload(BaseModel):
     code: str = Field(..., min_length=6, max_length=8)
     current_password: Optional[str] = None
+    email_otp: Optional[str] = Field(default=None, min_length=4, max_length=8)
 
 
 class TwoFactorDisablePayload(BaseModel):
@@ -1246,8 +1247,12 @@ class MfaChallengeTokenPayload(BaseModel):
     mfa_token: str
 
 
+def _get_password_hash_value(user_dict: dict) -> str:
+    return str(user_dict.get("password_hash") or user_dict.get("hashed_password") or "")
+
+
 def _requires_password_confirmation(user_dict: dict) -> bool:
-    stored_hash = user_dict.get("password_hash") or ""
+    stored_hash = _get_password_hash_value(user_dict)
     return bool(stored_hash and stored_hash not in ("oauth2_managed", "otp_only", "guest_demo"))
 
 
@@ -1258,8 +1263,57 @@ def _verify_user_current_password_if_applicable(user_dict: dict, current_passwor
                 status_code=401,
                 detail="Current password is required to verify this security change.",
             )
-        if not verify_password(current_password, str(user_dict.get("password_hash") or "")):
+        stored_hash = _get_password_hash_value(user_dict)
+        try:
+            valid_pw = verify_password(current_password, stored_hash)
+        except Exception:
+            valid_pw = False
+        if not valid_pw:
             raise HTTPException(status_code=401, detail="Current password verification failed.")
+
+
+async def _verify_2fa_setup_reauth(
+    db,
+    user_dict: dict,
+    current_password: Optional[str],
+    email_otp: Optional[str],
+) -> None:
+    """Confirm ownership via current password OR a freshly issued email verification OTP."""
+    if not _requires_password_confirmation(user_dict):
+        return
+    if email_otp and str(email_otp).strip():
+        user_email = str(user_dict.get("email") or "").strip().lower()
+        if not user_email or user_email.endswith(".dragri.local"):
+            raise HTTPException(status_code=400, detail="Email verification code is unavailable for this account.")
+        await _verify_email_otp_record(db, user_email, str(email_otp).strip(), purpose="mfa_setup_reauth")
+        return
+    _verify_user_current_password_if_applicable(user_dict, current_password)
+
+
+@router.post("/2fa/setup-email-otp")
+@limiter.limit("5/minute")
+async def send_two_factor_setup_email_otp(
+    request: Request,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Send a 6-digit email verification code as an alternative to typing current password during 2FA setup."""
+    require_non_guest(current_user, "configure two-factor authentication")
+    user_dict = await _find_user_by_identifier(db, current_user.id)
+    if not user_dict:
+        raise HTTPException(status_code=404, detail="User not found.")
+    user_email = str(user_dict.get("email") or "").strip().lower()
+    if not user_email or user_email.endswith(".dragri.local"):
+        raise HTTPException(status_code=400, detail="Add a verified email address first to use email verification.")
+    req_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
+    return await _issue_email_otp(
+        db,
+        user_email,
+        purpose="mfa_setup_reauth",
+        purpose_label="Two-Factor Setup Verification",
+        ttl_minutes=5,
+        request_id=req_id,
+    )
 
 
 @router.post("/2fa/setup")
@@ -1301,7 +1355,7 @@ async def enable_two_factor(
     if not user_dict:
         raise HTTPException(status_code=404, detail="User not found.")
 
-    _verify_user_current_password_if_applicable(user_dict, payload.current_password)
+    await _verify_2fa_setup_reauth(db, user_dict, payload.current_password, payload.email_otp)
     pending_secret = user_dict.get("pending_totp_secret")
     if not pending_secret:
         raise HTTPException(status_code=400, detail="Start 2FA setup first before enabling.")
@@ -2044,6 +2098,19 @@ async def change_password(
     }
 
 
+def _resolve_reset_frontend_url(request: Request) -> str:
+    configured = (getattr(settings, "FRONTEND_URL", "") or "http://localhost:5173").strip().rstrip("/")
+    req_origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    if req_origin:
+        allowed = [o.strip().rstrip("/") for o in (settings.ALLOWED_FRONTEND_ORIGINS or "").split(",") if o.strip()]
+        if req_origin in allowed or req_origin == "https://dragri-ai.vercel.app":
+            if "localhost" in configured or "127.0.0.1" in configured or req_origin == configured:
+                return req_origin
+    if settings.ENVIRONMENT.lower() == "production" and ("localhost" in configured or "127.0.0.1" in configured):
+        return "https://dragri-ai.vercel.app"
+    return configured
+
+
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
 
@@ -2077,7 +2144,8 @@ async def forgot_password(request: Request, data: ForgotPasswordRequest, db=Depe
         raise HTTPException(status_code=503, detail="Our service is temporarily unavailable. Please try again later.")
 
     req_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
-    reset_link = f"{settings.FRONTEND_URL.rstrip('/')}/reset-password?token={reset_token}"
+    frontend_base = _resolve_reset_frontend_url(request)
+    reset_link = f"{frontend_base}/reset-password?token={reset_token}"
     raw_reset = send_reset_password_email(user_dict["email"], reset_link, request_id=req_id)
     mail_status = await raw_reset if inspect.isawaitable(raw_reset) else raw_reset
     success = bool(mail_status.get("sent")) if isinstance(mail_status, dict) else bool(mail_status)

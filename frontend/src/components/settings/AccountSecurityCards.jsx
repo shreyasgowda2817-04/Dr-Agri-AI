@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -15,6 +15,8 @@ import {
   ArrowRight,
   Sprout,
   AlertTriangle,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import api from '../../services/api';
@@ -92,6 +94,7 @@ const AccountSecurityCards = ({
   onRetryProfileVerification,
 }) => {
   const { t } = useTranslation();
+  const fieldPrefix = useId();
   const internalTwoFaRef = useRef(null);
   const resolvedTwoFaRef = twoFaSectionRef || internalTwoFaRef;
 
@@ -104,6 +107,11 @@ const AccountSecurityCards = ({
   const [twoFaSetup, setTwoFaSetup] = useState(null); // { secret, otpauth_uri, issuer, requires_current_password }
   const [setupCode, setSetupCode] = useState('');
   const [setupPassword, setSetupPassword] = useState('');
+  const [showSetupPassword, setShowSetupPassword] = useState(false);
+  const [setupReauthMode, setSetupReauthMode] = useState('password'); // 'password' | 'email_otp'
+  const [setupEmailOtp, setSetupEmailOtp] = useState('');
+  const [setupEmailOtpSent, setSetupEmailOtpSent] = useState(false);
+  const [setupEmailOtpLoading, setSetupEmailOtpLoading] = useState(false);
   const [twoFaLoading, setTwoFaLoading] = useState(false);
   const [twoFaError, setTwoFaError] = useState(null);
   const [generatedBackupCodes, setGeneratedBackupCodes] = useState([]);
@@ -153,6 +161,10 @@ const AccountSecurityCards = ({
       setTwoFaSetup(res.data);
       setSetupCode('');
       setSetupPassword('');
+      setShowSetupPassword(false);
+      setSetupReauthMode('password');
+      setSetupEmailOtp('');
+      setSetupEmailOtpSent(false);
     } catch (err) {
       const msg = classifyMfaError(err, t, 'setup');
       setTwoFaError(msg);
@@ -168,6 +180,24 @@ const AccountSecurityCards = ({
     }
     if (!twoFaSetup && !user?.two_factor_enabled) {
       handleStartTwoFaSetup();
+    }
+  };
+
+  const handleSendSetupEmailOtp = async () => {
+    if (setupEmailOtpLoading) return;
+    setTwoFaError(null);
+    setSetupEmailOtpLoading(true);
+    try {
+      await api.post('/auth/2fa/setup-email-otp');
+      setSetupEmailOtpSent(true);
+      setSetupReauthMode('email_otp');
+      toast.success('Verification code sent to your email address.');
+    } catch (err) {
+      const msg = classifyMfaError(err, t, 'setup');
+      setTwoFaError(msg);
+      toast.error(msg);
+    } finally {
+      setSetupEmailOtpLoading(false);
     }
   };
 
@@ -187,14 +217,23 @@ const AccountSecurityCards = ({
     setTwoFaError(null);
     setTwoFaLoading(true);
     try {
-      const res = await api.post('/auth/2fa/enable', {
+      const payload = {
         code: normalizedCode,
-        current_password: setupPassword || undefined,
-      });
+      };
+      if (twoFaSetup?.requires_current_password !== false) {
+        if (setupReauthMode === 'email_otp') {
+          payload.email_otp = setupEmailOtp.trim();
+        } else if (setupPassword) {
+          payload.current_password = setupPassword;
+        }
+      }
+      const res = await api.post('/auth/2fa/enable', payload);
       setGeneratedBackupCodes(res.data?.backup_codes || []);
       setTwoFaSetup(null);
       setSetupCode('');
       setSetupPassword('');
+      setSetupEmailOtp('');
+      setSetupEmailOtpSent(false);
       await Promise.resolve(onSessionRotated?.(res.data));
       onRefreshEvents?.();
       toast.success('Two-factor authentication is now enabled!');
@@ -643,28 +682,108 @@ const AccountSecurityCards = ({
                   2. Enter the 6-digit code shown in your app to confirm activation.
                 </p>
                 {twoFaSetup.requires_current_password !== false && (
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
-                      Current Password (if password sign-in is set)
-                    </label>
-                    <input
-                      type="password"
-                      value={setupPassword}
-                      onChange={(e) => {
-                        setSetupPassword(e.target.value);
-                        if (twoFaError) setTwoFaError(null);
-                      }}
-                      placeholder="Current password"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm outline-none focus:ring-2 focus:ring-[#096B50]"
-                    />
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor={`${fieldPrefix}-reauth-input`}
+                        className="block text-xs font-bold text-gray-700 dark:text-gray-300"
+                      >
+                        {setupReauthMode === 'email_otp'
+                          ? '6-Digit Email Verification Code'
+                          : 'Current Password (if password sign-in is set)'}
+                      </label>
+                      {!hasSyntheticEmail && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (setupReauthMode === 'password') {
+                              handleSendSetupEmailOtp();
+                            } else {
+                              setSetupReauthMode('password');
+                              setTwoFaError(null);
+                            }
+                          }}
+                          disabled={setupEmailOtpLoading}
+                          className="text-xs font-bold text-[#047857] dark:text-emerald-300 hover:underline cursor-pointer disabled:opacity-60"
+                        >
+                          {setupEmailOtpLoading
+                            ? 'Sending email code...'
+                            : setupReauthMode === 'password'
+                              ? 'Use email code instead'
+                              : 'Use current password instead'}
+                        </button>
+                      )}
+                    </div>
+
+                    {setupReauthMode === 'email_otp' ? (
+                      <div className="space-y-2">
+                        <div className="flex gap-2">
+                          <input
+                            id={`${fieldPrefix}-reauth-input`}
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            required
+                            maxLength={8}
+                            value={setupEmailOtp}
+                            onChange={(e) => {
+                              setSetupEmailOtp(e.target.value);
+                              if (twoFaError) setTwoFaError(null);
+                            }}
+                            placeholder="Enter 6-digit email code"
+                            className="flex-1 px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm font-mono font-bold tracking-widest outline-none focus:ring-2 focus:ring-[#096B50]"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleSendSetupEmailOtp}
+                            disabled={setupEmailOtpLoading}
+                            className="px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-xs font-bold text-gray-700 dark:text-gray-200 cursor-pointer disabled:opacity-60 shrink-0"
+                          >
+                            {setupEmailOtpSent ? 'Resend' : 'Send Code'}
+                          </button>
+                        </div>
+                        {setupEmailOtpSent && (
+                          <p className="text-xs text-emerald-700 dark:text-emerald-300">
+                            Verification code sent to {user?.email}.
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="relative">
+                        <input
+                          id={`${fieldPrefix}-reauth-input`}
+                          name="mfa_setup_current_password"
+                          type={showSetupPassword ? 'text' : 'password'}
+                          autoComplete="off"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          value={setupPassword}
+                          onChange={(e) => {
+                            setSetupPassword(e.target.value);
+                            if (twoFaError) setTwoFaError(null);
+                          }}
+                          placeholder="Current password"
+                          className="w-full pr-11 px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm outline-none focus:ring-2 focus:ring-[#096B50]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowSetupPassword((v) => !v)}
+                          aria-label={showSetupPassword ? 'Hide password' : 'Show password'}
+                          className="absolute inset-y-0 right-1.5 my-auto w-9 h-9 flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-800 dark:hover:text-gray-200 cursor-pointer"
+                        >
+                          {showSetupPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
                 <div>
-                  <label htmlFor="mfa-enable-code" className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
+                  <label htmlFor={`${fieldPrefix}-mfa-enable-code`} className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
                     6-Digit Authenticator Code
                   </label>
                   <input
-                    id="mfa-enable-code"
+                    id={`${fieldPrefix}-mfa-enable-code`}
                     type="text"
                     inputMode="numeric"
                     autoComplete="one-time-code"

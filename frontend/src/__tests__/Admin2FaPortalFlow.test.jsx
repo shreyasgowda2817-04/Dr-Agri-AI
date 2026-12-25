@@ -653,4 +653,97 @@ describe('Admin Portal Navigation, 2FA Enrollment UX & Cross-Tab Auth Sync', () 
 
     expect(await screen.findByText('AUTO NAVIGATED ADMIN')).toBeTruthy();
   });
+
+  it('supports show/hide password toggle and email verification code alternative during 2FA setup', async () => {
+    const adminUser = {
+      id: 'adm-email-reauth',
+      name: 'Shreyas Admin',
+      email: 'shreyasgowda2817@gmail.com',
+      email_verified: true,
+      role: 'ADMIN',
+      two_factor_enabled: false,
+      mfa_enrollment_required: true,
+    };
+    const store = makeStore({
+      isAuthenticated: true,
+      token: 'valid-tok',
+      user: adminUser,
+    });
+
+    api.post.mockImplementation((url) => {
+      if (url === '/auth/2fa/setup') {
+        return Promise.resolve({
+          data: { secret: 'REAUTH123', otpauth_uri: 'otpauth://totp/test', requires_current_password: true },
+        });
+      }
+      if (url === '/auth/2fa/setup-email-otp') {
+        return Promise.resolve({ data: { message: 'Verification code sent' } });
+      }
+      if (url === '/auth/2fa/enable') {
+        return Promise.resolve({
+          data: {
+            enabled: true,
+            backup_codes: ['MAIL-1111'],
+            access_token: 'rotated-tok',
+            refresh_token: 'rotated-rt',
+            user: { ...adminUser, two_factor_enabled: true, mfa_enrollment_required: false },
+          },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    api.get.mockImplementation((url) => {
+      if (url === '/auth/me') {
+        return Promise.resolve({
+          data: { ...adminUser, two_factor_enabled: true, mfa_enrollment_required: false },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/settings/security?mfa_setup=1&next=%2Fadmin%2Foverview']}>
+          <Routes>
+            <Route path="/settings/:section" element={<Settings />} />
+            <Route path="/admin/overview" element={<div>ADMIN UNLOCKED BY EMAIL OTP</div>} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>
+    );
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Set Up Authentication/i })[0]);
+    await waitFor(() => expect(screen.getAllByPlaceholderText('Current password').length).toBeGreaterThan(0));
+
+    // Toggle Show password cleanly
+    const pwInput = screen.getAllByPlaceholderText('Current password')[0];
+    expect(pwInput.type).toBe('password');
+    fireEvent.click(screen.getAllByRole('button', { name: /Show password/i })[0]);
+    expect(pwInput.type).toBe('text');
+
+    // Switch to email code alternative
+    fireEvent.click(screen.getAllByRole('button', { name: /Use email code instead/i })[0]);
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/auth/2fa/setup-email-otp');
+      expect(screen.getAllByPlaceholderText('Enter 6-digit email code').length).toBeGreaterThan(0);
+    });
+
+    fireEvent.change(screen.getAllByPlaceholderText('Enter 6-digit email code')[0], {
+      target: { value: '654321' },
+    });
+    const totpInput = screen.getAllByPlaceholderText('000000')[0];
+    fireEvent.change(totpInput, { target: { value: '123456' } });
+    fireEvent.submit(totpInput.closest('form'));
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/auth/2fa/enable', {
+        code: '123456',
+        email_otp: '654321',
+      });
+      expect(screen.getAllByRole('button', { name: /Continue to Admin Dashboard/i }).length).toBeGreaterThan(0);
+    });
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Continue to Admin Dashboard/i })[0]);
+    expect(await screen.findByText('ADMIN UNLOCKED BY EMAIL OTP')).toBeTruthy();
+  });
 });
