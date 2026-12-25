@@ -224,6 +224,7 @@ describe('Global Responsive Layout Primitives & Portal Switching', () => {
         </MemoryRouter>
       </Provider>
     );
+    fireEvent.click(screen.getByRole('button', {name: 'Chat options'}));
     const toggleBtn = screen.getByRole('button', { name: /Toggle Chat History/i });
     expect(toggleBtn).toBeTruthy();
   });

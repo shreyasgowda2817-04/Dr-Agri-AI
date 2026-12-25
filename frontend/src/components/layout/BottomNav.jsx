@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { MOBILE_BOTTOM_TABS, isPathActive } from '../../config/navigationConfig';
 
-const BottomNav = () => {
+const BottomNav = ({ inFlow = false }) => {
   const location = useLocation();
   const { t } = useTranslation();
 
@@ -17,7 +17,7 @@ const BottomNav = () => {
     <nav
       role="navigation"
       aria-label="Mobile Bottom Navigation"
-      className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-white/95 dark:bg-[#0D1A15]/95 backdrop-blur-md border-t border-gray-200/90 dark:border-[#1E3B2F] rounded-t-2xl sm:rounded-t-3xl shadow-[0_-4px_20px_rgba(0,0,0,0.06)] dark:shadow-[0_-4px_30px_rgba(0,0,0,0.8)] transition-colors duration-200"
+      className={(inFlow ? 'shrink-0 [@media(max-height:480px)]:hidden ' : 'fixed bottom-0 left-0 right-0 ') + "z-40 md:hidden bg-white/95 dark:bg-[#0D1A15]/95 backdrop-blur-md border-t border-gray-200/90 dark:border-[#1E3B2F] rounded-t-2xl sm:rounded-t-3xl shadow-[0_-4px_20px_rgba(0,0,0,0.06)] dark:shadow-[0_-4px_30px_rgba(0,0,0,0.8)] transition-colors duration-200"}
       style={{ paddingBottom: 'max(0.35rem, env(safe-area-inset-bottom, 0.35rem))' }}
     >
       <div className="grid grid-cols-5 items-end justify-items-center w-full max-w-lg mx-auto px-1 pt-1.5 pb-0.5">

@@ -1,6 +1,8 @@
+import ChatOptions from './ChatOptions';
+import { commands, recognizeCommand } from './voiceCommands';
 import { Component, useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import {
   Camera,
@@ -242,6 +244,8 @@ function Widget({ owner, hidden, preferred }) {
     camera = useRef(null),
     launcher = useRef(null),
     dialog = useRef(null);
+  const navigate = useNavigate();
+  const draftBeforeSpeech = useRef('');
   const base = language === 'auto' ? preferred : language;
   const lang = translate(base);
   const {
@@ -256,7 +260,7 @@ function Widget({ owner, hidden, preferred }) {
   } = useSpeechRecognition(base, { continuous: false });
   useEffect(() => {
     if (transcript) {
-      type(transcript);
+      type([draftBeforeSpeech.current, transcript].filter(Boolean).join(' '));
       review(!isListening);
     }
   }, [transcript, isListening]);
@@ -364,6 +368,24 @@ function Widget({ owner, hidden, preferred }) {
     review(false);
     stopSpeaking();
     talking('');
+  }
+  const command = ready && !isListening && !photo ? recognizeCommand(input) : null;
+  function submitDraft() {
+    if (busy || isListening || photo) return;
+    if (!command) return send(input);
+    type('');
+    review(false);
+    resetTranscript?.();
+    if (command === 'newChat') switchTo(uid());
+    else if (command === 'historyPanel') panel('history');
+    else if (command === 'read') {
+      const last = messages.findLast(m => m.sender === 'bot' && m.text);
+      if (last) speak(last, plainText(last.text));
+      else warn(lang('No answer yet|ಇನ್ನೂ ಉತ್ತರವಿಲ್ಲ|अभी जवाब नहीं है'));
+    } else if (routes[command]) {
+      close();
+      navigate(routes[command][0]);
+    }
   }
   function update(list) {
     save((old) =>
@@ -615,37 +637,34 @@ function Widget({ owner, hidden, preferred }) {
               <strong className="flex-1 leading-tight">
                 Dr Agri AI Assistant
               </strong>
+              <ChatOptions title={lang('Chat options|ಚಾಟ್ ಆಯ್ಕೆಗಳು|चैट विकल्प')} closeLabel={lang('Close|ಮುಚ್ಚಿ|बंद करें')}>
+                {done => <div className="grid gap-2">
               <button
-                className={icon}
+                className="flex gap-2 items-center"
                 disabled={busy}
                 aria-label="New conversation"
-                onClick={() => switchTo(uid())}
+                onClick={() => { done(); switchTo(uid()); }}
               >
-                <Plus size={20} />
+                <Plus size={20} /> {lang(commands.newChat)}
               </button>
               <button
-                className={icon}
+                className="flex gap-2 items-center"
                 disabled={busy}
                 aria-label="Chat history"
-                onClick={() => panel(menu === 'history' ? '' : 'history')}
+                onClick={() => { done(); panel('history'); }}
               >
-                <History size={19} />
+                <History size={19} /> {lang(commands.historyPanel)}
               </button>
               <button
-                className="hidden sm:inline-grid place-items-center min-w-11 min-h-11"
+                className="hidden sm:flex gap-2 items-center min-w-11 min-h-11"
                 aria-label="Resize"
-                onClick={() => expand(!big)}
+                onClick={() => { done(); expand(!big); }}
               >
-                {big ? <Shrink size={18} /> : <Expand size={18} />}
+                {big ? <Shrink size={18} /> : <Expand size={18} />} Resize
               </button>
-              <button className={icon} aria-label="Minimize" onClick={close}>
-                <X />
-              </button>
-            </div>
-          </header>
-          <div className="flex justify-between items-center px-3 border-b border-emerald-800/10 bg-white dark:bg-slate-900 shrink-0">
+          <div className="grid gap-2 border-b border-emerald-800/10 bg-white dark:bg-slate-900 shrink-0">
             <select
-              className="min-h-11 max-w-[48%] bg-transparent"
+              className="min-h-11 w-full bg-transparent"
               aria-label="Language"
               value={language}
               onChange={(e) => choose(e.target.value)}
@@ -681,13 +700,24 @@ function Widget({ owner, hidden, preferred }) {
               ))}
             </select>
             <button
-              className={icon}
+              className="flex items-center gap-2"
               aria-label="Privacy settings"
-              onClick={() => panel(menu === 'privacy' ? '' : 'privacy')}
+              onClick={() => { done(); panel('privacy'); }}
             >
-              <Settings2 size={19} />
+              <Settings2 size={19} /> {lang("Privacy|ಗೌಪ್ಯತೆ|गोपनीयता")}
             </button>
           </div>
+                  <details>
+                    <summary className="py-3 cursor-pointer">{lang('Voice commands|ಧ್ವನಿ ಆಜ್ಞೆಗಳು|आवाज़ से निर्देश')}</summary>
+                    <ul className="list-disc pl-6">{Object.values(commands).map(c => <li key={c}>{lang(c)}</li>)}</ul>
+                  </details>
+                </div>}
+              </ChatOptions>
+              <button className={icon} aria-label="Minimize" onClick={close}>
+                <X />
+              </button>
+            </div>
+          </header>
           <div
             className="overflow-y-auto overscroll-contain min-h-0 flex-1 p-3 sm:p-4"
             ref={area}
@@ -832,12 +862,13 @@ function Widget({ owner, hidden, preferred }) {
                   </button>
                 </div>
               )}
+              {command && <button className={pill} onClick={submitDraft}>{lang(commands[command])} →</button>}
               <p role="status" className="px-2 text-sm">
                 {warning ||
                   error ||
                   (isListening
                     ? interimTranscript || 'Listening…'
-                    : ready
+                    : ready && !command
                       ? 'Ready to send'
                       : '')}
               </p>
@@ -894,7 +925,7 @@ function Widget({ owner, hidden, preferred }) {
                       !e.nativeEvent.isComposing
                     ) {
                       e.preventDefault();
-                      if (!photo) send(input);
+                      submitDraft();
                     }
                   }}
                 />
@@ -903,7 +934,14 @@ function Widget({ owner, hidden, preferred }) {
                     className={icon}
                     disabled={busy}
                     aria-label="Voice input"
-                    onClick={toggleListening}
+                    onClick={() => {
+                      if (!isListening) {
+                        stopSpeaking();
+                        talking('');
+                        draftBeforeSpeech.current = input.trim();
+                      }
+                      toggleListening();
+                    }}
                   >
                     {isListening ? <Square size={17} /> : <Mic size={19} />}
                   </button>
@@ -915,8 +953,8 @@ function Widget({ owner, hidden, preferred }) {
                       ' bg-emerald-700 text-white hover:bg-emerald-800 ml-1'
                     }
                     disabled={busy || !input.trim() || isListening}
-                    aria-label="Send"
-                    onClick={() => send(input)}
+                    aria-label={command ? lang(commands[command]) : 'Send'}
+                    onClick={submitDraft}
                   >
                     <Send size={18} />
                   </button>

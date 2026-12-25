@@ -23,6 +23,26 @@ const DashboardLayout = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const isAiAssistant = location.pathname.startsWith('/agronomy');
+  const frame = useRef(null);
+  useEffect(() => {
+    if (!isAiAssistant || !window.visualViewport) return;
+    const viewport = window.visualViewport;
+    const node = frame.current;
+    const resize = () => {
+      if (viewport.scale !== 1) return;
+      node.style.height = viewport.height + 'px';
+      node.style.top = viewport.offsetTop + 'px';
+    };
+    resize();
+    viewport.addEventListener('resize', resize);
+    viewport.addEventListener('scroll', resize);
+    return () => {
+      viewport.removeEventListener('resize', resize);
+      viewport.removeEventListener('scroll', resize);
+      node.style.removeProperty('height');
+      node.style.removeProperty('top');
+    };
+  }, [isAiAssistant]);
   const isMarketplaceHome = location.pathname === '/marketplace';
   const isProductDetailsPage = location.pathname.startsWith('/marketplace/product/');
   const isFullBleedMarketplace = isMarketplaceHome || isProductDetailsPage;
@@ -80,13 +100,13 @@ const DashboardLayout = () => {
   const totalItems = items.reduce((acc, item) => acc + item.quantity, 0);
 
   return (
-    <div className="min-h-screen flex bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 font-sans relative transition-colors duration-200 overflow-x-hidden w-full max-w-full">
+    <div ref={frame} className={(isAiAssistant ? 'fixed inset-x-0 top-0 h-dvh flex-col overflow-hidden ' : 'relative min-h-screen ') + "flex bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 font-sans transition-colors duration-200 overflow-x-hidden w-full max-w-full"}>
       <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} />
       <NotificationListener />
       <CartSidebar />
 
       <div 
-        className={`flex-1 flex flex-col min-w-0 w-full max-w-full transition-all duration-300 ${
+        className={`flex-1 flex flex-col min-h-0 min-w-0 w-full max-w-full transition-all duration-300 ${
           isSidebarOpen ? 'lg:pl-64' : 'lg:pl-20'
         }`}
       >
@@ -290,7 +310,7 @@ const DashboardLayout = () => {
           </div>
         </header>
 
-        <main className={`flex-grow flex flex-col min-w-0 w-full max-w-full ${isAiAssistant ? 'p-0 overflow-hidden h-[calc(100dvh-3.5rem-4rem)] md:h-[calc(100dvh-4rem)]' : isProductDetailsPage ? 'p-0 pb-0' : isMarketplaceHome ? 'p-0 pb-20 md:pb-0' : 'pb-24 md:pb-8'}`}>
+        <main className={`flex-grow flex flex-col min-w-0 w-full max-w-full ${isAiAssistant ? 'p-0 min-h-0 basis-0 overflow-hidden' : isProductDetailsPage ? 'p-0 pb-0' : isMarketplaceHome ? 'p-0 pb-20 md:pb-0' : 'pb-24 md:pb-8'}`}>
           <div className={`w-full flex-grow min-w-0 ${isAiAssistant ? 'p-0 max-w-full h-full' : isFullBleedMarketplace ? 'p-0 max-w-full' : 'max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-5'}`}>
             <Suspense fallback={<LoadingState label="Loading page..." cards={3} />}>
               <Outlet />
@@ -298,7 +318,7 @@ const DashboardLayout = () => {
           </div>
         </main>
       </div>
-      {!isProductDetailsPage && <BottomNav />}
+      {!isProductDetailsPage && <BottomNav inFlow={isAiAssistant} />}
     </div>
   );
 };

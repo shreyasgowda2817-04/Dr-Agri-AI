@@ -1,10 +1,12 @@
+import ChatOptions from '../components/chat/ChatOptions';
+import { commands, recognizeCommand } from '../components/chat/voiceCommands';
 import { useSelector } from 'react-redux';
 import { routes, translate, hydrate, plainText } from '../components/chat/actions';
 import { Cards } from '../components/chat/Cards';
 import { MarkdownRenderer as MarkdownMessage } from '../components/chat/MarkdownRenderer';
 import { useTranslation } from "react-i18next";
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import useFetchWithCache from '../hooks/useFetchWithCache';
 import useSpeechRecognition from '../hooks/useSpeechRecognition';
@@ -15,7 +17,7 @@ import {
   Send, Bot, User, Sprout, CloudRain, Tractor, ChevronDown,
   Plus, MessageSquare, Trash2, Edit2, Check, X, ChartArea,
   RadioTower, Thermometer, Wind, Droplets, Umbrella, MapPin, Clock,
-  Mic, MicOff, RotateCcw, Copy, Volume2, VolumeX, AlertTriangle, ShieldCheck,
+  Mic, MicOff, RotateCcw, Copy, Volume2, VolumeX, AlertTriangle,
   ThumbsUp, ThumbsDown, ImagePlus, PhoneCall
 } from 'lucide-react';
 
@@ -58,9 +60,9 @@ const toAgronomySpeechLocale = (rawLang) => {
 const makeWelcomeMsg = (rawLang = 'en') => {
   const norm = normalizeLangCode(rawLang);
   const copy = {
-    en: "Hello! I am Dr Agri AI, your elite AI Agronomist.\n\nI have access to your saved farm profile, crops, and live local weather data. How can I help you optimize your yield today?",
-    kn: "ನಮಸ್ಕಾರ! ನಾನು ಡಾ. ಅಗ್ರಿ AI, ನಿಮ್ಮ ಕೃಷಿ ತಜ್ಞ ಸಹಾಯಕ.\n\nನಿಮ್ಮ ತೋಟದ ಬೆಳೆಗಳು ಮತ್ತು ಸ್ಥಳೀಯ ಹವಾಮಾನದ ಮಾಹಿತಿಯ ಆಧಾರದ ಮೇಲೆ ಇಂದು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?",
-    hi: "नमस्ते! मैं डॉ. एग्री AI हूँ, आपका कृषि विशेषज्ञ सहायक।\n\nमैं आपकी फसलों और स्थानीय मौसम की जानकारी के साथ आज आपकी उपज बढ़ाने में कैसे मदद कर सकता हूँ?"
+    en: "Namaste! I'm your Dr Agri AI Assistant. How can I help you today?",
+    kn: "ನಮಸ್ಕಾರ! ನಾನು ಡಾ. ಅಗ್ರಿ AI ಸಹಾಯಕ. ಇಂದು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?",
+    hi: "नमस्ते! मैं आपका डॉ. एग्री AI सहायक हूँ। आज मैं आपकी कैसे मदद करूँ?"
   };
   return {
     id: 'welcome',
@@ -103,6 +105,9 @@ const Agronomy = ({ embedded = false, owner }) => {
   const [feedbackByMsg, setFeedbackByMsg] = useState({});
   const [voiceDraftReady, setVoiceDraftReady] = useState(false);
 
+  const navigate = useNavigate();
+  const label = translate(language);
+  const draftBeforeSpeech = useRef('');
   const imageInputRef = useRef(null);
 
   const activeSession = sessions.find(s => s.id === activeSessionId) || sessions[0];
@@ -118,12 +123,12 @@ const Agronomy = ({ embedded = false, owner }) => {
     stopListening,
     error: speechError, 
     hasSupport 
-  } = useSpeechRecognition(language);
+  } = useSpeechRecognition(language, { continuous: false });
 
   // Sync speech transcript with input for explicit farmer review before sending
   useEffect(() => {
     if (transcript) {
-      setInput(transcript);
+      setInput([draftBeforeSpeech.current, transcript].filter(Boolean).join(' '));
       setVoiceDraftReady(true);
     }
   }, [transcript]);
@@ -225,6 +230,10 @@ const Agronomy = ({ embedded = false, owner }) => {
       setActiveSessionId(newSession.id);
     }
 
+    setInput('');
+    setAttachedImage(null);
+    resetTranscript?.();
+    setVoiceDraftReady(false);
     if (window.innerWidth < 768) setIsSidebarOpen(false);
   };
 
@@ -369,10 +378,25 @@ const Agronomy = ({ embedded = false, owner }) => {
     }
   };
 
+  const command = voiceDraftReady && !isListening && !attachedImage ? recognizeCommand(input) : null;
+  const runCommand = () => {
+    if (!command) return;
+    setInput('');
+    setVoiceDraftReady(false);
+    resetTranscript();
+    if (command === 'newChat') handleNewChat();
+    else if (command === 'historyPanel') setIsSidebarOpen(true);
+    else if (command === 'read') {
+      const last = messages.findLast(m => m.sender === 'ai' && !m.isError);
+      if (last && speakingMsgId !== last.id) handleToggleSpeak(last);
+    } else if (routes[command]) navigate(routes[command][0]);
+  };
+
   const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing && !isListening) {
       e.preventDefault();
-      handleSend();
+      if (command) runCommand();
+      else handleSend();
     }
   };
 
@@ -442,7 +466,7 @@ const Agronomy = ({ embedded = false, owner }) => {
                 )}
               </div>
               
-              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
+              <div className="flex items-center gap-1 md:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition">
                 {editingChatId === session.id ? (
                   <>
                     <button onClick={(e) => handleSaveEdit(session.id, e)} className="p-1 text-emerald-500 hover:text-emerald-600"><Check size={14} /></button>
@@ -479,63 +503,44 @@ const Agronomy = ({ embedded = false, owner }) => {
       {/* ─── MAIN CHAT AREA ─── */}
       <div className="flex-1 flex flex-col min-w-0 overflow-x-hidden max-w-full">
         
-        {/* Compact Assistant Sub-Toolbar (replaces duplicate navbar & hamburger) */}
-        <div className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-3 sm:px-5 py-2 flex justify-between items-center z-10 shrink-0 gap-2 flex-wrap">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-4 py-1.5 flex items-center gap-3 shrink-0">
+          <span className="rounded-xl bg-emerald-700 p-2 text-white"><Sprout size={20}/></span>
+          <h1 className="flex-1 text-base font-bold truncate">Dr Agri AI Assistant</h1>
+          {speakingMsgId && <button className="p-3" aria-label="Stop reading" onClick={() => { stopSpeaking(); setSpeakingMsgId(null); }}><VolumeX size={20}/></button>}
+          <ChatOptions title={label('Chat options|ಚಾಟ್ ಆಯ್ಕೆಗಳು|चैट विकल्प')} closeLabel={label('Close|ಮುಚ್ಚಿ|बंद करें')}>
+            {close => <>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={loading} onClick={() => { close(); handleNewChat(); }} className="inline-flex items-center gap-2 bg-emerald-700 text-white px-4 rounded-xl">
+                  <Plus size={18}/>{label('New chat|ಹೊಸ ಚಾಟ್|नई चैट')}
+                </button>
             <button
               type="button"
-              onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-[38px] text-xs font-bold text-gray-700 dark:text-gray-200 hover:text-emerald-700 dark:hover:text-[#D3F881] transition rounded-xl bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shrink-0 cursor-pointer"
+              onClick={() => { close(); setIsSidebarOpen(true); }}
+              className="inline-flex items-center gap-1.5 px-3 min-h-[44px] text-base font-bold text-gray-700 dark:text-gray-200 hover:text-emerald-700 dark:hover:text-[#D3F881] transition rounded-xl bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shrink-0 cursor-pointer"
               title="Show Chat History & New Chat"
               aria-label="Toggle Chat History"
             >
               <MessageSquare size={15} />
               <span>{t('history', 'Chats')}</span>
             </button>
-            <div className="min-w-0">
-              <h1 className="text-base sm:text-lg font-bold text-gray-900 dark:text-white leading-tight truncate">{t("dr agri ai")}</h1>
-            </div>
-          </div>
-          
-          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 px-2.5 py-1.5 rounded-xl cursor-pointer">
-              <input
-                type="checkbox"
-                checked={useFarmContext}
-                onChange={(e) => setUseFarmContext(e.target.checked)}
-                className="accent-[#096B50]"
-              />
-              <span>{t('farm_context', 'Farm Context')}</span>
-            </label>
-
-            <div className="inline-flex bg-gray-100 dark:bg-gray-800 rounded-xl p-0.5 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setAnswerMode('short')}
-                className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
-                  answerMode === 'short' ? 'bg-[#096B50] text-white' : 'text-gray-600 dark:text-gray-300'
-                }`}
-              >
-                {t('short_mode', 'Short')}
-              </button>
-              <button type="button" onClick={() => setAnswerMode('normal')} className={answerMode === 'normal' ? 'bg-emerald-800 text-white p-2 rounded-lg' : 'p-2'}>Normal</button>
-              <button
-                type="button"
-                onClick={() => setAnswerMode('detailed')}
-                className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
-                  answerMode === 'detailed' ? 'bg-[#096B50] text-white' : 'text-gray-600 dark:text-gray-300'
-                }`}
-              >
-                {t('detailed_mode', 'Detailed')}
-              </button>
-            </div>
-
+              </div>
+              <fieldset>
+                <legend className="mb-2 font-semibold">{label('Answer length|ಉತ್ತರದ ಉದ್ದ|जवाब की लंबाई')}</legend>
+                <div className="flex rounded-xl bg-gray-100 dark:bg-gray-800 p-1">
+                  {['short','normal','detailed'].map((mode,i) => (
+                    <button key={mode} type="button" aria-pressed={answerMode === mode} onClick={() => setAnswerMode(mode)}
+                      className="flex-1 rounded-lg text-sm aria-pressed:bg-emerald-700 aria-pressed:text-white">
+                      {label(['Short|ಸಂಕ್ಷಿಪ್ತ|छोटा','Normal|ಸಾಮಾನ್ಯ|सामान्य','Detailed|ವಿವರವಾಗಿ|विस्तृत'][i])}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
             <div className="relative group shrink-0">
               <select
                 value={language}
                 onChange={(e) => setLanguage(e.target.value)}
                 aria-label="Select assistant language"
-                className="appearance-none bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 text-xs sm:text-sm font-bold py-1.5 sm:py-2 pl-2.5 sm:pl-4 pr-7 sm:pr-10 rounded-xl border border-gray-200 dark:border-gray-700 outline-none cursor-pointer focus:ring-2 focus:ring-[#096B50] transition"
+                className="w-full min-h-11 appearance-none bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 text-base font-medium py-1.5 sm:py-2 pl-2.5 sm:pl-4 pr-7 sm:pr-10 rounded-xl border border-gray-200 dark:border-gray-700 outline-none cursor-pointer focus:ring-2 focus:ring-[#096B50] transition"
               >
                 <option value="en-US">English</option>
                 <option value="hi-IN">हिंदी (Hindi)</option>
@@ -546,21 +551,23 @@ const Agronomy = ({ embedded = false, owner }) => {
               <ChevronDown size={14} className="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none" />
             </div>
 
-            <Link
-              to="/consult"
-              className="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl bg-[#096B50]/10 text-[#096B50] dark:text-[#D3F881] hover:bg-[#096B50]/20 transition"
-            >
-              <PhoneCall size={14} /> {t('human_expert', 'Human Expert')}
-            </Link>
-          </div>
-        </div>
-        
+              <label className="flex items-center gap-3 min-h-11">
+                <input type="checkbox" checked={useFarmContext} onChange={e => setUseFarmContext(e.target.checked)} className="size-5 accent-emerald-700"/>
+                {t('farm_context','Farm Context')}
+              </label>
+              <Link to={routes.expert[0]} onClick={close} className="gap-3 text-emerald-700 dark:text-emerald-300"><PhoneCall size={18}/>{label(routes.expert[1])}</Link>
+              <details>
+                <summary className="py-3 cursor-pointer font-semibold">{label('Voice commands|ಧ್ವನಿ ಆಜ್ಞೆಗಳು|आवाज़ से निर्देश')}</summary>
+                <p className="text-sm mb-2">{hasSupport ? label('Tap the mic, speak, then tap the command to confirm.|ಮೈಕ್ ಒತ್ತಿ, ಮಾತನಾಡಿ, ನಂತರ ಆಜ್ಞೆಯನ್ನು ಒತ್ತಿ.|माइक दबाकर बोलें, फिर पुष्टि के लिए निर्देश दबाएँ।') : label('Voice input is unavailable in this browser. Type your question instead.|ಧ್ವನಿ ಲಭ್ಯವಿಲ್ಲ. ಪ್ರಶ್ನೆ ಟೈಪ್ ಮಾಡಿ.|आवाज़ उपलब्ध नहीं है। अपना सवाल लिखें।')}</p>
+                <ul className="list-disc pl-6">{Object.values(commands).map(c => <li key={c}>{label(c)}</li>)}</ul>
+              </details>
+              <details><summary className="py-3 cursor-pointer font-semibold">{label(routes.weather[1])}</summary>
         {/* Weather Banner */}
         {!weatherLoading && weatherData ? (
-          <div className="max-w-full bg-emerald-50/50 dark:bg-emerald-900/10 border-b border-emerald-100 dark:border-emerald-900/30 px-3 sm:px-6 py-2 sm:py-2.5 flex items-center justify-between text-xs font-medium text-emerald-800 dark:text-emerald-300 overflow-x-auto whitespace-nowrap shrink-0 scrollbar-none">
-            <div className="flex items-center gap-6">
+          <div className="max-w-full bg-emerald-50/50 dark:bg-emerald-900/10 border-b border-emerald-100 dark:border-emerald-900/30 px-3 sm:px-6 py-2 sm:py-2.5 flex items-center justify-between text-xs font-medium text-emerald-800 dark:text-emerald-300 flex-wrap gap-3 shrink-0 scrollbar-none">
+            <div className="grid gap-3">
               <div className="flex items-center gap-1.5"><MapPin size={14} className="text-emerald-500" /> <span>{weatherData.location_name}</span></div>
-              <div className="flex items-center gap-1.5"><Thermometer size={14} className="text-orange-500" /> <span>{weatherData.temperature}{t("_c__feels")}{weatherData.feels_like}{t("_c_")}</span></div>
+              <div className="flex items-center gap-1.5"><Thermometer size={14} className="text-orange-500" /> <span>{weatherData.temperature}°C · {label("Feels like|ಅನುಭವ|महसूस")} {weatherData.feels_like}°C</span></div>
               <div className="flex items-center gap-1.5"><CloudRain size={14} className="text-blue-500" /> <span>{weatherData.weather_condition}</span></div>
               <div className="flex items-center gap-1.5"><Droplets size={14} className="text-cyan-500" /> <span>{t("humidity_")}{weatherData.humidity}%</span></div>
               <div className="flex items-center gap-1.5"><Umbrella size={14} className="text-indigo-500" /> <span>{t("rain_")}{weatherData.rainfall}{t("mm__")}{weatherData.rain_probability}{t("__prob_")}</span></div>
@@ -587,6 +594,29 @@ const Agronomy = ({ embedded = false, owner }) => {
           </div>
         )}
 
+              </details>
+            {/* Quick Suggestions (Shown when conversation is short) */}
+            {messages.length <= 2 && (
+              <div className="flex flex-wrap gap-2 mb-3">
+                {(SUGGESTIONS_BY_LANG[normalizeLangCode(language)] || SUGGESTIONS_BY_LANG.en).map((sugText, idx) => {
+                  const IconComp = SUGGESTION_ICONS[idx % SUGGESTION_ICONS.length];
+                  return (
+                    <button
+                      key={idx}
+                      onClick={() => { close(); handleSend(sugText); }}
+                      className="flex items-center gap-2 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 text-xs font-semibold px-3.5 py-1.5 rounded-full hover:bg-emerald-50 dark:hover:bg-emerald-900/30 hover:text-emerald-700 dark:hover:text-emerald-400 hover:border-emerald-300 transition cursor-pointer"
+                    >
+                      <IconComp size={13} className="text-emerald-500" /> {sugText}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            </>}
+          </ChatOptions>
+        </div>
+
         {/* Speech Recognition Error Banner */}
         {speechError && (
           <div className="bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 px-4 py-2 flex items-center justify-between text-xs text-amber-800 dark:text-amber-200">
@@ -601,7 +631,7 @@ const Agronomy = ({ embedded = false, owner }) => {
         )}
 
         {/* Chat Messages Area */}
-        <div ref={chatContainerRef} className="flex-1 overflow-y-scroll p-4 md:p-8 space-y-6 overflow-x-hidden">
+        <div ref={chatContainerRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 md:p-8 space-y-6 overflow-x-hidden">
           <div className="max-w-4xl mx-auto space-y-6">
             <AnimatePresence initial={false}>
               {messages.map((msg) => (
@@ -613,7 +643,7 @@ const Agronomy = ({ embedded = false, owner }) => {
                   className={`flex gap-3 sm:gap-4 ${msg.sender === 'user' ? 'flex-row-reverse' : 'flex-row'}`}
                 >
                   {/* Avatar */}
-                  <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center shrink-0 shadow-sm ${
+                  <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-2xl hidden sm:flex items-center justify-center shrink-0 shadow-sm ${
                     msg.sender === 'user' 
                       ? 'bg-gray-900 dark:bg-white text-white dark:text-gray-900' 
                       : 'bg-gradient-to-br from-emerald-500 to-green-600 text-white shadow-emerald-500/20'
@@ -622,20 +652,20 @@ const Agronomy = ({ embedded = false, owner }) => {
                   </div>
 
                   {/* Message Bubble Container */}
-                  <div className="max-w-[88%] md:max-w-[80%] flex flex-col gap-1.5">
+                  <div className="relative min-w-0 max-w-[96%] md:max-w-[80%] flex flex-col gap-1.5">
                     <div className={`rounded-2xl p-4 sm:p-5 ${
                       msg.sender === 'user'
-                        ? 'bg-gray-900 dark:bg-gray-800 text-white rounded-tr-sm shadow-md'
+                        ? 'bg-emerald-800 text-white rounded-tr-sm'
                         : msg.isError
                         ? 'bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-red-900 dark:text-red-200 rounded-tl-sm shadow-sm'
-                        : 'bg-white dark:bg-gray-900 border border-gray-200/80 dark:border-gray-800 text-gray-900 dark:text-gray-100 rounded-tl-sm shadow-xs'
+                        : 'bg-white dark:bg-gray-900 border border-gray-200/80 dark:border-gray-800 text-gray-900 dark:text-gray-100 rounded-tl-sm shadow-xs !pr-11'
                     }`}>
                       {msg.sender === 'user' ? (
                         <div className="space-y-2">
                           {msg.imageDataUrl && (
                             <img src={msg.imageDataUrl} alt="Attached crop" className="w-40 h-28 object-cover rounded-xl border border-white/20" />
                           )}
-                          <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{msg.text}</p>
+                          <p className="whitespace-pre-wrap break-words text-base leading-relaxed">{msg.text}</p>
                         </div>
                       ) : (
                         <>
@@ -658,7 +688,9 @@ const Agronomy = ({ embedded = false, owner }) => {
 
                     {/* Action Bar for AI Messages */}
                     {msg.sender === 'ai' && !msg.isError && (
-                      <div className="flex items-center gap-2 px-1 text-xs text-gray-400 dark:text-gray-500">
+                      <ChatOptions answer title={label('Answer options|ಉತ್ತರದ ಆಯ್ಕೆಗಳು|उत्तर के विकल्प')} closeLabel={label('Close|ಮುಚ್ಚಿ|बंद करें')}>
+                        {close => <>
+                        <div className="flex flex-wrap gap-2 text-gray-700 dark:text-gray-200 [&_button]:min-w-11 [&_button]:justify-center [&_button]:border [&_button]:rounded-xl [&_button]:px-3">
                         {/* Copy button */}
                         <button
                           onClick={() => handleCopyMessage(msg.text, msg.id)}
@@ -673,7 +705,7 @@ const Agronomy = ({ embedded = false, owner }) => {
                           ) : (
                             <>
                               <Copy size={13} />
-                              <span className="text-xs hidden sm:inline">Copy</span>
+                              <span className="text-sm">Copy</span>
                             </>
                           )}
                         </button>
@@ -696,7 +728,7 @@ const Agronomy = ({ embedded = false, owner }) => {
                           ) : (
                             <>
                               <Volume2 size={13} />
-                              <span className="text-xs hidden sm:inline">{t('voice_listen', 'Listen')}</span>
+                              <span className="text-sm">{t('voice_listen', 'Listen')}</span>
                             </>
                           )}
                         </button>
@@ -723,17 +755,8 @@ const Agronomy = ({ embedded = false, owner }) => {
                           <ThumbsDown size={13} />
                         </button>
 
-                        {/* Intelligence Source Badge */}
-                        <span className="ml-auto text-xs uppercase tracking-wider font-bold text-gray-400 dark:text-gray-600 flex items-center gap-1">
-                          <ShieldCheck size={11} className="text-emerald-500/70" />
-                          {msg.source === 'gemini' ? (msg.model_used || t('dr agri ai', 'Dr Agri AI')) : t('dr agri ai', 'Dr Agri AI')}
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Citations, Quick Actions & Follow-Up Questions */}
-                    {msg.sender === 'ai' && !msg.isError && (msg.citations?.length > 0 || msg.follow_up_suggestions?.length > 0) && (
-                      <div className="space-y-2 pt-1 px-1">
+                        </div>
+                        {msg.model_used && <p className="text-sm break-all">{msg.model_used}</p>}
                         {msg.citations?.length > 0 && (
                           <div className="flex flex-wrap gap-1.5 text-xs font-semibold text-gray-500 dark:text-gray-400">
                             <span>Sources:</span>
@@ -750,7 +773,7 @@ const Agronomy = ({ embedded = false, owner }) => {
                               <button
                                 key={si}
                                 type="button"
-                                onClick={() => handleSend(sug)}
+                                onClick={() => { close(); handleSend(sug); }}
                                 className="text-xs font-bold px-2.5 py-1 rounded-xl bg-[#096B50]/10 text-[#096B50] dark:text-[#D3F881] hover:bg-[#096B50]/20 transition cursor-pointer"
                               >
                                 + {sug}
@@ -763,7 +786,7 @@ const Agronomy = ({ embedded = false, owner }) => {
                             {msg.quick_actions.filter(qa => Object.values(routes).some(([path]) => path === qa.path)).map((qa, qi) => (
                               <Link
                                 key={qi}
-                                to={qa.path}
+                                to={qa.path} onClick={close}
                                 className="text-xs font-bold px-2.5 py-1 rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-[#096B50]"
                               >
                                 {qa.label} →
@@ -771,7 +794,8 @@ const Agronomy = ({ embedded = false, owner }) => {
                             ))}
                           </div>
                         )}
-                      </div>
+                        </>}
+                      </ChatOptions>
                     )}
                   </div>
                 </motion.div>
@@ -801,24 +825,6 @@ const Agronomy = ({ embedded = false, owner }) => {
         <div className="bg-white/95 dark:bg-gray-900/95 backdrop-blur-md border-t border-gray-200 dark:border-gray-800 p-3 sm:p-4 shrink-0">
           <div className="max-w-4xl mx-auto">
             
-            {/* Quick Suggestions (Shown when conversation is short) */}
-            {messages.length <= 2 && (
-              <div className="flex flex-wrap gap-2 mb-3">
-                {(SUGGESTIONS_BY_LANG[normalizeLangCode(language)] || SUGGESTIONS_BY_LANG.en).map((sugText, idx) => {
-                  const IconComp = SUGGESTION_ICONS[idx % SUGGESTION_ICONS.length];
-                  return (
-                    <button
-                      key={idx}
-                      onClick={() => handleSend(sugText)}
-                      className="flex items-center gap-2 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 text-xs font-semibold px-3.5 py-1.5 rounded-full hover:bg-emerald-50 dark:hover:bg-emerald-900/30 hover:text-emerald-700 dark:hover:text-emerald-400 hover:border-emerald-300 transition cursor-pointer"
-                    >
-                      <IconComp size={13} className="text-emerald-500" /> {sugText}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
             {/* Live Interim Speech Preview */}
             {isListening && interimTranscript && (
               <div className="mb-2 px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2 animate-pulse">
@@ -830,7 +836,7 @@ const Agronomy = ({ embedded = false, owner }) => {
             {/* Editable Transcript Review Banner */}
             {voiceDraftReady && input.trim() && !isListening && (
               <div className="mb-1 px-2 text-sm text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-2">
-                <span>{translate(language)('Ready to send|ಕಳುಹಿಸಲು ಸಿದ್ಧ|भेजने के लिए तैयार')}</span>
+                {command ? <button type="button" className="rounded-xl bg-emerald-700 text-white font-semibold min-h-11 px-4" onClick={runCommand}>{label(commands[command])} →</button> : <span>{translate(language)('Ready to send|ಕಳುಹಿಸಲು ಸಿದ್ಧ|भेजने के लिए तैयार')}</span>}
                 <button
                   type="button"
                   onClick={() => { setInput(''); setVoiceDraftReady(false); }}
@@ -861,7 +867,7 @@ const Agronomy = ({ embedded = false, owner }) => {
             />
 
             {/* Input Box */}
-            <div className="relative flex items-center gap-2 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded-2xl p-1.5 focus-within:ring-2 focus-within:ring-emerald-500 focus-within:border-transparent transition shadow-xs">
+            <div className="relative flex items-center gap-1 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded-2xl p-1.5 focus-within:ring-2 focus-within:ring-emerald-500 focus-within:border-transparent transition shadow-xs">
               <button
                 type="button"
                 onClick={() => imageInputRef.current?.click()}
@@ -880,6 +886,9 @@ const Agronomy = ({ embedded = false, owner }) => {
                       stopListening();
                     } else {
                       resetTranscript();
+                      stopSpeaking();
+                      setSpeakingMsgId(null);
+                      draftBeforeSpeech.current = input.trim();
                       toggleListening();
                     }
                   }}
@@ -888,6 +897,7 @@ const Agronomy = ({ embedded = false, owner }) => {
                       ? 'bg-red-500 text-white animate-pulse shadow-red-500/40' 
                       : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-700'
                   }`}
+                  disabled={loading}
                   title={isListening ? "Stop listening" : "Start speaking"}
                 >
                   {isListening ? <MicOff size={18} /> : <Mic size={18} />}
@@ -898,26 +908,27 @@ const Agronomy = ({ embedded = false, owner }) => {
                 ref={inputRef}
                 type="text"
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => { setInput(e.target.value); if (!e.target.value) setVoiceDraftReady(false); }}
                 onKeyDown={handleKeyDown}
-                placeholder={isListening ? t('listening_speak_now', 'Listening... Speak now') : t('Ask Agri AI', 'Ask Agri AI about crops, fertilizers, pest diseases...', { lng: normalizeLangCode(language) })}
+                aria-label={label('Message|ಸಂದೇಶ|संदेश')}
+                placeholder={isListening ? t('listening_speak_now', 'Listening…') : label('Ask Agri AI…|ಪ್ರಶ್ನೆ ಕೇಳಿ…|सवाल पूछें…')}
                 disabled={loading}
-                className="w-full bg-transparent text-gray-900 dark:text-white placeholder-gray-400 text-[15px] outline-none py-2 px-2 disabled:opacity-50"
+                className="min-w-0 flex-1 focus:!outline-none focus:!ring-0 border-0 bg-transparent text-gray-900 dark:text-white placeholder-gray-400 text-base outline-none py-2 px-2 disabled:opacity-50"
               />
 
               <button
                 type="button"
-                onClick={() => handleSend()}
-                disabled={!input.trim() || loading}
+                onClick={() => command ? runCommand() : handleSend()}
+                disabled={(!input.trim() && !attachedImage) || loading || isListening}
                 className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-600 text-white flex items-center justify-center shrink-0 disabled:opacity-40 disabled:bg-gray-300 dark:disabled:bg-gray-700 transition shadow-md cursor-pointer"
-                title="Send message"
+                title={command ? label(commands[command]) : "Send message"}
               >
                 <Send size={18} className={input.trim() ? "translate-x-0.5 -translate-y-0.5" : ""} />
               </button>
             </div>
 
             {/* Disclaimer */}
-            <p className="text-center text-xs font-bold text-gray-400 dark:text-gray-600 mt-2.5 uppercase tracking-wider">{t("dr agri ai can make mistake")}</p>
+            <p className="text-center text-xs text-gray-500 dark:text-gray-400 mt-2 [@media(max-height:480px)]:hidden">{t("dr agri ai can make mistake")}</p>
           </div>
         </div>
       </div>

@@ -103,7 +103,10 @@ describe('Phase 6-9 End-to-End Frontend Flows', () => {
 
     expect(screen.getByText(/Ready to send/i)).toBeTruthy();
 
+    expect(screen.queryByText('Detailed')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Chat options' }));
     fireEvent.click(screen.getByRole('button', { name: 'Detailed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getByTitle('Send message'));
 
     await waitFor(() => {
@@ -111,6 +114,11 @@ describe('Phase 6-9 End-to-End Frontend Flows', () => {
         '/chat/message',
         expect.objectContaining({ answer_mode: 'detailed', use_farm_context: false })
       );
+    });
+    await waitFor(() => expect(screen.getAllByRole('button', {name:'Answer options'})).toHaveLength(2));
+    expect(screen.queryByText(/ICAR Crop Protection Compendium/i)).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', {name:'Answer options'}).at(-1));
+    await waitFor(() => {
       expect(screen.getByText(/ICAR Crop Protection Compendium/i)).toBeTruthy();
       expect(screen.getByText(/\+ Check spray wind speed\?/i)).toBeTruthy();
     });
