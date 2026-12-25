@@ -640,3 +640,95 @@ def test_legacy_mongo_user_null_fields_serialize_without_500(stateful_auth_clien
     assert ok.status_code == 200
     assert ok.json()["user"]["name"] == "Dr Agri User"
     assert ok.json()["user"]["role"] == "FARMER"
+
+    # /auth/me & /auth/forgot-password & /auth/profile must also succeed when "id" is omitted and farm_details is corrupt
+    tok = ok.json()["access_token"]
+    db["users"].docs[-1]["farm_details"] = ["unexpected_list"]
+    me_res = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tok}"})
+    assert me_res.status_code == 200
+    assert me_res.json()["farm_details"] is None
+
+    prof_res = client.put(
+        "/api/v1/auth/profile",
+        headers={"Authorization": f"Bearer {tok}"},
+        json={"district": "Mandya"},
+    )
+    assert prof_res.status_code == 200
+    assert prof_res.json()["district"] == "Mandya"
+
+    with patch("app.api.routes.auth.send_reset_password_email", return_value=False):
+        fp_res = client.post("/api/v1/auth/forgot-password", json={"email": "legacy@farm.in"})
+        assert fp_res.status_code == 200
+
+
+def test_cross_device_sessions_db_outage_503_and_structured_request_id(stateful_auth_client):
+    from pymongo.errors import ServerSelectionTimeoutError
+    from app.core.security import redact_sensitive_text
+
+    client, db = stateful_auth_client
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"name": "Device Farmer", "email": "devices@farm.in", "password": "HarvestSecure#2026"},
+    )
+    assert reg.status_code == 201
+
+    # 1. Sign in simultaneously from Mobile Android Chrome & iPhone Safari without overwriting sessions
+    mob = client.post(
+        "/api/v1/auth/login",
+        headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/130 Mobile"},
+        json={"email": "devices@farm.in", "password": "HarvestSecure#2026", "remember_me": True},
+    )
+    ios = client.post(
+        "/api/v1/auth/login",
+        headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/605.1"},
+        json={"email": "devices@farm.in", "password": "HarvestSecure#2026", "remember_me": False},
+    )
+    assert mob.status_code == 200 and ios.status_code == 200
+    assert mob.headers.get("x-request-id")
+
+    # Cookie-blocked / Incognito browser restores cleanly via X-Refresh-Token header
+    ios_rt = ios.json()["refresh_token"]
+    ref_res = client.post("/api/v1/auth/refresh", headers={"X-Refresh-Token": ios_rt})
+    assert ref_res.status_code == 200
+    assert ref_res.json()["access_token"]
+
+    sessions_res = client.get("/api/v1/auth/sessions", headers={"Authorization": f"Bearer {mob.json()['access_token']}"})
+    assert sessions_res.status_code == 200
+    uas = [s["user_agent"] for s in sessions_res.json()["sessions"]]
+    assert any("Android" in ua for ua in uas)
+    assert any("iPhone" in ua for ua in uas)
+
+    # 2. Non-critical security alert email exception must never block lockout response
+    with patch("app.api.routes.auth.send_security_alert_email", side_effect=RuntimeError("SMTP blocked")):
+        for idx in range(5):
+            attempt = client.post(
+                "/api/v1/auth/login",
+                json={"email": "devices@farm.in", "password": "WrongPass!99"},
+            )
+            assert attempt.status_code in (401, 423)
+
+    # 3. Database connection loss returns clean HTTP 503 instead of HTTP 500
+    app.dependency_overrides[get_mongo_db] = lambda: None
+    down_res = client.post(
+        "/api/v1/auth/login",
+        json={"email": "devices@farm.in", "password": "HarvestSecure#2026"},
+    )
+    assert down_res.status_code == 503
+    assert "temporarily unavailable" in down_res.json()["detail"].lower()
+    app.dependency_overrides[get_mongo_db] = lambda: db
+
+    # 4. PyMongo transient error returns clean HTTP 503
+    with patch.object(db["users"], "find_one", side_effect=ServerSelectionTimeoutError("timeout")):
+        pymongo_down = client.post(
+            "/api/v1/auth/login",
+            json={"email": "devices@farm.in", "password": "HarvestSecure#2026"},
+        )
+        assert pymongo_down.status_code == 503
+
+    # 5. Sensitive credentials redacted before error logging
+    scrubbed = redact_sensitive_text(
+        "Failed connecting mongodb+srv://user:pass@cluster.mongodb.net/db with Bearer eyJhbGciOiJIUzI1NiJ9.aaa.bbb password=MySecret123"
+    )
+    assert "MySecret123" not in scrubbed
+    assert "eyJhbGci" not in scrubbed
+    assert "cluster.mongodb.net" not in scrubbed

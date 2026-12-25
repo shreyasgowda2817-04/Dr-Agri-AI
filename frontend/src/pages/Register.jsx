@@ -14,17 +14,18 @@ import {
   ShieldCheck,
   Phone,
   KeyRound,
-  AlertTriangle,
   Clock,
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import SEO from '../seo/SEO.jsx';
 import AuthControlsHeader from '../components/auth/AuthControlsHeader';
+import AuthErrorAlert from '../components/auth/AuthErrorAlert';
 import PasswordPolicyChecklist from '../components/PasswordPolicyChecklist.jsx';
 import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
 import { applyDocumentLanguage } from '../utils/languageUtils';
 import useAuthProviders from '../hooks/useAuthProviders';
 import { getRoleHomeRoute } from '../utils/roleRouting';
+import { parseAuthError, validateEmailFormat } from '../utils/authErrors';
 
 function formatMMSS(totalSeconds) {
   const s = Math.max(0, Number(totalSeconds) || 0);
@@ -58,7 +59,8 @@ const Register = () => {
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [errorInfo, setErrorInfo] = useState(null);
+  const lastRetryRef = useRef(null);
 
   // Prioritize Mobile OTP registration on mobile when SMS delivery is active
   useEffect(() => {
@@ -110,6 +112,7 @@ const Register = () => {
 
   const handleChange = (e) => {
     setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+    if (errorInfo) setErrorInfo(null);
   };
 
   const passwordEval = evaluatePasswordPolicy(formData.password, {
@@ -133,25 +136,30 @@ const Register = () => {
   const handleEmailSubmit = async (e) => {
     e.preventDefault();
     if (isLoading) return;
-    setError('');
+    setErrorInfo(null);
 
     if (!formData.name.trim()) {
-      setError('Please enter your full name.');
+      setErrorInfo({ message: t('auth_err_full_name', 'Please enter your full name.') });
+      return;
+    }
+    if (!validateEmailFormat(formData.email)) {
+      setErrorInfo({ message: t('auth_err_invalid_email', 'Please enter a valid email address.') });
       return;
     }
     if (!passwordEval.valid) {
-      setError(passwordEval.errorMessage || 'Please choose a stronger password.');
+      setErrorInfo({ message: passwordEval.errorMessage || 'Please choose a stronger password.' });
       return;
     }
     if (formData.password !== formData.confirmPassword) {
-      setError('Passwords do not match.');
+      setErrorInfo({ message: t('auth_err_password_mismatch', 'Passwords do not match.') });
       return;
     }
     if (!acceptedTerms) {
-      setError('Please accept the Terms of Service and Privacy Policy to continue.');
+      setErrorInfo({ message: 'Please accept the Terms of Service and Privacy Policy to continue.' });
       return;
     }
 
+    lastRetryRef.current = () => handleEmailSubmit({ preventDefault: () => {} });
     setIsLoading(true);
     try {
       const langLocale = currentLang.startsWith('kn')
@@ -168,7 +176,7 @@ const Register = () => {
       });
       completeSignup(response.data);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Registration failed. Please check your details and try again.');
+      setErrorInfo(parseAuthError(err, t, { context: 'register' }));
     } finally {
       setIsLoading(false);
     }
@@ -182,19 +190,20 @@ const Register = () => {
   const handleRequestMobileSignupOtp = async () => {
     if (isLoading || otpResendCooldown > 0) return;
     if (!formData.name.trim()) {
-      setError('Please enter your full name first.');
+      setErrorInfo({ message: t('auth_err_full_name', 'Please enter your full name.') });
       return;
     }
     if (phoneDigits.replace(/\D/g, '').length !== 10) {
-      setError('Please enter a valid 10-digit Indian mobile number.');
+      setErrorInfo({ message: t('auth_err_invalid_mobile', 'Please enter a valid 10-digit Indian mobile number.') });
       return;
     }
     if (!acceptedTerms) {
-      setError('Please accept the Terms of Service and Privacy Policy to continue.');
+      setErrorInfo({ message: 'Please accept the Terms of Service and Privacy Policy to continue.' });
       return;
     }
 
-    setError('');
+    lastRetryRef.current = handleRequestMobileSignupOtp;
+    setErrorInfo(null);
     setIsLoading(true);
     try {
       const res = await api.post('/auth/otp/request', {
@@ -207,7 +216,7 @@ const Register = () => {
       setOtpResendCooldown(Number(res.data?.resend_after_seconds || 30));
       toast.success('6-digit OTP sent to your mobile number.');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not send mobile OTP. Try email registration.');
+      setErrorInfo(parseAuthError(err, t, { context: 'otp' }));
     } finally {
       setIsLoading(false);
     }
@@ -216,7 +225,8 @@ const Register = () => {
   const handleVerifyMobileSignup = async (e) => {
     e.preventDefault();
     if (isLoading || !otp.trim()) return;
-    setError('');
+    lastRetryRef.current = () => handleVerifyMobileSignup({ preventDefault: () => {} });
+    setErrorInfo(null);
     setIsLoading(true);
     try {
       const langLocale = currentLang.startsWith('kn')
@@ -235,7 +245,7 @@ const Register = () => {
       });
       completeSignup(res.data);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Invalid or expired OTP code.');
+      setErrorInfo(parseAuthError(err, t, { context: 'otp' }));
     } finally {
       setIsLoading(false);
     }
@@ -253,16 +263,10 @@ const Register = () => {
         subtitle={t('reg_subtitle', 'Get started in under a minute — basic details only.')}
       />
 
-      {error && (
-        <div
-          role="alert"
-          aria-live="assertive"
-          className="bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/80 text-red-800 dark:text-red-200 p-3.5 rounded-xl mb-5 text-sm font-medium flex items-start gap-2.5"
-        >
-          <AlertTriangle size={18} className="text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
-          <span>{error}</span>
-        </div>
-      )}
+      <AuthErrorAlert
+        errorInfo={errorInfo}
+        onRetry={errorInfo?.retryable ? () => lastRetryRef.current?.() : null}
+      />
 
       {providers.mobile_otp && (
         <div
@@ -277,7 +281,7 @@ const Register = () => {
             onClick={() => {
               userSelectedModeRef.current = true;
               setRegMode('mobile_otp');
-              setError('');
+              setErrorInfo(null);
             }}
             className={`min-h-[44px] px-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
               regMode === 'mobile_otp'
@@ -294,7 +298,7 @@ const Register = () => {
             onClick={() => {
               userSelectedModeRef.current = true;
               setRegMode('email');
-              setError('');
+              setErrorInfo(null);
             }}
             className={`min-h-[44px] px-3 rounded-lg text-sm font-semibold transition cursor-pointer ${
               regMode === 'email'
@@ -369,7 +373,7 @@ const Register = () => {
                   setOtp('');
                   setOtpExpirySecs(0);
                   setOtpResendCooldown(0);
-                  setError('');
+                  setErrorInfo(null);
                 }}
                 className="mt-1.5 min-h-[44px] text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline cursor-pointer"
               >
@@ -496,7 +500,7 @@ const Register = () => {
           )}
         </form>
       ) : (
-        <form onSubmit={handleEmailSubmit} className="space-y-3">
+        <form onSubmit={handleEmailSubmit} noValidate className="space-y-3">
           <div>
             <label
               htmlFor="reg-name"

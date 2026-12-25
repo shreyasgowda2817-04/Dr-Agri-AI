@@ -1,36 +1,45 @@
 import { useTranslation } from 'react-i18next';
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../services/api';
-import { Mail, Loader2, ArrowLeft, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Mail, Loader2, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import SEO from '../seo/SEO.jsx';
 import AuthControlsHeader from '../components/auth/AuthControlsHeader';
+import AuthErrorAlert from '../components/auth/AuthErrorAlert';
+import { parseAuthError, validateEmailFormat } from '../utils/authErrors';
 
 const ForgotPassword = () => {
   const { t } = useTranslation();
 
   const [email, setEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [errorInfo, setErrorInfo] = useState(null);
   const [success, setSuccess] = useState(false);
+  const retryRef = useRef(null);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (isLoading || !email.trim()) return;
-    setError('');
+  const submitResetRequest = async () => {
+    if (isLoading) return;
+    if (!validateEmailFormat(email)) {
+      setErrorInfo({ message: t('auth_err_invalid_email', 'Please enter a valid email address.') });
+      return;
+    }
+    retryRef.current = submitResetRequest;
+    setErrorInfo(null);
     setIsLoading(true);
 
     try {
       await api.post('/auth/forgot-password', { email: email.trim() });
       setSuccess(true);
     } catch (err) {
-      setError(
-        err.response?.data?.detail ||
-          'Unable to process reset request right now. Please check your connection and try again.'
-      );
+      setErrorInfo(parseAuthError(err, t, { context: 'forgot' }));
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await submitResetRequest();
   };
 
   return (
@@ -45,16 +54,10 @@ const ForgotPassword = () => {
         )}
       />
 
-      {error && (
-        <div
-          role="alert"
-          aria-live="assertive"
-          className="bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/80 text-red-800 dark:text-red-200 p-3.5 rounded-xl mb-5 text-sm font-medium flex items-start gap-2.5"
-        >
-          <AlertTriangle size={18} className="text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
-          <span>{error}</span>
-        </div>
-      )}
+      <AuthErrorAlert
+        errorInfo={errorInfo}
+        onRetry={errorInfo?.retryable ? () => retryRef.current?.() : null}
+      />
 
       {success ? (
         <div className="bg-emerald-50/80 dark:bg-[#071A14] border border-emerald-200 dark:border-emerald-800 text-[#103D32] dark:text-emerald-100 p-6 rounded-2xl text-center">
@@ -73,7 +76,7 @@ const ForgotPassword = () => {
           </Link>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <div>
             <label
               htmlFor="forgot-email"
@@ -93,14 +96,17 @@ const ForgotPassword = () => {
                 placeholder="Enter your registered email"
                 className="w-full pl-11 pr-4 py-3 min-h-[48px] bg-slate-50 dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/70 rounded-xl text-slate-900 dark:text-white focus:bg-white dark:focus:bg-[#0A221A] focus:ring-2 focus:ring-[#096B50] dark:focus:ring-[#D3F881] outline-none transition font-medium placeholder:text-slate-400 dark:placeholder:text-emerald-200/40"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (errorInfo) setErrorInfo(null);
+                }}
               />
             </div>
           </div>
 
           <button
             type="submit"
-            disabled={isLoading || !email.trim()}
+            disabled={isLoading}
             className="w-full min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3 rounded-xl font-bold transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
           >
             {isLoading ? (

@@ -127,7 +127,11 @@ api.interceptors.response.use(
         ) {
           console.warn('Session expired or revoked. Logging out...');
           clearAuthStorage();
-          window.dispatchEvent(new Event('auth:unauthorized'));
+          window.dispatchEvent(
+            new CustomEvent('auth:unauthorized', {
+              detail: { reason: 'session_expired' },
+            })
+          );
         } else {
           console.warn('Refresh request failed due to network or server timeout. Retaining session.');
         }

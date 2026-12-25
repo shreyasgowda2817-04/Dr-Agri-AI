@@ -19,8 +19,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, EmailStr, Field
+from pymongo.errors import PyMongoError
 
-from app.api.dependencies import get_current_user, require_non_guest
+from app.api.dependencies import get_current_user, require_mongo_db, require_non_guest, serialize_user_response
 
 logger = logging.getLogger(__name__)
 from app.core.config import settings
@@ -126,6 +127,45 @@ async def _find_user_by_identifier(db, user_id: str) -> Optional[dict]:
     return user_dict
 
 
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value) if value is not None else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _user_db_filter(user_dict: dict, fallback_id: Optional[str] = None) -> dict:
+    if user_dict and user_dict.get("_id") is not None:
+        return {"_id": user_dict["_id"]}
+    uid = (user_dict.get("id") if user_dict else None) or fallback_id
+    return {"id": str(uid)}
+
+
+async def _safe_user_update(db, user_dict: dict, set_fields: Dict[str, Any], *, fallback_id: Optional[str] = None) -> None:
+    if db is None or not set_fields:
+        return
+    try:
+        await _maybe_await(db["users"].update_one(_user_db_filter(user_dict, fallback_id), {"$set": set_fields}))
+    except Exception as exc:
+        logger.warning("Non-blocking user metadata update skipped (%s)", type(exc).__name__)
+
+
+def _schedule_background_alert(coro) -> None:
+    """Dispatch non-blocking security/alert emails without risking login failure or unhandled task logs."""
+    try:
+        task = asyncio.create_task(coro)
+
+        def _on_done(t):
+            try:
+                t.result()
+            except Exception as exc:
+                logger.warning("Background alert delivery failed (%s)", type(exc).__name__)
+
+        task.add_done_callback(_on_done)
+    except Exception as exc:
+        logger.warning("Could not schedule background alert (%s)", type(exc).__name__)
+
+
 def _extract_refresh_token(request: Request, payload: Any = None) -> Optional[str]:
     token = request.cookies.get("refresh_token")
     if not token and payload and getattr(payload, "refresh_token", None):
@@ -136,40 +176,7 @@ def _extract_refresh_token(request: Request, payload: Any = None) -> Optional[st
 
 
 def _serialize_user_response(user_dict: dict, user_id: str) -> UserResponse:
-    normalized = dict(user_dict)
-    normalized["id"] = user_id
-    if "_id" in normalized:
-        normalized["_id"] = str(normalized["_id"])
-    raw_name = str(normalized.get("name") or "").strip()
-    if len(raw_name) < 2:
-        normalized["name"] = "Dr Agri User"
-    elif len(raw_name) > 50:
-        normalized["name"] = raw_name[:50]
-    for key, default in (
-        ("is_onboarded", False),
-        ("scan_count", 0),
-        ("tier", "basic"),
-        ("preferred_language", "en-US"),
-        ("appearance", "system"),
-        ("is_active", True),
-        ("is_premium", False),
-        ("is_guest", False),
-        ("email_verified", False),
-        ("two_factor_enabled", False),
-        ("token_version", 0),
-    ):
-        if normalized.get(key) is None:
-            normalized[key] = default
-    if normalized.get("created_at") is None:
-        normalized["created_at"] = datetime.now(timezone.utc)
-    normalized["backup_codes_remaining"] = len(normalized.get("backup_codes_hashes") or [])
-    role_upper = str(normalized.get("role") or "").upper()
-    normalized["mfa_enrollment_required"] = bool(
-        (getattr(settings, "REQUIRE_ADMIN_2FA", False) or settings.ENVIRONMENT.lower() == "production")
-        and role_upper in {"ADMIN", "SUPER_ADMIN"}
-        and not normalized.get("two_factor_enabled")
-    )
-    return UserResponse.model_validate(normalized)
+    return serialize_user_response(user_dict, user_id)
 
 
 async def _issue_session_tokens(
@@ -182,8 +189,9 @@ async def _issue_session_tokens(
     family_id: Optional[str] = None,
     mfa_verified: bool = False,
 ) -> dict:
+    require_mongo_db(db)
     user_id = str(user_dict.get("id") or user_dict.get("_id"))
-    token_version = int(user_dict.get("token_version") or 0)
+    token_version = _safe_int(user_dict.get("token_version"), 0)
     fam_id = family_id or str(uuid.uuid4())
     refresh_ttl = (
         timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
@@ -207,7 +215,15 @@ async def _issue_session_tokens(
         user_agent=ua,
         ip_address=ip,
     )
-    await db["refresh_tokens"].insert_one(refresh_record.model_dump())
+    try:
+        await db["refresh_tokens"].insert_one(refresh_record.model_dump())
+    except PyMongoError as exc:
+        req_id = getattr(request.state, "request_id", None) if request else None
+        logger.error("Session creation DB failure request_id=%s endpoint=%s exc=%s", req_id, request.url.path if request else "auth", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Our service is temporarily unavailable. Please try again later.",
+        )
     set_refresh_cookie(response, refresh_token, remember_me=bool(remember_me))
 
     user_response = _serialize_user_response(user_dict, user_id)
@@ -222,13 +238,14 @@ async def _issue_session_tokens(
 
 def set_refresh_cookie(response: Response, refresh_token: str, *, remember_me: bool = True):
     """Set secure HttpOnly cookie for refresh token (session-scoped when remember_me is False)."""
+    cookie_domain = (getattr(settings, "COOKIE_DOMAIN", None) or "").strip() or None
     cookie_kwargs: Dict[str, Any] = {
         "key": "refresh_token",
         "value": refresh_token,
         "httponly": True,
         "secure": settings.COOKIE_SECURE,
         "samesite": settings.COOKIE_SAMESITE,
-        "domain": settings.COOKIE_DOMAIN,
+        "domain": cookie_domain,
         "path": "/",
     }
     if remember_me:
@@ -238,12 +255,13 @@ def set_refresh_cookie(response: Response, refresh_token: str, *, remember_me: b
 
 def clear_refresh_cookie(response: Response):
     """Clear refresh token cookie on logout or invalid session."""
+    cookie_domain = (getattr(settings, "COOKIE_DOMAIN", None) or "").strip() or None
     response.delete_cookie(
         key="refresh_token",
         path="/",
         secure=settings.COOKIE_SECURE,
         samesite=settings.COOKIE_SAMESITE,
-        domain=settings.COOKIE_DOMAIN,
+        domain=cookie_domain,
     )
 
 
@@ -319,6 +337,7 @@ async def list_auth_providers():
 @limiter.limit("5/minute")
 async def register(request: Request, response: Response, user_in: UserCreate, db=Depends(get_mongo_db)) -> Any:
     """Register a new farmer account with enforced password policy and session tracking."""
+    require_mongo_db(db)
     if not user_in.email:
         raise HTTPException(status_code=400, detail="Email is required for email registration.")
     if user_in.accepted_terms is False:
@@ -331,39 +350,49 @@ async def register(request: Request, response: Response, user_in: UserCreate, db
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err))
 
-    existing_user = await db["users"].find_one({"email": normalized_email})
-    if existing_user:
-        raise HTTPException(
-            status_code=400,
-            detail="The user with this email already exists in the system.",
-        )
-
-    if normalized_phone:
-        existing_phone = await db["users"].find_one({"phone": normalized_phone})
-        if existing_phone:
+    try:
+        existing_user = await db["users"].find_one({"email": normalized_email})
+        if existing_user:
             raise HTTPException(
                 status_code=400,
-                detail="An account with this mobile number already exists. Please sign in instead.",
+                detail="An account with this email already exists. Please sign in instead.",
             )
 
-    # Security: Public registration always creates a FARMER account regardless of client payload
-    now = datetime.now(timezone.utc)
-    new_user = MongoUser(
-        name=user_in.name.strip(),
-        email=normalized_email,
-        phone=normalized_phone,
-        preferred_language=user_in.preferred_language or "en-US",
-        role=UserRole.FARMER,
-        password_hash=get_password_hash(user_in.password),
-        email_verified=False,
-        token_version=0,
-        created_at=now,
-    )
-    user_doc = new_user.model_dump()
-    if user_in.accepted_terms:
-        user_doc["terms_accepted_at"] = now
+        if normalized_phone:
+            existing_phone = await db["users"].find_one({"phone": normalized_phone})
+            if existing_phone:
+                raise HTTPException(
+                    status_code=400,
+                    detail="An account with this mobile number already exists. Please sign in instead.",
+                )
 
-    await db["users"].insert_one(user_doc)
+        # Security: Public registration always creates a FARMER account regardless of client payload
+        now = datetime.now(timezone.utc)
+        new_user = MongoUser(
+            name=user_in.name.strip(),
+            email=normalized_email,
+            phone=normalized_phone,
+            preferred_language=user_in.preferred_language or "en-US",
+            role=UserRole.FARMER,
+            password_hash=get_password_hash(user_in.password),
+            email_verified=False,
+            token_version=0,
+            created_at=now,
+        )
+        user_doc = new_user.model_dump()
+        if user_in.accepted_terms:
+            user_doc["terms_accepted_at"] = now
+
+        await db["users"].insert_one(user_doc)
+    except HTTPException:
+        raise
+    except PyMongoError as exc:
+        logger.error("Register DB failure request_id=%s exc=%s", getattr(request.state, "request_id", None), type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Our service is temporarily unavailable. Please try again later.",
+        )
+
     try:
         from app.services.notification_service import send_notification
         await send_notification(
@@ -397,6 +426,7 @@ async def login(request: Request, response: Response, db=Depends(get_mongo_db)) 
     Production-grade password login with constant-time miss resistance,
     per-account brute-force lockout, MFA step-up challenge, and remember_me session scope.
     """
+    require_mongo_db(db)
     email = ""
     password = ""
     remember_me = True
@@ -428,9 +458,17 @@ async def login(request: Request, response: Response, db=Depends(get_mongo_db)) 
             detail="Email and password are required.",
         )
 
-    user_dict = await db["users"].find_one({"email": email})
-    if not user_dict:
-        user_dict = await db["users"].find_one({"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}})
+    try:
+        user_dict = await db["users"].find_one({"email": email})
+        if not user_dict:
+            user_dict = await db["users"].find_one({"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}})
+    except PyMongoError as exc:
+        req_id = getattr(request.state, "request_id", None)
+        logger.error("Login user lookup DB failure request_id=%s exc=%s", req_id, type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Our service is temporarily unavailable. Please try again later.",
+        )
 
     stored_hash = user_dict.get("password_hash") or user_dict.get("hashed_password") if user_dict else None
     if not user_dict or not stored_hash or stored_hash in ("oauth2_managed", "otp_only", "guest_demo"):
@@ -448,7 +486,13 @@ async def login(request: Request, response: Response, db=Depends(get_mongo_db)) 
         )
 
     now = datetime.now(timezone.utc)
-    locked_until = _ensure_utc(user_dict.get("locked_until"))
+    locked_until_raw = user_dict.get("locked_until")
+    if isinstance(locked_until_raw, str):
+        try:
+            locked_until_raw = datetime.fromisoformat(locked_until_raw.replace("Z", "+00:00"))
+        except Exception:
+            locked_until_raw = None
+    locked_until = _ensure_utc(locked_until_raw)
     if locked_until and locked_until > now:
         remaining_mins = max(1, int((locked_until - now).total_seconds() // 60) + 1)
         raise HTTPException(
@@ -457,27 +501,22 @@ async def login(request: Request, response: Response, db=Depends(get_mongo_db)) 
         )
 
     try:
-        valid_pw = verify_password(password, stored_hash)
+        valid_pw = verify_password(password, str(stored_hash))
     except Exception:
         valid_pw = False
 
     user_id = str(user_dict.get("id") or user_dict.get("_id"))
     if not valid_pw:
-        current_fails = int(user_dict.get("failed_login_attempts") or 0)
+        current_fails = _safe_int(user_dict.get("failed_login_attempts"), 0)
         next_fails = current_fails + 1
         max_fails = max(3, int(getattr(settings, "MAX_FAILED_LOGIN_ATTEMPTS", 5)))
         lock_mins = max(5, int(getattr(settings, "ACCOUNT_LOCKOUT_MINUTES", 15)))
-        update_doc: Dict[str, Any] = {"failed_login_attempts": next_fails}
         if next_fails >= max_fails:
             lock_until = now + timedelta(minutes=lock_mins)
-            update_doc = {"failed_login_attempts": 0, "locked_until": lock_until}
-            try:
-                await _maybe_await(db["users"].update_one({"_id": user_dict["_id"]}, {"$set": update_doc}))
-            except Exception:
-                pass
+            await _safe_user_update(db, user_dict, {"failed_login_attempts": 0, "locked_until": lock_until}, fallback_id=user_id)
             await _record_security_event(db, user_id, "LOGIN_LOCKED", request, {"failed_attempts": next_fails})
             if user_dict.get("email"):
-                asyncio.create_task(
+                _schedule_background_alert(
                     send_security_alert_email(
                         user_dict["email"],
                         "Account Temporarily Locked",
@@ -489,10 +528,7 @@ async def login(request: Request, response: Response, db=Depends(get_mongo_db)) 
                 detail=f"Too many failed attempts. Account locked for {lock_mins} minutes.",
             )
 
-        try:
-            await _maybe_await(db["users"].update_one({"_id": user_dict["_id"]}, {"$set": update_doc}))
-        except Exception:
-            pass
+        await _safe_user_update(db, user_dict, {"failed_login_attempts": next_fails}, fallback_id=user_id)
         await _record_security_event(db, user_id, "LOGIN_FAILED", request, {"attempt": next_fails})
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -500,17 +536,14 @@ async def login(request: Request, response: Response, db=Depends(get_mongo_db)) 
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Clear prior failure counters & stamp latest login metadata
+    # Clear prior failure counters & stamp latest login metadata safely
     ip, _ = _client_meta(request)
-    try:
-        await _maybe_await(
-            db["users"].update_one(
-                {"_id": user_dict["_id"]},
-                {"$set": {"failed_login_attempts": 0, "locked_until": None, "last_login_at": now, "last_login_ip": ip}},
-            )
-        )
-    except Exception:
-        pass
+    await _safe_user_update(
+        db,
+        user_dict,
+        {"failed_login_attempts": 0, "locked_until": None, "last_login_at": now, "last_login_ip": ip},
+        fallback_id=user_id,
+    )
     user_dict["failed_login_attempts"] = 0
     user_dict["locked_until"] = None
     user_dict["last_login_at"] = now
@@ -534,6 +567,7 @@ async def refresh_session(
     Rotate authentication session with 30s concurrency grace window
     AND replay-theft detection that revokes the entire session family on reuse.
     """
+    require_mongo_db(db)
     token = _extract_refresh_token(request, payload)
     if not token:
         try:
@@ -560,7 +594,11 @@ async def refresh_session(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh session.")
 
     t_hash = hash_token(token)
-    session_record = await db["refresh_tokens"].find_one({"token_hash": t_hash})
+    try:
+        session_record = await db["refresh_tokens"].find_one({"token_hash": t_hash})
+    except PyMongoError as exc:
+        logger.error("Refresh session DB lookup failure request_id=%s exc=%s", getattr(request.state, "request_id", None), type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Our service is temporarily unavailable. Please try again later.")
     if not session_record:
         clear_refresh_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has been revoked or is invalid.")
@@ -1206,26 +1244,32 @@ async def enable_two_factor(
 
     plain_codes, hashed_codes = generate_backup_codes(8)
     new_tv = int(user_dict.get("token_version") or 0) + 1
-    await db["users"].update_one(
-        {"_id": user_dict["_id"]},
-        {
-            "$set": {
-                "two_factor_enabled": True,
-                "totp_secret": pending_secret,
-                "pending_totp_secret": None,
-                "last_totp_step": matched_step,
-                "backup_codes_hashes": hashed_codes,
-                "token_version": new_tv,
-            }
-        },
-    )
+    try:
+        await _maybe_await(
+            db["users"].update_one(
+                _user_db_filter(user_dict, str(current_user.id)),
+                {
+                    "$set": {
+                        "two_factor_enabled": True,
+                        "totp_secret": pending_secret,
+                        "pending_totp_secret": None,
+                        "last_totp_step": matched_step,
+                        "backup_codes_hashes": hashed_codes,
+                        "token_version": new_tv,
+                    }
+                },
+            )
+        )
+    except PyMongoError as exc:
+        logger.error("Enable 2FA DB failure request_id=%s exc=%s", getattr(request.state, "request_id", None), type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Our service is temporarily unavailable. Please try again later.")
     user_dict["two_factor_enabled"] = True
     user_dict["token_version"] = new_tv
     user_dict["backup_codes_hashes"] = hashed_codes
 
     await _record_security_event(db, str(current_user.id), "MFA_ENABLED", request)
     if user_dict.get("email") and not str(user_dict["email"]).endswith(".dragri.local"):
-        asyncio.create_task(
+        _schedule_background_alert(
             send_security_alert_email(
                 user_dict["email"],
                 "Two-Factor Authentication Enabled",
@@ -1251,6 +1295,7 @@ async def disable_two_factor(
     db=Depends(get_mongo_db),
 ):
     """Verify current password + TOTP/backup code, disable 2FA, and rotate token_version."""
+    require_mongo_db(db)
     user_dict = await _find_user_by_identifier(db, current_user.id)
     if not user_dict or not user_dict.get("two_factor_enabled"):
         raise HTTPException(status_code=400, detail="Two-factor authentication is not currently enabled.")
@@ -1263,19 +1308,21 @@ async def disable_two_factor(
     if not (ok_totp or ok_backup):
         raise HTTPException(status_code=401, detail="Invalid authenticator or backup recovery code.")
 
-    new_tv = int(user_dict.get("token_version") or 0) + 1
-    await db["users"].update_one(
-        {"_id": user_dict["_id"]},
-        {
-            "$set": {
-                "two_factor_enabled": False,
-                "totp_secret": None,
-                "pending_totp_secret": None,
-                "last_totp_step": None,
-                "backup_codes_hashes": [],
-                "token_version": new_tv,
-            }
-        },
+    new_tv = _safe_int(user_dict.get("token_version"), 0) + 1
+    await _maybe_await(
+        db["users"].update_one(
+            _user_db_filter(user_dict, str(current_user.id)),
+            {
+                "$set": {
+                    "two_factor_enabled": False,
+                    "totp_secret": None,
+                    "pending_totp_secret": None,
+                    "last_totp_step": None,
+                    "backup_codes_hashes": [],
+                    "token_version": new_tv,
+                }
+            },
+        )
     )
     user_dict["two_factor_enabled"] = False
     user_dict["backup_codes_hashes"] = []
@@ -1283,7 +1330,7 @@ async def disable_two_factor(
 
     await _record_security_event(db, str(current_user.id), "MFA_DISABLED", request)
     if user_dict.get("email") and not str(user_dict["email"]).endswith(".dragri.local"):
-        asyncio.create_task(
+        _schedule_background_alert(
             send_security_alert_email(
                 user_dict["email"],
                 "Two-Factor Authentication Disabled",
@@ -1451,27 +1498,32 @@ async def list_security_events(
 @limiter.limit("10/minute")
 async def start_guest_demo(request: Request, response: Response, db=Depends(get_mongo_db)):
     """Provision an isolated demo farmer session when enabled (disabled in production unless explicitly allowed)."""
+    require_mongo_db(db)
     if settings.ENVIRONMENT.lower() == "production" and not settings.ALLOW_DEMO_AUTH:
         raise HTTPException(status_code=403, detail="Guest demonstration login is disabled in production.")
     demo_email = "demo_farmer@dragri.ai"
-    user_dict = await db["users"].find_one({"email": demo_email})
-    if not user_dict:
-        demo_user = MongoUser(
-            name="Guest Farmer (Demo)",
-            email=demo_email,
-            role=UserRole.FARMER,
-            password_hash="guest_demo",
-            location="Mandya, Karnataka",
-            district="Mandya",
-            village="Maddur",
-            is_onboarded=True,
-            is_guest=True,
-            preferred_language="en-US",
-            farm_details={"primary_crop": "Tomato", "total_acreage": "4", "type": "Smallholder"},
-            created_at=datetime.now(timezone.utc),
-        )
-        user_dict = demo_user.model_dump()
-        await db["users"].insert_one(user_dict)
+    try:
+        user_dict = await db["users"].find_one({"email": demo_email})
+        if not user_dict:
+            demo_user = MongoUser(
+                name="Guest Farmer (Demo)",
+                email=demo_email,
+                role=UserRole.FARMER,
+                password_hash="guest_demo",
+                location="Mandya, Karnataka",
+                district="Mandya",
+                village="Maddur",
+                is_onboarded=True,
+                is_guest=True,
+                preferred_language="en-US",
+                farm_details={"primary_crop": "Tomato", "total_acreage": "4", "type": "Smallholder"},
+                created_at=datetime.now(timezone.utc),
+            )
+            user_dict = demo_user.model_dump()
+            await db["users"].insert_one(user_dict)
+    except PyMongoError as exc:
+        logger.error("Guest demo DB failure request_id=%s exc=%s", getattr(request.state, "request_id", None), type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Our service is temporarily unavailable. Please try again later.")
 
     uid = str(user_dict.get("id") or user_dict.get("_id"))
     await _record_security_event(db, uid, "GUEST_DEMO_LOGIN", request)
@@ -1752,13 +1804,10 @@ async def complete_onboarding(
     if data.state:
         existing_farm["state"] = data.state
 
-    await db["users"].update_one({"_id": user_dict["_id"]}, {"$set": update_fields})
+    await _safe_user_update(db, user_dict, update_fields, fallback_id=current_user.id)
 
-    updated_user = await db["users"].find_one({"_id": user_dict["_id"]})
-    updated_user["_id"] = str(updated_user["_id"])
-    if "id" not in updated_user:
-        updated_user["id"] = updated_user["_id"]
-    return UserResponse.model_validate(updated_user)
+    updated_user = await _find_user_by_identifier(db, current_user.id) or user_dict
+    return _serialize_user_response(updated_user, str(updated_user.get("id") or updated_user.get("_id") or current_user.id))
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -1782,6 +1831,7 @@ async def update_profile(
     db=Depends(get_mongo_db),
 ) -> Any:
     """Update the current user's profile fields."""
+    require_mongo_db(db)
     update_data = data.model_dump(exclude_unset=True)
     if not update_data:
         return current_user
@@ -1790,13 +1840,10 @@ async def update_profile(
     if not user_dict:
         raise HTTPException(status_code=404, detail="User not found")
 
-    await db["users"].update_one({"_id": user_dict["_id"]}, {"$set": update_data})
+    await _safe_user_update(db, user_dict, update_data, fallback_id=current_user.id)
 
-    updated_user = await db["users"].find_one({"_id": user_dict["_id"]})
-    updated_user["_id"] = str(updated_user["_id"])
-    if "id" not in updated_user:
-        updated_user["id"] = updated_user["_id"]
-    return UserResponse.model_validate(updated_user)
+    updated_user = await _find_user_by_identifier(db, current_user.id) or user_dict
+    return _serialize_user_response(updated_user, str(updated_user.get("id") or updated_user.get("_id") or current_user.id))
 
 
 @router.post("/avatar", response_model=UserResponse)
@@ -1806,6 +1853,7 @@ async def upload_avatar(
     db=Depends(get_mongo_db),
 ):
     """Upload a new profile picture and update the user's avatar_url."""
+    require_mongo_db(db)
     if not file.content_type or not file.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="File must be an image.")
 
@@ -1816,15 +1864,17 @@ async def upload_avatar(
             upload_result = cloudinary.uploader.upload(file_bytes, folder="avatars")
             image_url = upload_result.get("secure_url")
         except Exception as e:
-            print(f"Cloudinary upload failed: {e}")
-            raise HTTPException(status_code=500, detail="Failed to upload image to cloud storage.")
+            logger.warning("Cloudinary avatar upload failed (%s)", type(e).__name__)
+            raise HTTPException(status_code=503, detail="Failed to upload image to cloud storage. Please try again.")
     else:
         encoded = base64.b64encode(file_bytes).decode("utf-8")
         image_url = f"data:{file.content_type};base64,{encoded}"
 
-    await db["users"].update_one({"id": current_user.id}, {"$set": {"avatar_url": image_url}})
-    updated_user = await db["users"].find_one({"id": current_user.id})
-    return UserResponse.model_validate(updated_user)
+    user_dict = await _find_user_by_identifier(db, current_user.id)
+    if user_dict:
+        await _safe_user_update(db, user_dict, {"avatar_url": image_url}, fallback_id=current_user.id)
+    updated_user = await _find_user_by_identifier(db, current_user.id) or user_dict or {"id": current_user.id, "avatar_url": image_url}
+    return _serialize_user_response(updated_user, str(updated_user.get("id") or updated_user.get("_id") or current_user.id))
 
 
 class ChangePasswordRequest(BaseModel):
@@ -1885,7 +1935,7 @@ async def change_password(
         pass
     await _record_security_event(db, str(current_user.id), "PASSWORD_CHANGED", request)
     if user_dict.get("email") and not str(user_dict["email"]).endswith(".dragri.local"):
-        asyncio.create_task(
+        _schedule_background_alert(
             send_security_alert_email(
                 user_dict["email"],
                 "Password Changed",
@@ -1908,28 +1958,34 @@ class ForgotPasswordRequest(BaseModel):
 @limiter.limit("5/minute")
 async def forgot_password(request: Request, data: ForgotPasswordRequest, db=Depends(get_mongo_db)):
     """Send single-use password reset email without leaking account existence."""
+    require_mongo_db(db)
     normalized_email = data.email.strip().lower()
-    user_dict = await db["users"].find_one({"email": normalized_email})
-    if not user_dict:
-        return {"message": "If an account with that email exists, a reset link has been sent."}
+    try:
+        user_dict = await db["users"].find_one({"email": normalized_email})
+        if not user_dict:
+            return {"message": "If an account with that email exists, a reset link has been sent."}
 
-    expires = timedelta(minutes=15)
-    reset_token = create_reset_token(subject=str(user_dict["id"]), expires_delta=expires)
-    decoded = jwt.decode(reset_token, settings.SECRET_KEY, algorithms=[ALGORITHM])
+        uid = str(user_dict.get("id") or user_dict.get("_id"))
+        expires = timedelta(minutes=15)
+        reset_token = create_reset_token(subject=uid, expires_delta=expires)
+        decoded = jwt.decode(reset_token, settings.SECRET_KEY, algorithms=[ALGORITHM])
 
-    await db["password_reset_tokens"].insert_one(
-        {
-            "jti": decoded["jti"],
-            "user_id": str(user_dict["id"]),
-            "used": False,
-            "expires_at": datetime.now(timezone.utc) + expires,
-        }
-    )
+        await db["password_reset_tokens"].insert_one(
+            {
+                "jti": decoded["jti"],
+                "user_id": uid,
+                "used": False,
+                "expires_at": datetime.now(timezone.utc) + expires,
+            }
+        )
+    except PyMongoError as exc:
+        logger.error("Forgot password DB failure request_id=%s exc=%s", getattr(request.state, "request_id", None), type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Our service is temporarily unavailable. Please try again later.")
 
-    reset_link = f"{settings.FRONTEND_URL}/reset-password?token={reset_token}"
-    success = send_reset_password_email(user_dict["email"], reset_link)
+    reset_link = f"{settings.FRONTEND_URL.rstrip('/')}/reset-password?token={reset_token}"
+    success = await asyncio.to_thread(send_reset_password_email, user_dict["email"], reset_link)
     if not success and settings.ENVIRONMENT.lower() == "production":
-        raise HTTPException(status_code=500, detail="Failed to send reset email. Check server configuration.")
+        raise HTTPException(status_code=503, detail="Could not deliver reset email right now. Please try again later.")
 
     resp: Dict[str, Any] = {"message": "If an account with that email exists, a reset link has been sent."}
     if not success and settings.ENVIRONMENT.lower() != "production":

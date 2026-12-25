@@ -144,7 +144,7 @@ function App() {
       }
     };
 
-    const handleUnauthorized = () => {
+    const handleUnauthorized = (event) => {
       dispatch(logout());
       dispatch(clearCart());
       const currentPath = locationRef.current?.pathname || '/';
@@ -153,7 +153,8 @@ function App() {
         publicPaths.some((p) => currentPath === p || currentPath.startsWith('/track/') || currentPath.startsWith('/report/')) ||
         ['/en', '/kn', '/hi'].some((prefix) => currentPath === prefix || currentPath.startsWith(`${prefix}/`));
       if (!isPublic) {
-        navigateRef.current('/login', { replace: true });
+        const reason = event?.detail?.reason;
+        navigateRef.current(reason === 'session_expired' ? '/login?session_expired=1' : '/login', { replace: true });
       }
     };
 

@@ -22,9 +22,11 @@ import {
 import { toast } from 'react-toastify';
 import SEO from '../seo/SEO.jsx';
 import AuthControlsHeader from '../components/auth/AuthControlsHeader';
+import AuthErrorAlert from '../components/auth/AuthErrorAlert';
 import useAuthProviders from '../hooks/useAuthProviders';
 import { getRoleHomeRoute } from '../utils/roleRouting';
 import { readPendingMfa, storePendingMfa, clearPendingMfa } from '../utils/authStorage';
+import { parseAuthError, validateEmailFormat, validateMobileDigits } from '../utils/authErrors';
 
 function bufferToBase64url(buf) {
   const bytes = new Uint8Array(buf);
@@ -57,6 +59,7 @@ const OAUTH_ERROR_MESSAGES = {
   account_disabled: 'Your account is deactivated. Contact support for assistance.',
   missing_email: 'Google did not provide an email address for your account.',
   oauth_failed: 'Google sign-in could not be completed. Please try again.',
+  service_unavailable: 'Our service is temporarily unavailable. Please try again later.',
 };
 
 const Login = () => {
@@ -93,7 +96,9 @@ const Login = () => {
   const [mfaEmailSent, setMfaEmailSent] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [errorInfo, setErrorInfo] = useState(null);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const lastRetryRef = useRef(null);
 
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -141,11 +146,25 @@ const Login = () => {
       }
       const params = new URLSearchParams(location.search || '');
       const oauthErr = params.get('oauth_error');
+      const sessionExpired = params.get('session_expired');
       if (oauthErr) {
-        setError(OAUTH_ERROR_MESSAGES[oauthErr] || OAUTH_ERROR_MESSAGES.oauth_failed);
+        setErrorInfo({
+          code: oauthErr,
+          message:
+            oauthErr === 'service_unavailable'
+              ? t('auth_err_unavailable', 'Our service is temporarily unavailable. Please try again later.')
+              : OAUTH_ERROR_MESSAGES[oauthErr] || OAUTH_ERROR_MESSAGES.oauth_failed,
+          retryable: oauthErr === 'service_unavailable',
+        });
+      } else if (sessionExpired === '1') {
+        setErrorInfo({
+          code: 'session_expired',
+          message: t('auth_err_session_expired', 'Your session has expired. Please sign in again.'),
+          retryable: false,
+        });
       }
     } catch {}
-  }, [location.search]);
+  }, [location.search, t]);
 
   const resolveDestination = (targetUser = null) => {
     if (targetUser?.mfa_enrollment_required) {
@@ -210,7 +229,8 @@ const Login = () => {
       setMfaMethod(challengePayload.mfa_methods[0] || 'totp');
       setMfaCode('');
       setMfaEmailSent(false);
-      setError('');
+      setErrorInfo(null);
+      setFieldErrors({});
       return;
     }
     finishAuthNavigation(data, rmOverride);
@@ -225,17 +245,44 @@ const Login = () => {
   const switchMode = (nextMode) => {
     userSelectedModeRef.current = true;
     setAuthMode(nextMode);
-    setError('');
+    setErrorInfo(null);
+    setFieldErrors({});
+    lastRetryRef.current = null;
   };
 
-  const handleEmailSubmit = async (e) => {
-    e.preventDefault();
-    if (isLoading) return;
-    setError('');
+  const clearFieldAndBannerErrors = (fieldName) => {
+    if (fieldName && fieldErrors[fieldName]) {
+      setFieldErrors((prev) => {
+        const next = { ...prev };
+        delete next[fieldName];
+        return next;
+      });
+    }
+    if (errorInfo) setErrorInfo(null);
+  };
+
+  const submitEmailLogin = async () => {
+    const trimmedEmail = email.trim();
+    const nextFieldErrors = {};
+    if (!validateEmailFormat(trimmedEmail)) {
+      nextFieldErrors.email = t('auth_err_invalid_email', 'Please enter a valid email address.');
+    }
+    if (!password) {
+      nextFieldErrors.password = t('auth_err_empty_password', 'Please enter your password.');
+    }
+    if (Object.keys(nextFieldErrors).length > 0) {
+      setFieldErrors(nextFieldErrors);
+      setErrorInfo(null);
+      return;
+    }
+
+    lastRetryRef.current = submitEmailLogin;
+    setFieldErrors({});
+    setErrorInfo(null);
     setIsLoading(true);
     try {
       const formData = new URLSearchParams();
-      formData.append('username', email.trim());
+      formData.append('username', trimmedEmail);
       formData.append('password', password);
       formData.append('remember_me', String(rememberMe));
       const response = await api.post('/auth/login', formData, {
@@ -243,15 +290,16 @@ const Login = () => {
       });
       handleAuthResponse(response.data, rememberMe);
     } catch (err) {
-      const errorMsg = err.response?.data?.detail;
-      setError(
-        typeof errorMsg === 'string'
-          ? errorMsg
-          : 'Unable to sign in. Please verify your email and password.'
-      );
+      setErrorInfo(parseAuthError(err, t, { context: 'login' }));
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleEmailSubmit = async (e) => {
+    e.preventDefault();
+    if (isLoading) return;
+    await submitEmailLogin();
   };
 
   const normalizedIndianPhone = () => {
@@ -261,12 +309,13 @@ const Login = () => {
 
   const handleRequestMobileOtp = async () => {
     if (isLoading || otpResendCooldown > 0) return;
-    const clean = phoneDigits.replace(/\D/g, '');
-    if (clean.length !== 10) {
-      setError('Please enter a valid 10-digit Indian mobile number.');
+    if (!validateMobileDigits(phoneDigits)) {
+      setFieldErrors({ phone: t('auth_err_invalid_mobile', 'Please enter a valid 10-digit Indian mobile number.') });
       return;
     }
-    setError('');
+    lastRetryRef.current = handleRequestMobileOtp;
+    setFieldErrors({});
+    setErrorInfo(null);
     setIsLoading(true);
     try {
       const res = await api.post('/auth/otp/request', {
@@ -279,10 +328,7 @@ const Login = () => {
       setOtpResendCooldown(Number(res.data?.resend_after_seconds || 30));
       toast.success('6-digit OTP sent to your mobile number.');
     } catch (err) {
-      setError(
-        err.response?.data?.detail ||
-          'Could not send SMS code right now. Please try Email & Password.'
-      );
+      setErrorInfo(parseAuthError(err, t, { context: 'otp' }));
     } finally {
       setIsLoading(false);
     }
@@ -290,8 +336,14 @@ const Login = () => {
 
   const handleVerifyMobileOtp = async (e) => {
     e.preventDefault();
-    if (isLoading || !otp.trim()) return;
-    setError('');
+    if (isLoading) return;
+    if (!otp.trim()) {
+      setFieldErrors({ otp: t('auth_err_empty_otp', 'Please enter the verification code.') });
+      return;
+    }
+    lastRetryRef.current = () => handleVerifyMobileOtp({ preventDefault: () => {} });
+    setFieldErrors({});
+    setErrorInfo(null);
     setIsLoading(true);
     try {
       const res = await api.post('/auth/otp/verify', {
@@ -302,7 +354,7 @@ const Login = () => {
       });
       handleAuthResponse(res.data, rememberMe);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Invalid or expired verification code.');
+      setErrorInfo(parseAuthError(err, t, { context: 'otp' }));
     } finally {
       setIsLoading(false);
     }
@@ -310,11 +362,13 @@ const Login = () => {
 
   const handleRequestEmailOtp = async () => {
     if (isLoading || emailOtpCooldown > 0) return;
-    if (!email.trim()) {
-      setError('Please enter your registered email address.');
+    if (!validateEmailFormat(email)) {
+      setFieldErrors({ email: t('auth_err_invalid_email', 'Please enter a valid email address.') });
       return;
     }
-    setError('');
+    lastRetryRef.current = handleRequestEmailOtp;
+    setFieldErrors({});
+    setErrorInfo(null);
     setIsLoading(true);
     try {
       const res = await api.post('/auth/email-otp/request', {
@@ -327,10 +381,7 @@ const Login = () => {
       setEmailOtpCooldown(Number(res.data?.resend_after_seconds || 30));
       toast.success('Verification code sent to your email.');
     } catch (err) {
-      setError(
-        err.response?.data?.detail ||
-          'Could not send verification email. Please verify your address.'
-      );
+      setErrorInfo(parseAuthError(err, t, { context: 'otp' }));
     } finally {
       setIsLoading(false);
     }
@@ -338,8 +389,14 @@ const Login = () => {
 
   const handleVerifyEmailOtp = async (e) => {
     e.preventDefault();
-    if (isLoading || !emailOtp.trim()) return;
-    setError('');
+    if (isLoading) return;
+    if (!emailOtp.trim()) {
+      setFieldErrors({ emailOtp: t('auth_err_empty_otp', 'Please enter the verification code.') });
+      return;
+    }
+    lastRetryRef.current = () => handleVerifyEmailOtp({ preventDefault: () => {} });
+    setFieldErrors({});
+    setErrorInfo(null);
     setIsLoading(true);
     try {
       const res = await api.post('/auth/email-otp/verify', {
@@ -350,7 +407,7 @@ const Login = () => {
       });
       handleAuthResponse(res.data, rememberMe);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Invalid or expired email verification code.');
+      setErrorInfo(parseAuthError(err, t, { context: 'otp' }));
     } finally {
       setIsLoading(false);
     }
@@ -358,14 +415,15 @@ const Login = () => {
 
   const handleRequestMfaEmailOtp = async () => {
     if (!mfaChallenge?.mfa_token || isLoading) return;
-    setError('');
+    lastRetryRef.current = handleRequestMfaEmailOtp;
+    setErrorInfo(null);
     setIsLoading(true);
     try {
       await api.post('/auth/2fa/email-otp', { mfa_token: mfaChallenge.mfa_token });
       setMfaEmailSent(true);
       toast.success('Two-factor verification code sent to your email.');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to send 2FA email code.');
+      setErrorInfo(parseAuthError(err, t, { context: 'otp' }));
     } finally {
       setIsLoading(false);
     }
@@ -374,7 +432,8 @@ const Login = () => {
   const handleVerifyMfaSubmit = async (e) => {
     e.preventDefault();
     if (!mfaChallenge?.mfa_token || !mfaCode.trim() || isLoading) return;
-    setError('');
+    lastRetryRef.current = () => handleVerifyMfaSubmit({ preventDefault: () => {} });
+    setErrorInfo(null);
     setIsLoading(true);
     try {
       const rm = mfaChallenge.remember_me !== undefined ? mfaChallenge.remember_me : rememberMe;
@@ -386,7 +445,7 @@ const Login = () => {
       });
       finishAuthNavigation(res.data, rm);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Invalid two-factor verification code.');
+      setErrorInfo(parseAuthError(err, t, { context: 'otp' }));
     } finally {
       setIsLoading(false);
     }
@@ -397,7 +456,8 @@ const Login = () => {
     setMfaChallenge(null);
     setMfaCode('');
     setMfaEmailSent(false);
-    setError('');
+    setErrorInfo(null);
+    setFieldErrors({});
   };
 
   const handlePasskeyLogin = async () => {
@@ -405,7 +465,7 @@ const Login = () => {
       toast.error('Passkeys are not supported in this browser.');
       return;
     }
-    setError('');
+    setErrorInfo(null);
     setIsLoading(true);
     try {
       const optRes = await api.post('/auth/passkey/login/options', {
@@ -431,10 +491,15 @@ const Login = () => {
       });
       finishAuthNavigation(verifyRes.data, rememberMe);
     } catch (err) {
-      setError(
-        err.response?.data?.detail ||
-          'Passkey sign-in was cancelled or no passkey is registered for this device.'
-      );
+      if (err?.response) {
+        setErrorInfo(parseAuthError(err, t, { context: 'login' }));
+      } else {
+        setErrorInfo({
+          code: 'passkey_cancelled',
+          message: 'Passkey sign-in was cancelled or no passkey is registered for this device.',
+          retryable: false,
+        });
+      }
     } finally {
       setIsLoading(false);
     }
@@ -442,14 +507,15 @@ const Login = () => {
 
   const handleGuestDemo = async () => {
     if (isLoading) return;
-    setError('');
+    lastRetryRef.current = handleGuestDemo;
+    setErrorInfo(null);
     setIsLoading(true);
     try {
       const res = await api.post('/auth/guest-demo');
       toast.info('Signed into isolated Farmer Demo mode');
       finishAuthNavigation(res.data, false);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Demo access is currently unavailable.');
+      setErrorInfo(parseAuthError(err, t, { context: 'login' }));
     } finally {
       setIsLoading(false);
     }
@@ -479,16 +545,10 @@ const Login = () => {
         }
       />
 
-      {error && (
-        <div
-          role="alert"
-          aria-live="assertive"
-          className="bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/80 text-red-800 dark:text-red-200 p-3.5 rounded-xl mb-5 text-sm font-medium flex items-start gap-2.5"
-        >
-          <AlertTriangle size={18} className="text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
-          <span>{error}</span>
-        </div>
-      )}
+      <AuthErrorAlert
+        errorInfo={errorInfo}
+        onRetry={errorInfo?.retryable ? () => lastRetryRef.current?.() : null}
+      />
 
       {mfaChallenge ? (
         <form onSubmit={handleVerifyMfaSubmit} className="space-y-4">
@@ -513,7 +573,7 @@ const Login = () => {
                 onClick={() => {
                   setMfaMethod(m.id);
                   setMfaCode('');
-                  setError('');
+                  setErrorInfo(null);
                 }}
                 className={`min-h-[44px] px-2 rounded-lg text-xs font-bold transition cursor-pointer ${
                   mfaMethod === m.id
@@ -632,7 +692,7 @@ const Login = () => {
           )}
 
           {authMode === 'otp' && providers.mobile_otp ? (
-            <form onSubmit={handleVerifyMobileOtp} className="space-y-4">
+            <form onSubmit={handleVerifyMobileOtp} noValidate className="space-y-4">
               <div>
                 <label
                   htmlFor="login-mobile"
@@ -657,9 +717,19 @@ const Login = () => {
                     placeholder="9876543210"
                     className="flex-1 min-w-0 px-4 py-3 min-h-[48px] bg-slate-50 dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/70 rounded-xl text-slate-900 dark:text-white focus:bg-white dark:focus:bg-[#0A221A] focus:ring-2 focus:ring-[#096B50] outline-none font-medium disabled:opacity-70"
                     value={phoneDigits}
-                    onChange={(e) => setPhoneDigits(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                    aria-invalid={Boolean(fieldErrors.phone)}
+                    aria-describedby={fieldErrors.phone ? 'login-mobile-error' : undefined}
+                    onChange={(e) => {
+                      setPhoneDigits(e.target.value.replace(/\D/g, '').slice(0, 10));
+                      clearFieldAndBannerErrors('phone');
+                    }}
                   />
                 </div>
+                {fieldErrors.phone && (
+                  <p id="login-mobile-error" className="mt-1.5 text-sm font-medium text-red-700 dark:text-red-300">
+                    {fieldErrors.phone}
+                  </p>
+                )}
                 {otpSent && (
                   <button
                     type="button"
@@ -668,7 +738,8 @@ const Login = () => {
                       setOtp('');
                       setOtpExpirySecs(0);
                       setOtpResendCooldown(0);
-                      setError('');
+                      setErrorInfo(null);
+                      setFieldErrors({});
                     }}
                     className="mt-1.5 min-h-[44px] text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline cursor-pointer"
                   >
@@ -737,9 +808,18 @@ const Login = () => {
                         placeholder="000000"
                         className={`${inputBase} tracking-widest font-bold`}
                         value={otp}
-                        onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        aria-invalid={Boolean(fieldErrors.otp)}
+                        onChange={(e) => {
+                          setOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
+                          clearFieldAndBannerErrors('otp');
+                        }}
                       />
                     </div>
+                    {fieldErrors.otp && (
+                      <p className="mt-1.5 text-sm font-medium text-red-700 dark:text-red-300">
+                        {fieldErrors.otp}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -772,7 +852,7 @@ const Login = () => {
               )}
             </form>
           ) : authMode === 'email_otp' ? (
-            <form onSubmit={handleVerifyEmailOtp} className="space-y-4">
+            <form onSubmit={handleVerifyEmailOtp} noValidate className="space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-[#103D32] dark:text-[#D3F881]">
                   {t('auth_email_otp', 'Email OTP')}
@@ -807,9 +887,19 @@ const Login = () => {
                     placeholder="Enter your registered email"
                     className={`${inputBase} disabled:opacity-70`}
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    aria-invalid={Boolean(fieldErrors.email)}
+                    aria-describedby={fieldErrors.email ? 'login-email-otp-error' : undefined}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      clearFieldAndBannerErrors('email');
+                    }}
                   />
                 </div>
+                {fieldErrors.email && (
+                  <p id="login-email-otp-error" className="mt-1.5 text-sm font-medium text-red-700 dark:text-red-300">
+                    {fieldErrors.email}
+                  </p>
+                )}
                 {emailOtpSent && (
                   <button
                     type="button"
@@ -818,7 +908,8 @@ const Login = () => {
                       setEmailOtp('');
                       setEmailOtpExpirySecs(0);
                       setEmailOtpCooldown(0);
-                      setError('');
+                      setErrorInfo(null);
+                      setFieldErrors({});
                     }}
                     className="mt-1.5 min-h-[44px] text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline cursor-pointer"
                   >
@@ -843,7 +934,7 @@ const Login = () => {
                 <button
                   type="button"
                   onClick={handleRequestEmailOtp}
-                  disabled={isLoading || !email.trim()}
+                  disabled={isLoading}
                   className="w-full min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white py-3 rounded-xl font-bold transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                 >
                   {isLoading ? (
@@ -884,9 +975,17 @@ const Login = () => {
                         placeholder="000000"
                         className={`${inputBase} tracking-widest font-bold`}
                         value={emailOtp}
-                        onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        onChange={(e) => {
+                          setEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
+                          clearFieldAndBannerErrors('emailOtp');
+                        }}
                       />
                     </div>
+                    {fieldErrors.emailOtp && (
+                      <p className="mt-1.5 text-sm font-medium text-red-700 dark:text-red-300">
+                        {fieldErrors.emailOtp}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -919,7 +1018,7 @@ const Login = () => {
               )}
             </form>
           ) : (
-            <form onSubmit={handleEmailSubmit} className="space-y-4">
+            <form onSubmit={handleEmailSubmit} noValidate className="space-y-4">
               <div>
                 <label
                   htmlFor="login-email"
@@ -937,11 +1036,21 @@ const Login = () => {
                     required
                     autoComplete="email"
                     placeholder="Enter your email"
-                    className={inputBase}
+                    className={`${inputBase} ${fieldErrors.email ? 'border-red-400 dark:border-red-600 focus:ring-red-500' : ''}`}
+                    aria-invalid={Boolean(fieldErrors.email)}
+                    aria-describedby={fieldErrors.email ? 'login-email-error' : undefined}
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      clearFieldAndBannerErrors('email');
+                    }}
                   />
                 </div>
+                {fieldErrors.email && (
+                  <p id="login-email-error" className="mt-1.5 text-sm font-medium text-red-700 dark:text-red-300">
+                    {fieldErrors.email}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -961,9 +1070,14 @@ const Login = () => {
                     required
                     autoComplete="current-password"
                     placeholder="Enter your password"
-                    className={`${inputBase} pr-12`}
+                    className={`${inputBase} pr-12 ${fieldErrors.password ? 'border-red-400 dark:border-red-600 focus:ring-red-500' : ''}`}
+                    aria-invalid={Boolean(fieldErrors.password)}
+                    aria-describedby={fieldErrors.password ? 'login-password-error' : undefined}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      clearFieldAndBannerErrors('password');
+                    }}
                     onKeyDown={handleCapsLockEvent}
                     onKeyUp={handleCapsLockEvent}
                   />
@@ -977,6 +1091,11 @@ const Login = () => {
                     {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                   </button>
                 </div>
+                {fieldErrors.password && (
+                  <p id="login-password-error" className="mt-1.5 text-sm font-medium text-red-700 dark:text-red-300">
+                    {fieldErrors.password}
+                  </p>
+                )}
                 {capsLockOn && (
                   <p
                     className="mt-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400 flex items-center gap-1.5"

@@ -1,12 +1,14 @@
 import { useTranslation } from 'react-i18next';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import api from '../services/api';
-import { Lock, Eye, EyeOff, Loader2, ShieldCheck, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Lock, Eye, EyeOff, Loader2, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import SEO from '../seo/SEO.jsx';
 import AuthControlsHeader from '../components/auth/AuthControlsHeader';
+import AuthErrorAlert from '../components/auth/AuthErrorAlert';
 import PasswordPolicyChecklist from '../components/PasswordPolicyChecklist.jsx';
 import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
+import { parseAuthError } from '../utils/authErrors';
 
 const ResetPassword = () => {
   const { t } = useTranslation();
@@ -19,29 +21,30 @@ const ResetPassword = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [errorInfo, setErrorInfo] = useState(null);
   const [success, setSuccess] = useState(false);
+  const retryRef = useRef(null);
 
   useEffect(() => {
     if (!token) {
-      setError('Invalid or missing password reset link.');
+      setErrorInfo({ message: 'Invalid or missing password reset link.' });
     }
   }, [token]);
 
   const passwordEval = evaluatePasswordPolicy(password);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const submitNewPassword = async () => {
     if (isLoading) return;
     if (!passwordEval.valid) {
-      setError(passwordEval.errorMessage || 'Please choose a stronger password.');
+      setErrorInfo({ message: passwordEval.errorMessage || 'Please choose a stronger password.' });
       return;
     }
     if (password !== confirmPassword) {
-      setError('Passwords do not match.');
+      setErrorInfo({ message: t('auth_err_password_mismatch', 'Passwords do not match.') });
       return;
     }
-    setError('');
+    retryRef.current = submitNewPassword;
+    setErrorInfo(null);
     setIsLoading(true);
 
     try {
@@ -54,10 +57,15 @@ const ResetPassword = () => {
         navigate('/login', { replace: true });
       }, 2500);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to reset password. The link may be expired or already used.');
+      setErrorInfo(parseAuthError(err, t, { context: 'reset' }));
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await submitNewPassword();
   };
 
   if (!token) {
@@ -89,16 +97,10 @@ const ResetPassword = () => {
         subtitle={t('rec_reset_subtitle', 'Choose a strong unique password you have not used before.')}
       />
 
-      {error && (
-        <div
-          role="alert"
-          aria-live="assertive"
-          className="bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/80 text-red-800 dark:text-red-200 p-3.5 rounded-xl mb-5 text-sm font-medium flex items-start gap-2.5"
-        >
-          <AlertTriangle size={18} className="text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
-          <span>{error}</span>
-        </div>
-      )}
+      <AuthErrorAlert
+        errorInfo={errorInfo}
+        onRetry={errorInfo?.retryable ? () => retryRef.current?.() : null}
+      />
 
       {success ? (
         <div className="bg-emerald-50/80 dark:bg-[#071A14] border border-emerald-200 dark:border-emerald-800 text-[#103D32] dark:text-emerald-100 p-6 rounded-2xl text-center">
@@ -117,7 +119,7 @@ const ResetPassword = () => {
           </Link>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <div>
             <label
               htmlFor="reset-password"
@@ -137,7 +139,10 @@ const ResetPassword = () => {
                 placeholder="Enter new password"
                 className={inputBase}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (errorInfo) setErrorInfo(null);
+                }}
               />
               <button
                 type="button"
@@ -171,7 +176,10 @@ const ResetPassword = () => {
                 placeholder="Confirm new password"
                 className={inputBase}
                 value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
+                onChange={(e) => {
+                  setConfirmPassword(e.target.value);
+                  if (errorInfo) setErrorInfo(null);
+                }}
               />
             </div>
           </div>

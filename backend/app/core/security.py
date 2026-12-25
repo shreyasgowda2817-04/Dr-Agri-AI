@@ -269,3 +269,20 @@ def generate_backup_codes(count: int = 8) -> Tuple[List[str], List[str]]:
 
 def normalize_backup_code(code: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", str(code or "").strip().upper())
+
+
+def redact_sensitive_text(val: Any) -> str:
+    """Scrub secrets, passwords, OTPs, JWTs, API keys, and Mongo URIs before server logs/DB storage."""
+    s = str(val or "")
+    s = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED_GOOGLE_KEY]", s)
+    s = re.sub(r"rzp_(live|test)_[0-9A-Za-z]{8,}", "[REDACTED_RAZORPAY_KEY]", s)
+    s = re.sub(r"SG\.[0-9A-Za-z\-_\.]{16,}", "[REDACTED_SENDGRID_KEY]", s)
+    s = re.sub(r"mongodb(\+srv)?://[^\s\"']+", "[REDACTED_MONGO_URI]", s)
+    s = re.sub(r"(Bearer\s+)[A-Za-z0-9\._\-]{16,}", r"\1[REDACTED_TOKEN]", s, flags=re.IGNORECASE)
+    s = re.sub(r"\beyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.?[A-Za-z0-9\-_]*", "[REDACTED_JWT]", s)
+    s = re.sub(
+        r"(?i)(password|passwd|secret|otp|token|api_key)\s*[:=]\s*['\"]?[^\s,;'\"]+",
+        r"\1=[REDACTED]",
+        s,
+    )
+    return s

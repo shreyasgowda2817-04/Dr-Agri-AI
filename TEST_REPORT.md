@@ -154,3 +154,29 @@ Executed strictly **after final source & test edits**:
   - **Result**: **`✓ built in 588ms`**, `[SEO AUDIT PASSED] Verified 77 pre-rendered pages, sitemap.xml, robots.txt, JSON-LD & 404.html`, synced to `/dist`.
 - **Live Browser E2E Verification (`http://localhost:5173/crops`, `1440x900` & `390x844`)**:
   - Verified Before issues (`Gps Manager` jargon, blank map height, `z-index` occlusion, mobile `Invalid LatLng` crash caught & resolved) and confirmed After resolution: single `<h1>` (`My Farm`) hierarchy, responsive 2x2 mobile tabs (`0px` overflow), balanced non-truncated Finance KPIs, `role="dialog"` modal accessibility, loaded Esri `World_Imagery` (**Satellite**) / `World_Boundaries_and_Places` (**Hybrid**) / OpenStreetMap (**Map**) tiles preserved cleanly in Light & Dark modes, and `z-[1001]` overlays visibly rendered on top across both Desktop (`1440x900`) and Mobile (`390x844`). Note: on initial scroll `y=0` in `390x844`, the empty Plot List CTA `"Add Your First Plot"` extends partially behind the bottom nav/chat FAB until scrolled ~30px (`pb-24` clearance present).
+
+
+---
+
+## Cross-Device Auth Root-Cause, Structured Logging & Friendly Error UI Verification (25 December 2026)
+
+Executed strictly **after final source & test edits**:
+
+- **Live Production Render & MongoDB Atlas Diagnostics (Read-Only)**:
+  - Queried Atlas `error_logs` directly and verified recurring `2026-12-25T07:35:17Z` `POST /api/v1/auth/login` & `POST /api/v1/auth/guest-demo` `500 NotImplementedError: Database objects do not implement truth value testing or bool()` on the deployed `origin/main` (`8558837`) build.
+  - Audited all 14 Atlas `users` documents (`1` legacy anomaly: `6aa42e820e212c190ba09877` missing string `id`), verified live Render `/api/v1/auth/providers` (`200`), and observed live Render `POST /api/v1/auth/guest-demo` returning `HTTP 500` while unpushed `85cff13` + subsequent hardening awaited deployment.
+- **Backend Automated Suite (`cd backend && ./env/bin/python -m pytest -q`)**:
+  - **Result**: **160 passed, 0 failed** (`14.70s`, 4 dependency deprecation warnings).
+  - Covers `test_cross_device_sessions_db_outage_503_and_structured_request_id`, Motor strict `__bool__` enforcement, missing-`id`/corrupt-field legacy docs across `/auth/login`, `/auth/me`, `/auth/profile`, `/auth/forgot-password`, multi-device Android Chrome + iPhone Safari concurrent sessions, cookie-less `X-Refresh-Token` refresh, non-blocking email failures, DB outage `503` handling, `X-Request-Id` generation, and `redact_sensitive_text`.
+- **Real Local `mongod` + Motor Integration Verification (`verify_real_mongo_auth.py`)**:
+  - **Result**: **`REAL_MONGOD_CROSS_DEVICE_AUTH_VERIFIED`** against isolated real `mongod` + `AsyncIOMotorClient`: Guest Demo `200`, legacy missing-`id`/corrupt-field wrong password `401`, Android Chrome login `200`, iPhone Safari simultaneous login `200`, cookie-less Incognito `X-Refresh-Token` refresh `200`, security events timeline `200`, and simulated DB drop `503 Service Unavailable` with traceable `request_id`.
+- **Frontend Automated Suite (`cd frontend && npx vitest run --silent`)**:
+  - **Result**: **44 test files passed (44), 219 tests passed (219)**.
+  - Covers expanded `AuthSecurity.test.jsx` (`9/9`): field-level validation & clear-on-edit, 401 non-enumerating message preserving entered email, 500 technical-message scrubbing + `Reference ID` + `Try Again` retry, timeout handling, 429/503 EN/KN/HI localization preserving language state, `?session_expired=1` banner, and `navigator.onLine === false` offline detection.
+- **Lint & Production Build**:
+  - Targeted auth files (`oxlint` across 9 files): **0 warnings, 0 errors**.
+  - Full `npm run lint`: **0 errors** (41 pre-existing legacy warnings in unrelated files).
+  - `npm run build && rm -rf ../dist && cp -R dist ../dist`: **`✓ built in 626ms`**, `[SEO AUDIT PASSED]`.
+- **Not Executed Live Here**:
+  - **Live Render/Vercel Production Re-Test**: Requires pushing local commits (`85cff13`, `8b212e1`, and this commit) to `origin/main` so Render redeploys.
+  - **Live UI Browser Subagent Pass (`5xx`/UI screenshot)**: Built-in `browser` subagent failed with `RESOURCE_EXHAUSTED (429)` quota exhaustion; physical device testing across real Android/iPhone devices on Render/Vercel awaits push & deploy.

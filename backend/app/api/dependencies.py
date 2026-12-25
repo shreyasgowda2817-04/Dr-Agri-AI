@@ -2,6 +2,7 @@ from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordBearer
 import jwt
 from pydantic import ValidationError
+from pymongo.errors import PyMongoError
 from typing import Optional, List
 
 from app.core.config import settings
@@ -31,16 +32,41 @@ _ROLE_ALIASES = {
 }
 
 
-def _normalize_user_doc(user_dict: dict, fallback_id: str) -> UserResponse:
+def require_mongo_db(db):
+    """Fail fast with HTTP 503 if MongoDB is temporarily unavailable instead of raising a 500 TypeError."""
+    if db is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Our service is temporarily unavailable. Please try again later.",
+        )
+    return db
+
+
+def serialize_user_response(user_dict: dict, fallback_id: str) -> UserResponse:
+    """Safely normalize any legacy or modern Mongo user document into a valid UserResponse."""
     from datetime import datetime, timezone
     cleaned = dict(user_dict)
-    if not cleaned.get("id"):
-        cleaned["id"] = str(cleaned.get("_id", fallback_id))
+    resolved_id = str(cleaned.get("id") or cleaned.get("_id") or fallback_id)
+    cleaned["id"] = resolved_id
     if "_id" in cleaned:
         cleaned["_id"] = str(cleaned["_id"])
+
+    raw_name = str(cleaned.get("name") or "").strip()
+    if len(raw_name) < 2:
+        cleaned["name"] = "Dr Agri User"
+    elif len(raw_name) > 50:
+        cleaned["name"] = raw_name[:50]
+    else:
+        cleaned["name"] = raw_name
+
     role_val = cleaned.get("role")
     if isinstance(role_val, str):
         cleaned["role"] = _ROLE_ALIASES.get(role_val.strip().upper(), role_val)
+
+    for dict_key in ("farm_details", "notifications", "privacy_settings"):
+        if cleaned.get(dict_key) is not None and not isinstance(cleaned.get(dict_key), dict):
+            cleaned[dict_key] = None
+
     for key, default in (
         ("is_onboarded", False),
         ("scan_count", 0),
@@ -67,12 +93,23 @@ def _normalize_user_doc(user_dict: dict, fallback_id: str) -> UserResponse:
     return UserResponse.model_validate(cleaned)
 
 
+def _normalize_user_doc(user_dict: dict, fallback_id: str) -> UserResponse:
+    return serialize_user_response(user_dict, fallback_id)
+
+
 async def _resolve_user_from_token(token: str, db, *, raise_on_error: bool) -> Optional[UserResponse]:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
+    if db is None:
+        if raise_on_error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Our service is temporarily unavailable. Please try again later.",
+            )
+        return None
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[ALGORITHM])
         user_id: Optional[str] = payload.get("sub")
@@ -86,13 +123,21 @@ async def _resolve_user_from_token(token: str, db, *, raise_on_error: bool) -> O
             raise credentials_exception
         return None
 
-    user_dict = await db["users"].find_one({"id": user_id})
-    if user_dict is None:
-        try:
-            from bson import ObjectId
-            user_dict = await db["users"].find_one({"_id": ObjectId(user_id)})
-        except Exception:
-            pass
+    try:
+        user_dict = await db["users"].find_one({"id": user_id})
+        if user_dict is None:
+            try:
+                from bson import ObjectId
+                user_dict = await db["users"].find_one({"_id": ObjectId(user_id)})
+            except Exception:
+                pass
+    except PyMongoError:
+        if raise_on_error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Our service is temporarily unavailable. Please try again later.",
+            )
+        return None
 
     if user_dict is None:
         if raise_on_error:

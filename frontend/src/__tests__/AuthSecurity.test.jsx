@@ -427,4 +427,113 @@ describe('Enterprise Authentication & Security Flows', () => {
     });
     expect(onSessionRotated).toHaveBeenCalled();
   });
+
+  it('validates login fields cleanly, maps 401/offline/timeout/500 with Retry + Reference ID, and translates errors to KN/HI', async () => {
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/login']}>
+          <Login />
+        </MemoryRouter>
+      </Provider>
+    );
+
+    const emailInput = screen.getByPlaceholderText('Enter your email');
+    const passInput = screen.getByPlaceholderText('Enter your password');
+
+    // 1. Invalid email + empty password field errors clear as soon as user edits
+    fireEvent.change(emailInput, { target: { value: 'bad-email' } });
+    fireEvent.submit(emailInput.closest('form'));
+    expect(screen.getByText('Please enter a valid email address.')).toBeTruthy();
+    expect(screen.getByText('Please enter your password.')).toBeTruthy();
+    expect(mockApi.post).not.toHaveBeenCalled();
+
+    fireEvent.change(emailInput, { target: { value: 'farmer@example.com' } });
+    expect(screen.queryByText('Please enter a valid email address.')).toBeNull();
+    fireEvent.change(passInput, { target: { value: 'WrongPass@123' } });
+    expect(screen.queryByText('Please enter your password.')).toBeNull();
+
+    // 2. 401 maps to friendly non-enumerating message and preserves entered email
+    mockApi.post.mockRejectedValueOnce({
+      response: { status: 401, data: { detail: 'Incorrect email or password' } },
+    });
+    fireEvent.submit(emailInput.closest('form'));
+    await waitFor(() => {
+      expect(screen.getByText('Incorrect email or password. Please try again.')).toBeTruthy();
+    });
+    expect(emailInput.value).toBe('farmer@example.com');
+
+    // 3. 500 Internal server error never renders raw technical detail, shows friendly message + Reference ID + Try Again Retry button
+    mockApi.post
+      .mockRejectedValueOnce({
+        response: {
+          status: 500,
+          headers: { 'x-request-id': 'req-abc-12345' },
+          data: { detail: 'Internal server error. The incident has been logged.', request_id: 'req-abc-12345' },
+        },
+      })
+      .mockRejectedValueOnce({ code: 'ECONNABORTED', message: 'timeout of 60000ms exceeded' });
+
+    fireEvent.submit(emailInput.closest('form'));
+    await waitFor(() => {
+      expect(screen.getByText("We couldn't sign you in right now. Please try again in a moment.")).toBeTruthy();
+      expect(screen.getByText(/req-abc-12345/)).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Try Again/i })).toBeTruthy();
+    });
+    expect(screen.queryByText(/Internal server error/i)).toBeNull();
+
+    // Retry re-invokes login and handles timeout cleanly
+    fireEvent.click(screen.getByRole('button', { name: /Try Again/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Taking longer than expected. Please try again.')).toBeTruthy();
+    });
+
+    // 4. Language switch to Kannada + Hindi keeps error messages localized
+    fireEvent.click(screen.getByRole('button', { name: 'Kannada' }));
+    mockApi.post.mockRejectedValueOnce({
+      response: { status: 429, data: { detail: 'Rate limit' } },
+    });
+    fireEvent.submit(emailInput.closest('form'));
+    await waitFor(() => {
+      expect(screen.getByText(/ಹಲವು ಪ್ರಯತ್ನಗಳಾಗಿವೆ/)).toBeTruthy();
+    });
+    expect(screen.getByRole('button', { name: 'Kannada' }).getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hindi' }));
+    mockApi.post.mockRejectedValueOnce({
+      response: { status: 503, data: { detail: 'Service unavailable' } },
+    });
+    fireEvent.submit(emailInput.closest('form'));
+    await waitFor(() => {
+      expect(screen.getByText(/हमारी सेवा अस्थायी रूप से उपलब्ध नहीं है/)).toBeTruthy();
+    });
+  });
+
+  it('displays localized session expired message and offline detection alert', async () => {
+    render(
+      <Provider store={makeStore()}>
+        <MemoryRouter initialEntries={['/login?session_expired=1']}>
+          <Login />
+        </MemoryRouter>
+      </Provider>
+    );
+    expect(screen.getByText('Your session has expired. Please sign in again.')).toBeTruthy();
+
+    // Offline simulation
+    const origOnline = navigator.onLine;
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+    mockApi.post.mockRejectedValueOnce({ message: 'Network Error' });
+    try {
+      const emailInput = screen.getByPlaceholderText('Enter your email');
+      const passInput = screen.getByPlaceholderText('Enter your password');
+      fireEvent.change(emailInput, { target: { value: 'farmer@example.com' } });
+      fireEvent.change(passInput, { target: { value: 'StrongFarm@2026' } });
+      fireEvent.submit(emailInput.closest('form'));
+      await waitFor(() => {
+        expect(screen.getByText('You are offline. Please check your internet connection.')).toBeTruthy();
+      });
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: origOnline });
+    }
+  });
 });

@@ -5,6 +5,7 @@ from fastapi.staticfiles import StaticFiles
 import asyncio
 import logging
 import os
+import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,13 @@ from app.core.rate_limit import limiter
 
 from app.core.config import settings
 from app.core.database import connect_to_databases, close_database_connections, db_instance
+from app.core.security import redact_sensitive_text
+
+if not logging.getLogger().handlers:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    )
 
 logger = logging.getLogger("dr_agri_ai")
 from app.api.routes import auth, predict, reports, finance, chat, agronomy, marketplace, schemes, payments, admin, farms, invoices, shipping, consultations, delivery, delivery_admin, addresses, organizations, b2b, calendar, drones, mlops, commodity, search, inventory, cms, support, notifications, weather, subscriptions, ads, seller
@@ -141,18 +149,33 @@ app.add_middleware(SlowAPIMiddleware)
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     started = time.perf_counter()
+    raw_req_id = (request.headers.get("X-Request-Id") or "").strip()
+    if raw_req_id and re.match(r"^[A-Za-z0-9\-_]{6,64}$", raw_req_id):
+        request_id = raw_req_id
+    else:
+        request_id = str(uuid.uuid4())
+    request.state.request_id = request_id
+
     try:
         response = await call_next(request)
     except Exception as exc:
-        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        safe_err = redact_sensitive_text(f"{type(exc).__name__}: {str(exc)[:300]}")
+        logger.exception(
+            "UNHANDLED_ERROR request_id=%s method=%s path=%s status=500 error=%s",
+            request_id,
+            request.method,
+            request.url.path,
+            safe_err,
+        )
         try:
             if db_instance.db is not None:
                 await db_instance.db["error_logs"].insert_one({
-                    "id": str(uuid.uuid4()),
+                    "id": request_id,
+                    "request_id": request_id,
                     "method": request.method,
                     "path": request.url.path,
                     "status_code": 500,
-                    "error": f"{type(exc).__name__}: {str(exc)[:300]}",
+                    "error": safe_err,
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 })
                 day_key = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -170,15 +193,28 @@ async def add_security_headers(request: Request, call_next):
             pass
         return JSONResponse(
             status_code=500,
-            content={"detail": "Internal server error. The incident has been logged."},
+            headers={"X-Request-Id": request_id},
+            content={
+                "detail": "We couldn't complete your request right now. Please try again in a moment.",
+                "request_id": request_id,
+            },
         )
 
     duration_ms = round((time.perf_counter() - started) * 1000, 1)
     if response.status_code >= 500:
+        logger.error(
+            "HTTP_SERVER_ERROR request_id=%s method=%s path=%s status=%s duration_ms=%s",
+            request_id,
+            request.method,
+            request.url.path,
+            response.status_code,
+            duration_ms,
+        )
         try:
             if db_instance.db is not None:
                 await db_instance.db["error_logs"].insert_one({
-                    "id": str(uuid.uuid4()),
+                    "id": request_id,
+                    "request_id": request_id,
                     "method": request.method,
                     "path": request.url.path,
                     "status_code": response.status_code,
@@ -191,14 +227,15 @@ async def add_security_headers(request: Request, call_next):
                     category="system",
                     title_key="system.error.title",
                     body_key="system.error.body",
-                    params={"status": 500, "method": request.method, "path": request.url.path},
+                    params={"status": response.status_code, "method": request.method, "path": request.url.path},
                     priority="critical",
                     action_url="/admin/error-logs",
-                    dedup_key=f"sys_500:{request.method}:{request.url.path}:{day_key}",
+                    dedup_key=f"sys_{response.status_code}:{request.method}:{request.url.path}:{day_key}",
                 )
         except Exception:
             pass
 
+    response.headers["X-Request-Id"] = request_id
     response.headers["X-Process-Time-Ms"] = str(duration_ms)
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     response.headers["X-Frame-Options"] = "DENY"
@@ -212,14 +249,20 @@ app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 from starlette.middleware.sessions import SessionMiddleware
 
-# Set up CORS
+# Set up CORS (explicit configured origins + Vercel preview & localhost regex)
+_explicit_cors_origins = [
+    o.strip().rstrip("/")
+    for o in f"{settings.FRONTEND_URL},{settings.ALLOWED_FRONTEND_ORIGINS}".split(",")
+    if o and o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"https?://localhost:.*|https?://127\.0\.0\.1:.*|https://.*\.vercel\.app", 
+    allow_origins=list(dict.fromkeys(_explicit_cors_origins)),
+    allow_origin_regex=r"https?://localhost:.*|https?://127\.0\.0\.1:.*|https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["set-cookie", "X-Refresh-Token"],
+    expose_headers=["set-cookie", "X-Refresh-Token", "X-Request-Id"],
 )
 
 # Authlib requires session middleware
