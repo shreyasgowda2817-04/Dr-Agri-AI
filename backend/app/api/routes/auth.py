@@ -2098,15 +2098,34 @@ async def change_password(
     }
 
 
+def _is_usable_frontend_url(url: str) -> bool:
+    if not url or not (url.startswith("https://") or url.startswith("http://")):
+        return False
+    low = url.lower()
+    if any(tok in low for tok in ("your_frontend_url", "your-", "placeholder", "replace-with")):
+        return False
+    return True
+
+
 def _resolve_reset_frontend_url(request: Request) -> str:
-    configured = (getattr(settings, "FRONTEND_URL", "") or "http://localhost:5173").strip().rstrip("/")
+    configured = (os.getenv("FRONTEND_URL") or getattr(settings, "FRONTEND_URL", "") or "").strip().rstrip("/")
     req_origin = (request.headers.get("origin") or "").strip().rstrip("/")
     if req_origin:
         allowed = [o.strip().rstrip("/") for o in (settings.ALLOWED_FRONTEND_ORIGINS or "").split(",") if o.strip()]
-        if req_origin in allowed or req_origin == "https://dragri-ai.vercel.app":
-            if "localhost" in configured or "127.0.0.1" in configured or req_origin == configured:
+        is_vercel_origin = req_origin.startswith("https://") and req_origin.endswith(".vercel.app")
+        if req_origin in allowed or req_origin == "https://dragri-ai.vercel.app" or is_vercel_origin:
+            if (
+                not _is_usable_frontend_url(configured)
+                or "localhost" in configured.lower()
+                or "127.0.0.1" in configured.lower()
+                or req_origin == configured
+            ):
                 return req_origin
-    if settings.ENVIRONMENT.lower() == "production" and ("localhost" in configured or "127.0.0.1" in configured):
+    if not _is_usable_frontend_url(configured):
+        return "https://dragri-ai.vercel.app"
+    if settings.ENVIRONMENT.lower() == "production" and (
+        "localhost" in configured.lower() or "127.0.0.1" in configured.lower()
+    ):
         return "https://dragri-ai.vercel.app"
     return configured
 

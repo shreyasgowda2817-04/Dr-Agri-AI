@@ -443,3 +443,48 @@ def test_resend_sandbox_flags_warning_sanitizes_403_and_prioritizes_brevo(monkey
     bad_brevo_status = email_svc.get_email_service_status()
     assert bad_brevo_status["providers"]["brevo"]["configured"] is False
     assert any("xsmtpsib-" in issue for issue in bad_brevo_status["config_issues"])
+
+
+def test_forgot_password_rejects_placeholder_frontend_url(monkeypatch):
+    limiter.reset()
+    db = _MemDB()
+    db._cols["users"] = _MemCol(
+        [
+            {
+                "id": "u-reset-1",
+                "_id": "u-reset-1",
+                "name": "Shreyas",
+                "email": "resettest@dragri.in",
+                "role": "ADMIN",
+                "password_hash": "hash",
+                "created_at": datetime.now(timezone.utc),
+            }
+        ]
+    )
+    app.dependency_overrides[get_mongo_db] = lambda: db
+    client = TestClient(app)
+    orig_front = settings.FRONTEND_URL
+    orig_env = settings.ENVIRONMENT
+    try:
+        settings.FRONTEND_URL = "YOUR_FRONTEND_URL"
+        settings.ENVIRONMENT = "production"
+        sent_links = []
+
+        async def _fake_reset(to_email, reset_link, request_id=None):
+            sent_links.append((to_email, reset_link))
+            return {"sent": True, "provider": "resend"}
+
+        with patch("app.api.routes.auth.send_reset_password_email", new=_fake_reset):
+            res = client.post(
+                "/api/v1/auth/forgot-password",
+                json={"email": "resettest@dragri.in"},
+                headers={"Origin": "https://dragri-ai.vercel.app"},
+            )
+        assert res.status_code == 200
+        assert len(sent_links) == 1
+        assert sent_links[0][1].startswith("https://dragri-ai.vercel.app/reset-password?token=")
+        assert "YOUR_FRONTEND_URL" not in sent_links[0][1]
+    finally:
+        settings.FRONTEND_URL = orig_front
+        settings.ENVIRONMENT = orig_env
+        app.dependency_overrides.clear()

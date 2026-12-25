@@ -82,10 +82,15 @@ async def login_google(request: Request):
 
 @router.get("/google/callback")
 async def auth_google_callback(request: Request, db=Depends(get_mongo_db)):
+    raw_front = (os.getenv("FRONTEND_URL") or getattr(settings, "FRONTEND_URL", "") or "").strip().rstrip("/")
+    is_valid_front = (
+        (raw_front.startswith("https://") or raw_front.startswith("http://"))
+        and not any(tok in raw_front.lower() for tok in ("your_frontend_url", "your-", "placeholder", "replace-with"))
+    )
     default_front = (
         f"https://{os.environ['VERCEL_URL']}"
         if os.environ.get("VERCEL_URL")
-        else getattr(settings, "FRONTEND_URL", "http://localhost:5173")
+        else (raw_front if is_valid_front else "https://dragri-ai.vercel.app")
     )
     session_origin = request.session.get("oauth_frontend_url")
     frontend_url = session_origin if _is_allowed_origin(session_origin or "") else default_front
