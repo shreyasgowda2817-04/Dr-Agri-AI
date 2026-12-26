@@ -46,12 +46,29 @@ _GENERAL_QUESTION = re.compile(
 )
 
 
+def public_prompt(message):
+    """Remove only a known, sentence-start polite wrapper from the current question.
+
+    Never expand an elliptical question using history or remove personal terms.
+    The complete remainder must still pass the same conservative privacy gate.
+    """
+    q = message.strip()
+    polite = re.match(r"(?i)^(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?(explain|describe|define|compare)\s+", q)
+    if polite:
+        return polite.group(1).lower() + " " + q[polite.end():]
+    tell = re.match(r"(?i)^(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?tell\s+me\s+about\s+", q)
+    if tell:
+        return "explain " + q[tell.end():]
+    return message
+
+
 def question_reason(message, consent, photo=False):
     if not consent:
         return "not_requested"
-    if photo or runtime.PRIVATE.search(message) or _CONTEXTUAL.search(message):
+    prompt = public_prompt(message)
+    if photo or runtime.PRIVATE.search(message) or _CONTEXTUAL.search(prompt):
         return "private_local"
-    if not runtime.cloud_question_allowed(message, consent) or not _GENERAL_QUESTION.search(message):
+    if len(message) > 600 or not runtime.cloud_question_allowed(prompt, consent) or not _GENERAL_QUESTION.search(prompt):
         return "general_only"
     return None
 

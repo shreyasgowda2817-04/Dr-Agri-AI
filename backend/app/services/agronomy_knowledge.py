@@ -5,6 +5,8 @@ Provides intelligent, multi-turn, multi-lingual agronomy consultation when exter
 """
 
 import re
+import unicodedata
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 
 CROP_DATABASE = {
@@ -505,44 +507,50 @@ GENERAL_TOPICS = {
 }
 
 
+def _normalized(text):
+    return " ".join(unicodedata.normalize("NFKC", str(text or "")).casefold().split())
+
+
+def _contains(text, words):
+    # ASCII word boundaries prevent rice/price, maize/maize-like typos, etc.
+    # Indic scripts use combining marks; do not split their grapheme sequences.
+    return any(re.search(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", text)
+               if w.isascii() else w in text for w in words)
+
+
+def detect_crops_in_text(text):
+    q = _normalized(text)
+    return [key for key, data in CROP_DATABASE.items()
+            if _contains(q, (key, *data.get("synonyms", [])))]
+
+
 def detect_crop_in_text(text: str) -> Optional[str]:
-    """Detects if any crop or synonym is present in text."""
-    if not text:
-        return None
-    t_low = text.lower()
-    for crop_key, crop_info in CROP_DATABASE.items():
-        # Check direct key
-        if crop_key in t_low:
-            return crop_key
-        # Check synonyms
-        for syn in crop_info.get("synonyms", []):
-            if syn.lower() in t_low:
-                return crop_key
-    return None
+    """Return a crop only when exactly one known crop is mentioned."""
+    crops = detect_crops_in_text(text)
+    return crops[0] if len(crops) == 1 else None
 
 
 def detect_stage_in_text(text: str) -> Optional[str]:
     """Detects growth stage from text."""
     if not text:
         return None
-    t_low = text.lower()
+    t_low = _normalized(text)
     
     stage_keywords = {
-        "flowering": ["flower", "flowering", "bloom", "blooming", "blossom", "फूल", "ಹೂವು", "ಹೂ", "పూత", "பூ"],
-        "fruiting": ["fruiting", "fruit", "pod", "grain", "boll", "milking", "dough", "फल", "ಕಾಯಿ", "ಕಾಳು", "కాయ", "காய்"],
-        "vegetative": ["vegetative", "growing", "branching", "canopy", "knee high", "tillering", "sqaure", "बढ़वार", "ಬೆಳವಣಿಗೆ", "ఎదుగుదల", "வளர்ச்சி"],
-        "seedling": ["seedling", "nursery", "sowing", "transplanting", "germination", "cri", "ससी", "ಸಸಿ", "ನಾಟಿ", "மொட்டு", "నారు"]
+        "flowering": ["flowering", "bloom", "blooming", "flower stage", "फूल", "ಹೂವಾಡುವ", "ಹೂವು", "పూత", "பூக்கும்"],
+        "fruiting": ["fruiting", "fruit set", "grain filling", "pod filling", "tuber bulking", "फल बनने", "फल आने", "ಕಾಯಿ ಕಟ್ಟುವ", "ಕಾಳು ತುಂಬುವ", "కాయ దశ", "காய் பிடிக்கும்"],
+        "vegetative": ["vegetative", "vegetative growth", "branching", "tillering", "knee high", "बढ़वार", "ಬೆಳವಣಿಗೆ", "ఎదుగుదల", "வளர்ச்சி"],
+        "seedling": ["seedling", "seedlings", "nursery", "sowing", "transplanting", "germination", "पौध", "ಸಸಿ", "ನಾಟಿ", "நாற்று", "నారు"]
     }
 
-    for stage_key, keywords in stage_keywords.items():
-        for kw in keywords:
-            if kw in t_low:
-                return stage_key
-    return None
+    stages = [key for key, keywords in stage_keywords.items() if _contains(t_low, keywords)]
+    return stages[0] if len(stages) == 1 else None
 
 
 def _normalize_lang_code(language: Optional[str], query: str = "") -> str:
     raw = str(language or "").strip().lower()
+    if raw.startswith("en") or "english" in raw:
+        return "en"
     if raw.startswith("kn") or "kannada" in raw:
         return "kn"
     if raw.startswith("hi") or "hindi" in raw:
@@ -626,198 +634,318 @@ def get_localized_general_topic(topic_key: str, lang_code: str) -> str:
     return GENERAL_TOPICS[topic_key]["advice"]
 
 
+# Read-only conversational slots are derived from recent USER messages, not claims
+# in assistant replies, persisted records, or an external model.
+_TOPICS = {
+    "disease": ("disease", "fungus", "fungal", "infection", "pest", "insect", "dying", "yellow", "yellowing", "spots", "spot", "rot", "curl", "curling", "blight", "wilt", "wilting", "blast", "rust", "armyworm", "bollworm", "borer", "thrips", "anthracnose", "कीट", "रोग", "बीमारी", "पीली", "धब्बे", "रोगलक्षण", "ರೋಗ", "ಕೀಟ", "ಹಳದಿ", "ಕಲೆ", "ಸುರುಳಿ", "తెగులు", "நோய்"),
+    "fertilizer": ("fertilizer", "fertilizers", "fertiliser", "fertilisers", "nutrition", "npk", "urea", "dap", "potash", "nutrient", "nutrients", "dosage", "dose", "खाद", "उर्वरक", "ಗೊಬ್ಬರ", "ಎರವು", "ఎరువు", "உரம்"),
+    "irrigation": ("irrigation", "watering", "water", "drip", "soil moisture", "सिंचाई", "पानी", "ನೀರು", "ನೀರಾವರಿ", "నీరు", "நீர்"),
+    "pesticide": ("spray", "pesticide", "fungicide", "insecticide", "chemical", "कीटनाशक", "छिड़काव", "ಸಿಂಪಡಣೆ", "ಕೀಟನಾಶಕ"),
+    "weather": ("weather", "forecast", "rain", "wind", "temperature", "मौसम", "बारिश", "ಹವಾಮಾನ", "ಮಳೆ"),
+}
+_REFERENCES = ("it", "its", "this crop", "that crop", "what about", "and what", "ಅದರ", "ಇದರ", "ಈ ಬೆಳೆ", "इसका", "उसका", "इस फसल")
+_MORE = ("tell me more", "explain more", "more details", "expand", "elaborate", "ವಿವರವಾಗಿ ತಿಳಿಸಿ", "ಇನ್ನಷ್ಟು ತಿಳಿಸಿ", "विस्तार से बताएं", "और बताएं")
+_OTHER_DOMAIN = ("market price", "market watch", "price alerts", "farm briefing", "farm report", "dashboard", "login", "password", "finance", "expenses", "order", "marketplace", "app support", "notifications", "बाजार भाव", "मंडी भाव", "ಮಾರುಕಟ್ಟೆ ಬೆಲೆ")
+_SPRAY_WEATHER = ("spray today", "spray now", "spray tomorrow", "can i spray", "should i spray", "safe to spray", "weather spray", "wind spray", "rain spray", "ಸಿಂಪಡಿಸಬಹುದೇ", "छिड़काव सुरक्षित", "छिड़काव कर")
+_TOMORROW = ("tomorrow", "ನಾಳೆ", "कल", "రేపు", "நாளை")
+_SUITABILITY = ("suitable", "best crop", "why best", "best to grow", "advantages of", "ಏಕೆ ಉತ್ತಮ", "क्यों सबसे अच्छा")
+_LEAF_LOCATION = {
+    "older": ("older leaves", "old leaves", "lower leaves", "ಹಳೆಯ ಎಲೆಗಳು", "पुरानी पत्तियाँ", "पुरानी पत्तियां"),
+    "new": ("new leaves", "younger leaves", "upper leaves", "ಹೊಸ ಎಲೆಗಳು", "नई पत्तियाँ", "नई पत्तियां"),
+    "both": ("both", "both leaves", "both types of leaves", "ಎರಡೂ", "दोनों"),
+}
+_STAGE_OPTIONS = {
+    "en": ("Seedling", "Vegetative stage", "Flowering", "Fruiting"),
+    "kn": ("ಸಸಿ ಹಂತ", "ಸಸ್ಯ ಬೆಳವಣಿಗೆ", "ಹೂವಾಡುವ ಹಂತ", "ಕಾಯಿ ಕಟ್ಟುವ ಹಂತ"),
+    "hi": ("पौध अवस्था", "वानस्पतिक बढ़वार", "फूल आने की अवस्था", "फल बनने की अवस्था"),
+    "te": ("నారు దశ", "ఎదుగుదల", "పూత దశ", "కాయ దశ"),
+    "ta": ("நாற்று", "வளர்ச்சி நிலை", "பூக்கும் நிலை", "காய் பிடிக்கும் நிலை"),
+}
+_DISEASE_TERMS = {
+    "blight": ("blight", "alternaria", "phytophthora"),
+    "curl": ("leaf curl virus", "tolcv"),
+    "wilt": ("fusarium wilt", "bacterial wilt"),
+    "anthracnose": ("anthracnose", "dieback"),
+    "blast": ("blast", "magnaporthe"),
+    "borer": ("stem borer",),
+    "rust": ("rust",),
+    "armyworm": ("armyworm",),
+    "bollworm": ("bollworm",),
+    "thrips": ("thrips", "purple blotch"),
+}
+
+
+def _say(lang, en, kn, hi, te=None, ta=None):
+    return {"kn": kn, "hi": hi, "te": te or en, "ta": ta or en}.get(lang, en)
+
+
+def chat_language(requested, query, history=()):
+    """Honor an explicit language; infer from the current script in Auto mode."""
+    supported = {"en": "en-US", "kn": "kn-IN", "hi": "hi-IN", "te": "te-IN", "ta": "ta-IN"}
+    raw = str(requested or "auto").lower()
+    if raw[:2] in supported and raw != "auto":
+        return supported[raw[:2]]
+    # A bare English crop name can be a reply to a Kannada/Hindi prompt.
+    def script(text):
+        for low, high, code in ((0x0C80, 0x0CFF, "kn"), (0x0900, 0x097F, "hi"),
+                                (0x0C00, 0x0C7F, "te"), (0x0B80, 0x0BFF, "ta")):
+            if any(low <= ord(ch) <= high for ch in text):
+                return supported[code]
+        return None
+    chosen = script(str(query or ""))
+    if chosen:
+        return chosen
+    if len(_normalized(query).split()) <= 2:
+        for prior in _recent_user_texts(history):
+            if chosen := script(prior):
+                return chosen
+    return "en-US"
+
+
+def _recent_user_texts(history):
+    result = []
+    for item in reversed((history or [])[-8:]):
+        role = item.get("role", "") if isinstance(item, dict) else getattr(item, "role", "")
+        text = item.get("content", item.get("text", "")) if isinstance(item, dict) else getattr(item, "content", "")
+        if isinstance(role, str) and role.lower() in ("user", "human") and isinstance(text, str):
+            result.append(_normalized(text[:1000]))
+        if len(result) == 3:
+            break
+    return result
+
+
+def _topic(q):
+    return next((key for key, words in _TOPICS.items() if _contains(q, words)), None)
+
+
+def dialogue_slots(query, history=()):
+    q = _normalized(query).strip(" ?!.।")
+    crops = detect_crops_in_text(q)
+    stage = detect_stage_in_text(q)
+    topic = _topic(q)
+    leaf_location = next((kind for kind, words in _LEAF_LOCATION.items() if q in words), None)
+    reference = _contains(q, _REFERENCES + _MORE) or bool(leaf_location) or q in {"no soil test", "no test yet", "not tested"}
+    bare_crop = bool(crops and len(q.split()) <= 3 and not topic)
+    bare_stage = bool(stage and len(q.split()) <= 5 and not topic)
+    follow = reference or bare_crop or bare_stage or (not crops and bool(topic) and len(q.split()) <= 8)
+    past_crop, past_stage, past_topic, past_location = [], None, None, None
+    if follow and not _contains(q, _OTHER_DOMAIN):
+        for earlier in _recent_user_texts(history):
+            if _contains(earlier, _OTHER_DOMAIN):
+                break
+            earlier_crops = detect_crops_in_text(earlier)
+            earlier_stage = detect_stage_in_text(earlier)
+            earlier_topic = _topic(earlier)
+            earlier_location = next((kind for kind, words in _LEAF_LOCATION.items() if earlier in words), None)
+            if not (earlier_crops or earlier_stage or earlier_topic or earlier_location or _contains(earlier, _REFERENCES + _MORE)):
+                break
+            # A new explicit crop starts a new context. Never reuse a different crop's stage.
+            if earlier_crops and ((crops and set(earlier_crops) != set(crops))
+                                  or (past_crop and set(earlier_crops) != set(past_crop))):
+                if not past_crop:
+                    past_stage, past_topic, past_location = None, None, None
+                break
+            if not past_crop and earlier_crops:
+                past_crop = earlier_crops
+            if past_stage is None and earlier_stage:
+                past_stage = earlier_stage
+            if past_topic is None and earlier_topic:
+                past_topic = earlier_topic
+            if past_location is None and earlier_location:
+                past_location = earlier_location
+    resolved = crops or past_crop
+    return {"crops": resolved, "stage": stage or (past_stage if len(resolved) == 1 else None),
+            "topic": topic or past_topic, "current_topic": topic, "reference": reference,
+            "leaf_location": leaf_location or past_location,
+            "tomorrow": _contains(q, _TOMORROW), "more": _contains(q, _MORE),
+            "spray_weather": _contains(q, _SPRAY_WEATHER), "q": q}
+
+
+def needs_saved_crop(query, history=()):
+    s = dialogue_slots(query, history)
+    # Access farm records only for a personal question with no explicit crop.
+    return not s["crops"] and s["topic"] == "fertilizer" and _contains(
+        s["q"], ("my", "our", "ನನ್ನ", "ನಮ್ಮ", "मेरी", "मेरे", "मेरा"))
+
+
+def dialogue_suggestions(query, language, history=()):
+    lang = _normalize_lang_code(language, query)
+    slots = dialogue_slots(query, history)
+    if slots["topic"] == "fertilizer" and not slots["crops"]:
+        return list(_say(lang, ("Tomato", "Rice", "Chilli"), ("ಟೊಮೆಟೊ", "ಭತ್ತ", "ಮೆಣಸಿನಕಾಯಿ"),
+                         ("टमाटर", "धान", "मिर्च"), ("టమోటా", "వరి", "మిరప"), ("தக்காளி", "நெல்", "மிளகாய்")))
+    if slots["topic"] == "fertilizer" and not slots["stage"] and len(slots["crops"]) == 1:
+        return list(_STAGE_OPTIONS.get(lang, _STAGE_OPTIONS["en"]))
+    if slots["topic"] == "disease" and len(slots["crops"]) == 1 and not slots["leaf_location"]:
+        return list(_say(lang, ("Older leaves", "New leaves", "Both leaves"), ("ಹಳೆಯ ಎಲೆಗಳು", "ಹೊಸ ಎಲೆಗಳು", "ಎರಡೂ"),
+                         ("पुरानी पत्तियाँ", "नई पत्तियाँ", "दोनों")))
+    # Explicit, self-contained next questions; never suggest a dosage or invent symptoms.
+    return list(_say(lang, ("How do I check soil moisture?", "How can I scan my crop?", "How can I talk to an expert?"),
+                     ("ಮಣ್ಣಿನ ತೇವಾಂಶ ಪರಿಶೀಲಿಸುವುದು ಹೇಗೆ?", "ಬೆಳೆ ಸ್ಕ್ಯಾನ್ ಮಾಡುವುದು ಹೇಗೆ?", "ತಜ್ಞರನ್ನು ಸಂಪರ್ಕಿಸುವುದು ಹೇಗೆ?"),
+                     ("मिट्टी की नमी कैसे जांचें?", "फसल स्कैन कैसे करें?", "विशेषज्ञ से कैसे बात करें?"),
+                     ("నేల తేమను ఎలా పరీక్షించాలి?", "పంటను ఎలా స్కాన్ చేయాలి?"),
+                     ("மண் ஈரத்தை எப்படி சரிபார்ப்பது?", "பயிரை எப்படி ஸ்கேன் செய்வது?")))
+
+
+def _ask_crop(lang, symptom=False):
+    if symptom:
+        return _say(lang, "Which crop has the problem? Tell me the crop name first, and then we can narrow down the symptoms.",
+                    "ಯಾವ ಬೆಳೆಗೆ ಸಮಸ್ಯೆ ಇದೆ? ಮೊದಲು ಬೆಳೆಯ ಹೆಸರನ್ನು ತಿಳಿಸಿ; ನಂತರ ಲಕ್ಷಣಗಳನ್ನು ಪರಿಶೀಲಿಸೋಣ.",
+                    "किस फसल में समस्या है? पहले फसल का नाम बताइए, फिर लक्षण समझेंगे।",
+                    "ఏ పంటకు సమస్య ఉంది? ముందు పంట పేరు చెప్పండి.", "எந்த பயிரில் பிரச்சினை? முதலில் பயிரின் பெயரைச் சொல்லுங்கள்.")
+    return _say(lang, "Which crop are you growing? I’ll ask about its growth stage next so the guidance is relevant.",
+                "ನೀವು ಯಾವ ಬೆಳೆ ಬೆಳೆಯುತ್ತಿದ್ದೀರಿ? ನಂತರ ಬೆಳವಣಿಗೆಯ ಹಂತದ ಬಗ್ಗೆ ಕೇಳುತ್ತೇನೆ.",
+                "आप कौन-सी फसल उगा रहे हैं? फिर उसकी विकास अवस्था पूछूँगा।",
+                "మీరు ఏ పంట సాగు చేస్తున్నారు?", "நீங்கள் எந்த பயிரை வளர்க்கிறீர்கள்?")
+
+
+def _ask_stage(crop, lang):
+    choices = " / ".join(_STAGE_OPTIONS.get(lang, _STAGE_OPTIONS["en"]))
+    return _say(lang, f"What stage is your **{crop}** crop in? {choices}?",
+                f"ನಿಮ್ಮ **{crop}** ಬೆಳೆ ಯಾವ ಹಂತದಲ್ಲಿದೆ? {choices}?",
+                f"आपकी **{crop}** फसल किस अवस्था में है? {choices}?",
+                f"మీ **{crop}** పంట ఏ దశలో ఉంది? {choices}?", f"உங்கள் **{crop}** பயிர் எந்த நிலையில் உள்ளது? {choices}?")
+
+
+def _symptom_clarification(crop, lang):
+    return _say(lang, f"For **{crop}**, these symptoms alone are not enough to identify a disease. Are older leaves, new leaves, or both affected? Please use Crop Scan or consult an expert for confirmation.",
+                f"**{crop}** ಬೆಳೆಯಲ್ಲಿ ಈ ಲಕ್ಷಣಗಳಿಂದ ಮಾತ್ರ ರೋಗವನ್ನು ಖಚಿತಪಡಿಸಲಾಗುವುದಿಲ್ಲ. ಹಳೆಯ ಎಲೆಗಳಿಗೋ ಹೊಸ ಎಲೆಗಳಿಗೋ ಎರಡಕ್ಕೂ ಸಮಸ್ಯೆಯಿದೆಯೇ? ಬೆಳೆ ಸ್ಕ್ಯಾನ್ ಅಥವಾ ತಜ್ಞರ ಸಲಹೆ ಪಡೆಯಿರಿ.",
+                f"**{crop}** में सिर्फ इन लक्षणों से रोग तय नहीं हो सकता। पुरानी पत्तियाँ, नई पत्तियाँ या दोनों प्रभावित हैं? फसल स्कैन या विशेषज्ञ से पुष्टि करें।",
+                f"**{crop}** లో ఈ లక్షణాలు మాత్రమే వ్యాధిని నిర్ధారించవు. పాత ఆకులా కొత్త ఆకులా ప్రభావితమయ్యాయి?",
+                f"**{crop}** பயிரில் இந்த அறிகுறிகள் மட்டும் நோயை உறுதி செய்யாது. பழைய இலைகளா புதிய இலைகளா பாதிக்கப்பட்டுள்ளன?")
+
+
+def _weather_caution(lang, weather_info, tomorrow):
+    if weather_info:
+        try:
+            fetched = datetime.fromisoformat(weather_info["fetched_at"])
+            fresh = fetched.tzinfo is not None and -60 <= (datetime.now(timezone.utc) - fetched).total_seconds() <= 1800
+            if not fresh or weather_info.get("source") not in {"OpenWeatherMap", "Open-Meteo"}:
+                weather_info = None
+        except (TypeError, ValueError, KeyError):
+            weather_info = None
+    if tomorrow or not weather_info:
+        return _say(lang, "I can’t verify the requested spray conditions from current data. Check the dated forecast, product label and local conditions before deciding to spray. I cannot confirm a safe spray window.",
+                    "ಕೇಳಿದ ಸಿಂಪಡಣೆ ಪರಿಸ್ಥಿತಿಯನ್ನು ಈಗಿನ ಮಾಹಿತಿಯಿಂದ ಖಚಿತಪಡಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ. ಹವಾಮಾನ ಮುನ್ಸೂಚನೆ, ಲೇಬಲ್ ಮತ್ತು ಸ್ಥಳೀಯ ಪರಿಸ್ಥಿತಿ ಪರಿಶೀಲಿಸಿ.",
+                    "उपलब्ध जानकारी से छिड़काव की स्थिति की पुष्टि नहीं हो सकती। तारीख वाला पूर्वानुमान, उत्पाद लेबल और स्थानीय स्थिति जांचें।",
+                    "అందుబాటులోని సమాచారంతో పిచికారీ భద్రతను నిర్ధారించలేను.", "கிடைத்த தகவலால் தெளிப்பு பாதுகாப்பை உறுதி செய்ய முடியாது.")
+    observed = ", ".join(f"{label}: {weather_info[key]}{unit}" for key, label, unit in
+                         (("temperature", "Temperature", "°C"), ("wind_speed", "Wind", " m/s"),
+                          ("rain_probability", "Rain probability", "%")) if weather_info.get(key) is not None)
+    if not observed:
+        return _weather_caution(lang, None, False)
+    evidence = f"{weather_info['source']}, {weather_info['fetched_at']} — {observed}"
+    return _say(lang, f"Recent weather ({evidence}). These are not a guarantee that spraying is safe. Check the product label, local wind and rain forecast before deciding.",
+                f"ಇತ್ತೀಚಿನ ಹವಾಮಾನ ({evidence}). ಇವು ಸಿಂಪಡಣೆ ಸುರಕ್ಷಿತ ಎನ್ನುವುದಕ್ಕೆ ಖಾತರಿಯಲ್ಲ. ಲೇಬಲ್ ಮತ್ತು ಸ್ಥಳೀಯ ಹವಾಮಾನ ಪರಿಶೀಲಿಸಿ.",
+                f"हाल का मौसम ({evidence})। इससे छिड़काव सुरक्षित होने की गारंटी नहीं मिलती। लेबल और स्थानीय मौसम जांचें।")
+
+
 def build_agronomy_expert_response(
-    query: str,
-    language: str = "en-US",
-    user_context: str = "",
-    weather_info: Optional[Dict[str, Any]] = None,
-    history: Optional[List[Any]] = None
+    query: str, language: str = "en-US", user_context: str = "",
+    weather_info: Optional[Dict[str, Any]] = None, history: Optional[List[Any]] = None
 ) -> str:
-    """
-    ChatGPT-like multi-turn autonomous agronomy consultation engine.
-    - Resolves conversational context across dialogue turns.
-    - Handles follow-ups like 'Tomato' or 'Flowering' without losing conversational state.
-    - Never blindly assumes crops without confirmation.
-    - Acknowledges saved farm profile when relevant.
-    - Fully multilingual (en, hi, kn, te, ta).
-    """
-    q_low = query.lower().strip()
-    lang_code = _normalize_lang_code(language, query)
+    q = _normalized(query)
+    lang = _normalize_lang_code(language, query)
+    for data in EDUCATIONAL_TOPICS.values():
+        if _contains(q, data["keywords"]):
+            return data.get(lang, data["en"])
 
-    # 0. Check for Educational / Definition Queries (e.g. "what is crops", "photosynthesis")
-    for topic_id, topic_data in EDUCATIONAL_TOPICS.items():
-        if any(kw in q_low for kw in topic_data["keywords"]):
-            return topic_data.get(lang_code, topic_data["en"])
+    slots = dialogue_slots(query, history)
+    crops, stage, topic = slots["crops"], slots["stage"], slots["topic"]
+    if len(crops) > 1:
+        return _say(lang, f"Which crop do you want to focus on: **{' / '.join(CROP_DATABASE[c]['name'] for c in crops)}**?",
+                    f"ಯಾವ ಬೆಳೆಯ ಬಗ್ಗೆ ತಿಳಿಯಬೇಕು: **{' / '.join(CROP_DATABASE[c]['name'] for c in crops)}**?",
+                    f"किस फसल पर ध्यान देना है: **{' / '.join(CROP_DATABASE[c]['name'] for c in crops)}**?")
+    crop = CROP_DATABASE[crops[0]] if crops else None
+    name = crop["name"] if crop else None
 
-    # 1. Multi-Turn Dialogue Analysis
-    history_items = []
-    if history:
-        for item in history:
-            role = getattr(item, "role", None) or (item.get("role") if isinstance(item, dict) else "")
-            text = getattr(item, "content", None) or (item.get("content") if isinstance(item, dict) else (item.get("text") if isinstance(item, dict) else str(item)))
-            if text:
-                history_items.append({"role": role.lower() if role else "user", "text": text})
+    # Never treat today's measurements as tomorrow's forecast or approve spraying.
+    if slots["spray_weather"] or topic in ("weather", "pesticide"):
+        return _weather_caution(lang, weather_info, slots["tomorrow"])
+    if slots["tomorrow"] and crop:
+        return _weather_caution(lang, None, True)
 
-    # Analyze dialogue history
-    last_bot_text = ""
-    last_user_text = ""
-    history_crop = None
-    history_stage = None
-    all_history_crops = []
-    is_ongoing_fertilizer_dialogue = False
-    is_ongoing_disease_dialogue = False
+    if crop and _contains(q, _SUITABILITY) and topic is None:
+        return _say(lang, f"I can't determine whether **{name}** is the best crop without the season, soil type and available water. Which growing season are you planning for?",
+                    f"ಋತು, ಮಣ್ಣಿನ ವಿಧ ಮತ್ತು ನೀರಿನ ಲಭ್ಯತೆ ತಿಳಿಯದೆ **{name}** ಸೂಕ್ತವೇ ಎಂದು ನಿರ್ಧರಿಸಲಾಗುವುದಿಲ್ಲ. ಯಾವ ಋತುವಿಗೆ ಯೋಜನೆ?",
+                    f"मौसम, मिट्टी और पानी जाने बिना **{name}** को सबसे उपयुक्त नहीं कह सकता। किस मौसम में खेती की योजना है?")
 
-    for item in reversed(history_items):
-        if not last_bot_text and item["role"] in ("model", "assistant", "ai"):
-            last_bot_text = item["text"].lower()
-        if not last_user_text and item["role"] == "user":
-            last_user_text = item["text"].lower()
+    # Symptoms take precedence over stage mentions; neither a symptom nor a
+    # disease named in conversation is a confirmed diagnosis.
+    if topic == "disease":
+        if not crop:
+            return _ask_crop(lang, symptom=True)
+        # Named conditions are informational, not a diagnosis. Do not infer a
+        # disease from generic words in disease names (such as "leaf" or "rot").
+        candidates = [info for key, info in crop.get("common_diseases", {}).items()
+                      if _contains(q, _DISEASE_TERMS.get(key, ())) ]
+        if len(candidates) == 1:
+            info = candidates[0]
+            title = info["name"]
+            if lang == "en":
+                return (f"**{title} — general information, not a confirmed diagnosis.**\n\n"
+                        f"Signs to compare: {info['symptoms']}\n\n"
+                        "Do the visible symptoms match? Use Crop Scan or consult an expert before choosing a treatment.")
+            return _say(lang, f"**{title}** is a possible subject for review, not a confirmed diagnosis. Describe the visible signs or use Crop Scan.",
+                        f"**{title}** ಕುರಿತು ಪರಿಶೀಲಿಸಬಹುದು; ಇದು ಖಚಿತ ರೋಗನಿರ್ಣಯವಲ್ಲ. ಲಕ್ಷಣಗಳನ್ನು ವಿವರಿಸಿ ಅಥವಾ ಬೆಳೆ ಸ್ಕ್ಯಾನ್ ಬಳಸಿ.",
+                        f"**{title}** की जानकारी उपलब्ध है, लेकिन यह पक्का निदान नहीं है। लक्षण बताएं या फसल स्कैन करें।")
+        if slots["leaf_location"]:
+            if slots["current_topic"] == "disease" or any(_contains(p, ("yellow", "yellowing", "spots", "curl", "curling", "wilt", "wilting", "ಹಳದಿ", "ಕಲೆ", "ಸುರುಳಿ", "पीली", "धब्बे")) for p in _recent_user_texts(history)):
+                return _say(lang, f"Thanks — the affected leaves and symptoms help narrow down the issue in **{name}**. Text alone cannot confirm the cause. Please scan the affected leaves or ask an agronomist before treating.",
+                            f"ಧನ್ಯವಾದಗಳು — ಎಲೆಗಳ ಸ್ಥಳ ಮತ್ತು ಲಕ್ಷಣಗಳು **{name}** ಸಮಸ್ಯೆಯನ್ನು ಅರ್ಥಮಾಡಿಕೊಳ್ಳಲು ಸಹಾಯ ಮಾಡುತ್ತವೆ. ಖಚಿತಪಡಿಸಲು ಬೆಳೆ ಸ್ಕ್ಯಾನ್ ಅಥವಾ ತಜ್ಞರ ಸಲಹೆ ಪಡೆಯಿರಿ.",
+                            f"धन्यवाद — प्रभावित पत्तियों और लक्षणों से **{name}** की समस्या समझने में मदद मिलती है। इलाज से पहले स्कैन या विशेषज्ञ से पुष्टि करें।")
+            return _say(lang, f"Thanks. For **{name}**, what do those leaves look like: yellowing, distinct spots, curling, or wilting?",
+                        f"ಧನ್ಯವಾದಗಳು. **{name}** ಎಲೆಗಳಲ್ಲಿ ಹಳದಿ ಬಣ್ಣ, ಕಲೆ, ಸುರುಳಿ ಅಥವಾ ಬಾಡುವಿಕೆ ಇದೆಯೇ?",
+                        f"धन्यवाद। **{name}** की उन पत्तियों में पीलापन, धब्बे, मुड़ना या मुरझाना है?")
+        return _symptom_clarification(name, lang)
 
-        # Extract crops mentioned in conversation history
-        c_found = detect_crop_in_text(item["text"])
-        if c_found and c_found not in all_history_crops:
-            all_history_crops.append(c_found)
-        if not history_crop and c_found:
-            history_crop = c_found
+    if topic == "fertilizer":
+        if not crop:
+            # The existing caller supplies consenting owner-scoped crop names only.
+            saved = detect_crops_in_text(user_context) if user_context else []
+            if len(saved) == 1:
+                saved_name = CROP_DATABASE[saved[0]]["name"]
+                return _say(lang, f"Your saved crops include **{saved_name}**. Is that the crop you mean, or a different one?",
+                            f"ನಿಮ್ಮ ಉಳಿಸಿದ ಬೆಳೆಗಳಲ್ಲಿ **{saved_name}** ಇದೆ. ಅದೇ ಬೆಳೆಯೇ ಅಥವಾ ಬೇರೆ ಬೆಳೆಯೇ?",
+                            f"आपकी दर्ज फसल में **{saved_name}** है। क्या उसी की बात है या किसी और फसल की?")
+            return _ask_crop(lang)
+        if not stage:
+            return _ask_stage(name, lang)
+        if slots["q"] in {"no soil test", "no test yet", "not tested"}:
+            return _say(lang, f"Without a soil test for **{name}**, avoid guessing a fertilizer dose. Open the soil tools or ask a local agronomist to help interpret a test before selecting a product.",
+                        f"**{name}** ಬೆಳೆಗೆ ಮಣ್ಣು ಪರೀಕ್ಷೆ ಇಲ್ಲದೆ ಗೊಬ್ಬರದ ಪ್ರಮಾಣ ಊಹಿಸಬೇಡಿ. ಮಣ್ಣು ಪರೀಕ್ಷೆ ಸಾಧನ ಅಥವಾ ತಜ್ಞರ ಸಹಾಯ ಪಡೆಯಿರಿ.",
+                        f"**{name}** के लिए मिट्टी जांच के बिना खाद की मात्रा का अंदाजा न लगाएं। मिट्टी जांच या स्थानीय विशेषज्ञ की सहायता लें।")
+        stage_name = _STAGE_OPTIONS.get(lang, _STAGE_OPTIONS["en"])[("seedling", "vegetative", "flowering", "fruiting").index(stage)]
+        field_note = ""
+        if lang == "en":
+            action = crop.get("stages", {}).get(stage, {}).get("action", "")
+            # Existing curated field observations, without treatment recipes or doses.
+            if action and not re.search(r"\d|\b(?:spray|drench|apply|fertigat\w*|chemical|pesticide|fertilizer|urea|dose|destroy)\b", action, re.I):
+                field_note = f"\n\nField observation: {action}"
+        return _say(lang, f"**{name} — {stage_name}.**{field_note}\n\nNutrient needs depend on soil conditions and previous applications. Use a soil test to guide fertilizer choice. Do you have a soil test result?",
+                    f"**{name} — {stage_name}.** ಪೋಷಕಾಂಶಗಳ ಅಗತ್ಯ ಮಣ್ಣು ಮತ್ತು ಹಿಂದಿನ ಗೊಬ್ಬರ ಬಳಕೆಯನ್ನು ಅವಲಂಬಿಸುತ್ತದೆ. ಮಣ್ಣಿನ ತೇವಾಂಶ ಹಾಗೂ ಲಕ್ಷಣಗಳನ್ನು ನೋಡಿ, ಮಣ್ಣು ಪರೀಕ್ಷೆಯ ಆಧಾರದಲ್ಲಿ ಗೊಬ್ಬರ ಆಯ್ಕೆಮಾಡಿ. ಮಣ್ಣಿನ ಪರೀಕ್ಷೆ ಮಾಡಿಸಿದ್ದೀರಾ?",
+                    f"**{name} — {stage_name}।** पोषण की जरूरत मिट्टी और पहले दिए गए उर्वरक पर निर्भर है। मिट्टी की नमी और लक्षण देखें, मिट्टी की जांच के आधार पर उर्वरक चुनें। क्या मिट्टी जांच की रिपोर्ट है?")
 
-        if not history_stage:
-            history_stage = detect_stage_in_text(item["text"])
+    if topic == "irrigation":
+        label = f"**{name}.** " if name else ""
+        return label + _say(lang, "Check whether the root-zone soil is moist or saturated before watering. Is your soil currently dry, moist, or waterlogged?",
+                            "ನೀರು ಕೊಡುವ ಮೊದಲು ಬೇರುಗಳ ಸುತ್ತಲಿನ ಮಣ್ಣಿನ ತೇವಾಂಶ ಪರಿಶೀಲಿಸಿ. ಈಗ ಮಣ್ಣು ಒಣಗಿದೆಯೇ, ತೇವವಾಗಿದೆಯೇ ಅಥವಾ ನೀರು ನಿಂತಿದೆಯೇ?",
+                            "सिंचाई से पहले जड़ों के आसपास मिट्टी की नमी देखें। अभी मिट्टी सूखी, नम या पानी भरी है?")
 
-        # Check dialogue intent in history
-        txt_low = item["text"].lower()
-        if any(w in txt_low for w in ["fertilizer", "fertiliser", "nutrition", "npk", "urea", "dap", "potash", "खाद", "उर्वरक", "ಗೊಬ್ಬರ", "ఎరువు", "உரம்"]):
-            is_ongoing_fertilizer_dialogue = True
-        if any(w in txt_low for w in ["disease", "fungus", "leaf curl", "blight", "wilt", "spots", "कीट", "रोग", "ರೋಗ", "తెగులు", "நோய்"]):
-            is_ongoing_disease_dialogue = True
-
-    # Check bot's last prompt
-    bot_was_asking_crop = bool(last_bot_text and ("which crop" in last_bot_text or "crop are you growing" in last_bot_text or "ಯಾವ ಬೆಳೆ" in last_bot_text or "कौन सी फसल" in last_bot_text or "ఏ పంట" in last_bot_text))
-    bot_was_asking_stage = bool(last_bot_text and ("what stage" in last_bot_text or "growth stage" in last_bot_text or "ಯಾವ ಹಂತ" in last_bot_text or "विकास अवस्था" in last_bot_text or "దశ" in last_bot_text or "நிலை" in last_bot_text))
-
-    # Detect crop in current user query
-    current_crop = detect_crop_in_text(query)
-    current_stage = detect_stage_in_text(query)
-
-    # Follow-up intent detection
-    is_why_best_query = any(w in q_low for w in ["why is", "why best", "why should i grow", "advantages of", "benefits of", "why it is best", "why this crop", "ಏಕೆ ಉತ್ತಮ", "क्यों सबसे अच्छा", "ఎందుకు ఉత్తమం", "ஏன் சிறந்தது"])
-    is_tomorrow_query = any(w in q_low for w in ["tomorrow", "suitable tomorrow", "weather tomorrow", "spray tomorrow", "ನಾಳೆ", "कल", "రేపు", "நாளை"])
-    is_tell_more_query = any(w in q_low for w in ["tell me more", "explain more", "more details", "expand", "elaborate", "विस्तार से बताएं", "ವಿವರವಾಗಿ ತಿಳಿಸಿ", "और बताएं", "ఇంಕಾ చెప్పండి", "மேலும் கூறு"])
-
-    # Ambiguity check: user asks about "it" or "this crop" when multiple crops exist in history
-    uses_ambiguous_pronoun = any(p in q_low.split() for p in ["it", "its", "this", "that", "the crop", "crop's", "ಅದರ", "ಇದರ", "इसका", "उसका", "దాని", "அதன்"])
-    if uses_ambiguous_pronoun and len(all_history_crops) > 1 and not current_crop:
-        crop_names_str = " or ".join([CROP_DATABASE[c]["name"] for c in all_history_crops[:2]])
-        return format_ambiguous_crop_clarification(crop_names_str, lang_code)
-
-    # Intent flags in current query
-    is_current_fertilizer_query = any(w in q_low for w in ["fertilizer", "fertiliser", "nutrition", "npk", "urea", "dap", "potash", "yield", "dose", "dosage", "feed", "खाद", "उर्वरक", "ಗೊಬ್ಬರ", "ఎరువు", "உரம்"])
-    is_current_disease_query = any(w in q_low for w in ["disease", "fungus", "infection", "pest", "insect", "dying", "yellow", "spots", "rot", "curl", "blight", "wilt", "कीट", "रोग", "ರೋಗ", "తెగులు", "நோய்"])
-    is_spray_weather_query = any(w in q_low for w in [
-        "spray today", "spray now", "weather spray", "wind spray", "can i spray", "should i spray", "rain spray",
-        "ಸಿಂಪಡಿಸಬಹುದೇ", "ಸಿಂಪಡಣೆ", "ಹವಾಮಾನ", "छिड़काव", "मौसम", "बारिश"
-    ])
-
-    # Do not mistake unrelated new questions for earlier crop discussions.
-    continues_crop = bool(current_crop or current_stage or is_tell_more_query
-                          or uses_ambiguous_pronoun or is_tomorrow_query)
-    effective_fertilizer = is_current_fertilizer_query or (continues_crop and is_ongoing_fertilizer_dialogue)
-    effective_disease = is_current_disease_query or (continues_crop and is_ongoing_disease_dialogue)
-    effective_crop = current_crop or history_crop
-    effective_stage = current_stage or history_stage
-
-    # 2. Weather Spray Advisory (Today or Tomorrow)
-    if is_spray_weather_query or (is_tomorrow_query and ("spray" in q_low or "weather" in q_low)):
-        return format_weather_spray_response(weather_info, lang_code, is_tomorrow=is_tomorrow_query)
-
-    # 2b. "Is it suitable tomorrow?" referring to previously discussed crop
-    if is_tomorrow_query and effective_crop:
-        crop_data = CROP_DATABASE[effective_crop]
-        return format_tomorrow_suitability(crop_data["name"], lang_code, weather_info)
-
-    # 2c. "Why is [crop] best?"
-    if is_why_best_query and effective_crop and (current_crop or uses_ambiguous_pronoun):
-        crop_data = CROP_DATABASE[effective_crop]
-        return format_crop_suitability_reasons(crop_data["name"], lang_code, weather_info)
-
-    # 2d. "Tell me more" expanding on previous answer
-    if is_tell_more_query and effective_crop:
-        crop_data = CROP_DATABASE[effective_crop]
-        return format_tell_me_more(crop_data["name"], effective_stage, lang_code, crop_data)
-
-    # 3. Handle Saved Farm Profile Context
-    saved_profile_crop = None
-    if user_context:
-        # Check if user context mentions a growing crop
-        crop_match = re.search(r"Currently Growing Crops:\s*\n-\s*([A-Za-z]+)", user_context)
-        if crop_match:
-            saved_crop_raw = crop_match.group(1).lower()
-            saved_profile_crop = detect_crop_in_text(saved_crop_raw)
-
-    # 4. Scenario: User asks "What fertilizer is best for my crops?" (Broad inquiry)
-    if is_current_fertilizer_query and not current_crop and not history_crop:
-        if saved_profile_crop and saved_profile_crop in CROP_DATABASE:
-            crop_name = CROP_DATABASE[saved_profile_crop]["name"]
-            return format_saved_crop_clarification(crop_name, lang_code)
-        else:
-            return format_no_crop_fertilizer_request(lang_code)
-
-    # 5. Scenario: User gave a crop name ("Tomato" or "Tomato crop") in response to a fertilizer query
-    if current_crop and (bot_was_asking_crop or (effective_fertilizer and not current_stage and not history_stage)):
-        crop_data = CROP_DATABASE[current_crop]
-        return format_ask_growth_stage(crop_data["name"], lang_code, crop_data.get("fertilizer_guide", ""))
-
-    # 6. Scenario: User provides growth stage ("Flowering", "Vegetative", etc.)
-    if current_stage and effective_crop:
-        crop_data = CROP_DATABASE[effective_crop]
-        stage_info = crop_data.get("stages", {}).get(current_stage)
-        if stage_info:
-            return format_stage_specific_advice(crop_data["name"], current_stage, stage_info, lang_code, weather_info)
-
-    # 7. Scenario: Crop is known and specific disease or symptoms mentioned
-    if effective_crop and (effective_disease or any(d in q_low for d in ["curl", "blight", "wilt", "spots", "rot", "armyworm", "thrips", "rust", "borer"])):
-        crop_data = CROP_DATABASE[effective_crop]
-        for d_key, d_info in crop_data.get("common_diseases", {}).items():
-            d_name_words = [w for w in re.findall(r'\b\w+\b', d_info["name"].lower()) if len(w) > 3 and w not in ["tomato", "potato", "chilli", "rice", "wheat", "maize", "cotton", "onion", "early", "late"]]
-            if d_key in q_low or any(w in q_low for w in d_name_words) or d_key in last_user_text:
-                return format_disease_response(crop_data["name"], d_info, lang_code, weather_info)
-        
-        # Symptoms alone are not a confirmed diagnosis; do not pick an arbitrary disease.
-        return {
-            "kn": "ಈ ಲಕ್ಷಣದಿಂದ ಮಾತ್ರ ರೋಗವನ್ನು ಖಚಿತಪಡಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ. ಯಾವ ಎಲೆಗಳಲ್ಲಿ ಸಮಸ್ಯೆ ಇದೆ? ಕಲೆ, ಸುರುಳಿ ಅಥವಾ ಹಳದಿ ಬಣ್ಣ ಇದೆಯೇ? ಬೆಳೆ ಸ್ಕ್ಯಾನ್ ಮಾಡಿ ಅಥವಾ ತಜ್ಞರನ್ನು ಕೇಳಿ.",
-            "hi": "केवल इस लक्षण से रोग की पुष्टि नहीं हो सकती। कौन-सी पत्तियाँ प्रभावित हैं? धब्बे, मुड़ना या पीलापन है? फसल स्कैन करें या विशेषज्ञ से पूछें।",
-        }.get(lang_code, "These symptoms alone are not enough to identify a disease. Which leaves are affected, and do you see spots, curling or yellowing? Use Crop Scan or consult an expert for confirmation.")
-
-    # 8. Scenario: Crop is known and fertilizer is inquired with no stage specified
-    if effective_crop and effective_fertilizer:
-        crop_data = CROP_DATABASE[effective_crop]
-        # Ask for growth stage to provide precise dosage, including baseline guidance
-        return format_ask_growth_stage(crop_data["name"], lang_code, crop_data.get("fertilizer_guide", ""))
-
-    # 9. Scenario: Crop is mentioned alone without specific question
-    if current_crop:
-        crop_data = CROP_DATABASE[current_crop]
-        return format_crop_general_response(crop_data, lang_code, weather_info)
-
-    # 10. General Topics (pesticide, irrigation, weather)
-    for topic_key in GENERAL_TOPICS:
-        if (
-            topic_key in q_low
-            or (topic_key == "pesticide" and any(w in q_low for w in ["spray", "fungicide", "insecticide", "chemical", "कीटनाशक", "दवा", "ಔಷಧಿ", "ಕೀಟನಾಶಕ"]))
-            or (topic_key == "irrigation" and any(w in q_low for w in ["water", "irrigation", "drip", "सिंचाई", "पानी", "ನೀರು", "ನೀರಾವರಿ"]))
-            or (topic_key == "weather" and any(w in q_low for w in ["weather", "rain", "wind", "ಹವಾಮಾನ", "ಮಳೆ", "मौसम", "बारिश"]))
-        ):
-            return get_localized_general_topic(topic_key, lang_code)
-
-    # 11. Genuine greetings only; clarify unrecognized input instead of looping.
-    q_clean = q_low.strip(" ?!.।")
-    if q_clean in {"hi", "hello", "hey", "namaste", "namaskara", "ನಮಸ್ಕಾರ", "ನಮಸ್ತೆ", "नमस्ते", "नमस्कार"}:
-        return format_conversational_intro(lang_code)
-    return {
-        "kn": "ನಿಮ್ಮ ಪ್ರಶ್ನೆ ನನಗೆ ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ. ಬೆಳೆ, ರೋಗ, ಗೊಬ್ಬರ, ನೀರಾವರಿ ಅಥವಾ ಅಪ್ಲಿಕೇಶನ್ ಬಳಕೆಯ ಬಗ್ಗೆ ಏನು ತಿಳಿಯಬೇಕು?",
-        "hi": "आपका सवाल स्पष्ट नहीं हुआ। फसल, रोग, खाद, सिंचाई या ऐप के उपयोग में किस तरह की मदद चाहिए?",
-        "te": "మీ ప్రశ్న స్పష్టంగా లేదు. పంట, వ్యాధి, ఎరువులు, నీటిపారుదల లేదా యాప్ గురించి ఏమి తెలుసుకోవాలనుకుంటున్నారు?",
-        "ta": "உங்கள் கேள்வி தெளிவாக இல்லை. பயிர், நோய், உரம், பாசனம் அல்லது செயலி பற்றி என்ன அறிய விரும்புகிறீர்கள்?",
-    }.get(lang_code, "I’m not sure what you mean yet. Do you need help with a crop, disease, fertilizer, irrigation, or using the app? Please clarify.")
+    if crop:
+        stages = ", ".join(_STAGE_OPTIONS.get(lang, _STAGE_OPTIONS["en"])[("seedling", "vegetative", "flowering", "fruiting").index(k)]
+                           for k in crop.get("stages", {}) if k in ("seedling", "vegetative", "flowering", "fruiting"))
+        return _say(lang, f"**{name}** — stages in the local guide: {stages or 'growth and harvest'}. Would you like help with crop health, fertilizer, or irrigation?",
+                    f"ನೀವು **{name}** ಬಗ್ಗೆ ಕೇಳುತ್ತಿದ್ದೀರಿ. ಬೆಳೆ ಆರೋಗ್ಯ, ಗೊಬ್ಬರ ಅಥವಾ ನೀರಾವರಿಗೆ ಸಹಾಯ ಬೇಕೇ?",
+                    f"आप **{name}** के बारे में पूछ रहे हैं। फसल स्वास्थ्य, खाद या सिंचाई में सहायता चाहिए?")
+    if stage:
+        return _ask_crop(lang)
+    if q.strip(" ?!.।") in {"hi", "hello", "hey", "namaste", "namaskara", "ನಮಸ್ಕಾರ", "ನಮಸ್ತೆ", "नमस्ते", "नमस्कार"}:
+        return format_conversational_intro(lang)
+    return _say(lang, "I’m not sure what you mean yet. Could you rephrase your question or tell me which crop or app feature you need help with?",
+                "ನಿಮ್ಮ ಪ್ರಶ್ನೆ ನನಗೆ ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ. ಯಾವ ಬೆಳೆ ಅಥವಾ ಅಪ್ಲಿಕೇಶನ್ ವೈಶಿಷ್ಟ್ಯಕ್ಕೆ ಸಹಾಯ ಬೇಕು?",
+                "आपका सवाल स्पष्ट नहीं हुआ। किस फसल या ऐप की सुविधा में सहायता चाहिए?",
+                "మీ ప్రశ్న స్పష్టంగా లేదు. దయచేసి మరోలా అడగండి.", "உங்கள் கேள்வி தெளிவாக இல்லை. வேறு விதமாகக் கேளுங்கள்.")
 
 
 # ─── FORMATTERS & MULTILINGUAL LOCALIZERS ─────────────────────────

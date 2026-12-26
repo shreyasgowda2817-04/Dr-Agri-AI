@@ -4,7 +4,7 @@ import MitraMemory from './MitraMemory';
 import CloudConsent from './CloudConsent';
 import MitraAnswerStatus from './MitraAnswerStatus';
 import { cloudConsentForMessage } from './mitraCloud';
-import { followUpHistory, voiceSummary } from './mitraRecords';
+import { followUpHistory, recentDialogueHistory, voiceSummary } from './mitraRecords';
 import useLauncherPosition from '../../hooks/useLauncherPosition';
 import Mitra, { MitraStart } from './Mitra';
 import ChatOptions from './ChatOptions';
@@ -139,6 +139,7 @@ function ChatMessage({
   speaking,
   busy,
   openPrivacy,
+  suggestionsEnabled,
 }) {
   const [rated, rate] = useState(null),
     [status, set] = useState('');
@@ -180,6 +181,16 @@ function ChatMessage({
               {...{ msg, lang, close, member, transcript, active }}
               allow={() => send(msg.query, true, true)}
             />
+            {active && !msg.error && !msg.needs_permission && Array.isArray(msg.follow_up_suggestions) && (
+              <div className="flex flex-wrap gap-2 mt-3">
+                {msg.follow_up_suggestions.filter(q => typeof q === 'string' && q.trim() && q.length <= 160).slice(0, 4).map((q, i) => (
+                  <button type="button" key={`${i}-${q}`} className={pill}
+                    disabled={busy || !suggestionsEnabled} onClick={() => send(q)}>
+                    {q}
+                  </button>
+                ))}
+              </div>
+            )}
           </>
         )}
         {msg.error && (
@@ -619,22 +630,7 @@ function Widget({ owner, hidden, preferred, farmer }) {
         };
         attach(null);
       } else {
-        const history = prev
-          .filter(
-            (m, i) =>
-              !m.error &&
-              (m.sender === 'user'
-                ? !prev[i + 1]?.intent ||
-                  ['agronomy', 'weather', 'products', 'prices'].includes(
-                    prev[i + 1]?.intent,
-                  )
-                : m.intent === 'agronomy'),
-          )
-          .slice(-8)
-          .map((m) => ({
-            role: m.sender === 'user' ? 'user' : 'model',
-            content: m.text.slice(0, 4000),
-          }));
+        const history = recentDialogueHistory(prev);
         const { data } = await api.post('/chat/message', {
           message: query,
           language: languageCode,
@@ -1012,6 +1008,7 @@ function Widget({ owner, hidden, preferred, farmer }) {
                     openPrivacy={() => panel('privacy')}
                     speaking={speaking === msg.id}
                     active={!busy && i === messages.length - 1}
+                    suggestionsEnabled={!input.trim() && !photo && !isListening}
                     transcript={messages
                       .slice(0, i)
                       .map((m) => m.sender + ' · ' + m.text)

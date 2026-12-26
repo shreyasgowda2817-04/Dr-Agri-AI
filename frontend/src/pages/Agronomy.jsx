@@ -4,7 +4,7 @@ import MitraMemory from '../components/chat/MitraMemory';
 import CloudConsent from '../components/chat/CloudConsent';
 import MitraAnswerStatus from '../components/chat/MitraAnswerStatus';
 import { cloudConsentForMessage } from '../components/chat/mitraCloud';
-import { followUpHistory, voiceSummary } from '../components/chat/mitraRecords';
+import { followUpHistory, recentDialogueHistory, voiceSummary } from '../components/chat/mitraRecords';
 import Mitra, { MitraStart } from '../components/chat/Mitra';
 import ChatOptions from '../components/chat/ChatOptions';
 import { commands, recognizeCommand } from '../components/chat/voiceCommands';
@@ -331,13 +331,7 @@ const Agronomy = ({ embedded = false, owner, farmer }) => {
 
     // Prepare multi-turn history from current session messages
     const previous = once ? messages.slice(0,-2) : messages;
-    const historyPayload = previous
-      .filter((m,i) => m.id !== 'welcome' && m.text && !m.isError && (m.sender==='user' ? (!previous[i+1]?.intent || previous[i+1].intent==='agronomy') : (!m.intent || m.intent==='agronomy')))
-      .slice(-8)
-      .map(m => ({
-        role: m.sender === 'user' ? 'user' : 'model',
-        content: m.text.slice(0,4000)
-      }));
+    const historyPayload = recentDialogueHistory(previous);
 
     const userMsg = {
       id: Date.now().toString(),
@@ -808,12 +802,13 @@ const Agronomy = ({ embedded = false, owner, farmer }) => {
                             ))}
                           </div>
                         )}
-                        {msg.follow_up_suggestions?.length > 0 && (
+                        {msg.id === messages.at(-1)?.id && !msg.needs_permission && Array.isArray(msg.follow_up_suggestions) && msg.follow_up_suggestions.length > 0 && (
                           <div className="flex flex-wrap gap-1.5">
-                            {msg.follow_up_suggestions.map((sug, si) => (
+                            {msg.follow_up_suggestions.filter(sug => typeof sug === 'string' && sug.trim() && sug.length <= 160).slice(0, 4).map((sug, si) => (
                               <button
                                 key={si}
                                 type="button"
+                                disabled={loading || isListening || Boolean(attachedImage || input.trim())}
                                 onClick={() => { close(); handleSend(sug); }}
                                 className="text-xs font-bold px-2.5 py-1 rounded-xl bg-[#096B50]/10 text-[#096B50] dark:text-[#D3F881] hover:bg-[#096B50]/20 transition cursor-pointer"
                               >

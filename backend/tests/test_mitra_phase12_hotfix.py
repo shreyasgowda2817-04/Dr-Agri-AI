@@ -237,3 +237,41 @@ class ChatPath(unittest.IsolatedAsyncioTestCase):
         self.assertIn("quota", result.warning)
         self.assertNotIn("Hello!", result.reply)
         self.assertEqual(len(self.calls), 1)
+
+    async def test_phase14_local_conversation_avoids_unneeded_records_and_weather(self):
+        handler = self.load_handler()
+        farmer = SimpleNamespace(id="owner", role="FARMER", is_guest=False, is_active=True)
+        class ContextTrap(DB):
+            def __getitem__(self, key):
+                if key in ("farm_plots", "crops"):
+                    raise AssertionError("Unnecessary farm record access")
+                return super().__getitem__(key)
+        body = handler.ChatRequest(message="Flowering", allow_cloud=False, use_farm_context=True,
+                                   history=[{"role": "user", "content": "Tomato fertilizer"}])
+        result = await handler.chat_with_agri_bot(body, farmer, ContextTrap())
+        self.assertEqual(result.source, "agronomy_knowledge_engine")
+        self.assertIn("Tomato", result.reply)
+        self.assertIn("soil test", result.reply)
+        self.assertFalse(self.calls)
+        self.weather.assert_not_called()
+
+    async def test_phase14_auto_language_and_local_followup_not_sent_to_provider(self):
+        handler = self.load_handler()
+        body = handler.ChatRequest(message="ಟೊಮೆಟೊ", language="auto", allow_cloud=True,
+                                   history=[{"role": "user", "content": "ನನ್ನ ಬೆಳೆಗೆ ಗೊಬ್ಬರ ಬೇಕು"}])
+        result = await handler.chat_with_agri_bot(body, USER, DB())
+        self.assertEqual(result.source, "agronomy_knowledge_engine")
+        self.assertIn("ಯಾವ ಹಂತ", result.reply)
+        self.assertTrue(result.follow_up_suggestions)
+        self.assertFalse(self.calls)
+
+    async def test_phase14_polite_general_prompt_contains_no_conversation_history(self):
+        handler = self.load_handler()
+        body = handler.ChatRequest(message="Could you please explain drip irrigation for tomato cultivation?",
+                                   allow_cloud=True, use_farm_context=True,
+                                   history=[{"role": "user", "content": "PRIVATE FARM RECORD ALICE"}])
+        result = await handler.chat_with_agri_bot(body, USER, DB())
+        self.assertEqual(result.source, "gemini")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][0], "explain drip irrigation for tomato cultivation?")
+        self.assertNotIn("PRIVATE FARM RECORD ALICE", self.calls[0][1])
