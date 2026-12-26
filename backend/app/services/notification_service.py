@@ -54,6 +54,7 @@ NOTIFICATION_CATEGORIES = (
 )
 
 DEFAULT_PREFERENCES: Dict[str, Any] = {
+    "mitra_proactive": False,  # explicit farmer opt-in for daily in-app briefings and market watches
     "in_app": True,
     "push": False,
     "email": True,
@@ -87,6 +88,24 @@ CATEGORY_PREF_MAP = {
 
 # Centralized multilingual notification templates (EN / KN / HI)
 NOTIFICATION_TEMPLATES: Dict[str, Dict[str, str]] = {
+    "mitra.daily.title": {"en": "Mitra daily farm briefing", "kn": "ಮಿತ್ರ ದೈನಂದಿನ ಕೃಷಿ ಸಾರಾಂಶ", "hi": "मित्रा दैनिक खेती सारांश"},
+    "mitra.daily.body": {
+        "en": "{crops} active crops · {due} tasks due today · {overdue} overdue. Open Mitra for today's briefing.",
+        "kn": "{crops} ಸಕ್ರಿಯ ಬೆಳೆಗಳು · ಇಂದು {due} ಕೆಲಸಗಳು · {overdue} ಬಾಕಿ. ಸಾರಾಂಶಕ್ಕಾಗಿ ಮಿತ್ರ ತೆರೆಯಿರಿ.",
+        "hi": "{crops} सक्रिय फसलें · आज {due} कार्य · {overdue} बकाया। सारांश के लिए मित्रा खोलें।",
+    },
+    "mitra.wind.title": {"en": "Wind caution", "kn": "ಗಾಳಿಯ ಎಚ್ಚರಿಕೆ", "hi": "हवा की सावधानी"},
+    "mitra.wind.body": {
+        "en": "Wind is {wind} m/s. Check label directions and local conditions; avoid spray drift.",
+        "kn": "ಗಾಳಿ {wind} ಮೀ/ಸೆ. ಲೇಬಲ್ ಮತ್ತು ಸ್ಥಳೀಯ ಪರಿಸ್ಥಿತಿ ಪರಿಶೀಲಿಸಿ; ಸಿಂಪಡಣೆ ಹರಡುವುದನ್ನು ತಪ್ಪಿಸಿ.",
+        "hi": "हवा {wind} मी/से है। लेबल और स्थानीय स्थिति जाँचें; छिड़काव बहने से बचें।",
+    },
+    "mitra.market.title": {"en": "Mandi watch target reached", "kn": "ಮಂಡಿ ಬೆಲೆ ಗುರಿ ತಲುಪಿದೆ", "hi": "मंडी भाव लक्ष्य पूरा"},
+    "mitra.market.body": {
+        "en": "{crop} at {market}: ₹{price}/quintal, reported {date} by Agmarknet. Check the current rate before selling.",
+        "kn": "{market} ನಲ್ಲಿ {crop}: ₹{price}/ಕ್ವಿಂಟಾಲ್, Agmarknet ದಿನಾಂಕ {date}. ಮಾರಾಟದ ಮೊದಲು ಬೆಲೆ ಪರಿಶೀಲಿಸಿ.",
+        "hi": "{market} में {crop}: ₹{price}/क्विंटल, Agmarknet दिनांक {date}। बेचने से पहले भाव जाँचें।",
+    },
     # Registration & Security
     "welcome.title": {
         "en": "Welcome to Dr Agri AI",
@@ -162,9 +181,9 @@ NOTIFICATION_TEMPLATES: Dict[str, Dict[str, str]] = {
     },
     # Weather
     "weather.rain.title": {
-        "en": "Heavy Rain Alert ({prob}%)",
-        "kn": "ಭಾರಿ ಮಳೆ ಎಚ್ಚರಿಕೆ ({prob}%)",
-        "hi": "भारी बारिश चेतावनी ({prob}%)",
+        "en": "Rain chance ({prob}%)",
+        "kn": "ಮಳೆಯ ಸಾಧ್ಯತೆ ({prob}%)",
+        "hi": "बारिश की संभावना ({prob}%)",
     },
     "weather.rain.body": {
         "en": "Rain probability is {prob}%. Postpone pesticide spraying and check field drainage.",
@@ -182,9 +201,9 @@ NOTIFICATION_TEMPLATES: Dict[str, Dict[str, str]] = {
         "hi": "तापमान {temp}°C पहुंच गया है। मिट्टी की नमी जांचें और सुबह सिंचाई करें।",
     },
     "weather.disease_risk.title": {
-        "en": "High Fungal Disease Risk",
-        "kn": "ಶಿಲೀಂಧ್ರ ರೋಗದ ಹೆಚ್ಚಿನ ಅಪಾಯ",
-        "hi": "फंगल रोग का अधिक खतरा",
+        "en": "High humidity: inspect crop leaves",
+        "kn": "ಹೆಚ್ಚಿನ ಆರ್ದ್ರತೆ: ಎಲೆ ಪರಿಶೀಲಿಸಿ",
+        "hi": "अधिक नमी: पत्तियाँ जाँचें",
     },
     "weather.disease_risk.body": {
         "en": "Relative humidity is {humidity}%. Inspect leaves for early blight or mildew symptoms.",
@@ -422,9 +441,9 @@ NOTIFICATION_TEMPLATES: Dict[str, Dict[str, str]] = {
         "hi": "साप्ताहिक कृषि सारांश",
     },
     "summary.weekly.body": {
-        "en": "This week: {crops} active crop(s), {pending_tasks} pending task(s), and {scans} AI scan(s).",
-        "kn": "ಈ ವಾರ: {crops} ಬೆಳೆಗಳು, {pending_tasks} ಬಾಕಿ ಕಾರ್ಯಗಳು, {scans} ಸ್ಕ್ಯಾನ್‌ಗಳು.",
-        "hi": "इस सप्ताह: {crops} सक्रिय फसलें, {pending_tasks} लंबित कार्य, और {scans} स्कैन।",
+        "en": "{crops} active crops, {pending_tasks} currently pending tasks; {scans} scans in the past seven completed days. Open Mitra for your weekly report.",
+        "kn": "{crops} ಸಕ್ರಿಯ ಬೆಳೆಗಳು, {pending_tasks} ಬಾಕಿ ಕೆಲಸಗಳು; ಕಳೆದ ಏಳು ದಿನಗಳಲ್ಲಿ {scans} ಸ್ಕ್ಯಾನ್. ವಾರದ ವರದಿಗಾಗಿ ಮಿತ್ರ ತೆರೆಯಿರಿ.",
+        "hi": "{crops} सक्रिय फसलें, {pending_tasks} लंबित कार्य; पिछले सात पूरे दिनों में {scans} स्कैन। साप्ताहिक रिपोर्ट के लिए मित्रा खोलें।",
     },
     "summary.monthly.title": {
         "en": "Monthly Finance Summary",
@@ -787,6 +806,12 @@ async def send_notification(
     lang = prefs.get("language", "en")
     is_security = category == "security" or bypass_prefs
 
+    # The new proactive channel must explicitly be opted in, including races with revocation.
+    if title_key in {"mitra.daily.title", "mitra.market.title", "mitra.weather.title"} and (
+        not prefs.get("mitra_proactive") or not prefs.get("in_app", True)
+    ):
+        return None
+
     # Respect category preference (security notifications always delivered)
     cat_pref = CATEGORY_PREF_MAP.get(category)
     if not is_security and cat_pref and not prefs.get(cat_pref, True):
@@ -1140,9 +1165,12 @@ async def run_scheduled_notifications(db, now_utc: Optional[datetime] = None) ->
             if local_now.weekday() == 0 and prefs.get("crop_reminders", True):
                 wk_key = f"weekly_sum:{uid}:{local_now.strftime('%Y-%W')}"
                 if await _claim_scheduled_job(db, wk_key):
-                    crops_cnt = await db["crops"].count_documents({"user_id": uid})
+                    from app.services.mitra_briefing import crop_filter
+                    end = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+                    start = end - timedelta(days=7)
+                    crops_cnt = await db["crops"].count_documents(crop_filter(uid))
                     tasks_cnt = await db["crop_tasks"].count_documents({"user_id": uid, "is_completed": False})
-                    scans_cnt = await db["disease_reports"].count_documents({"user_id": uid})
+                    scans_cnt = await db["disease_reports"].count_documents({"user_id": uid, "created_at": {"$gte": start.astimezone(timezone.utc), "$lt": end.astimezone(timezone.utc)}})
                     if crops_cnt or tasks_cnt or scans_cnt:
                         res = await send_notification(
                             db,
@@ -1152,7 +1180,7 @@ async def run_scheduled_notifications(db, now_utc: Optional[datetime] = None) ->
                             body_key="summary.weekly.body",
                             params={"crops": crops_cnt, "pending_tasks": tasks_cnt, "scans": scans_cnt},
                             priority="low",
-                            action_url="/dashboard",
+                            action_url="/agronomy",
                             dedup_key=wk_key,
                         )
                         if res:
@@ -1216,6 +1244,13 @@ async def run_scheduled_notifications(db, now_utc: Optional[datetime] = None) ->
                     if res:
                         created_counts["consultations"] += 1
 
+    # Phase 13: reuse this existing worker, with bounded opt-in batches and no paid channels.
+    try:
+        from app.services.mitra_briefing import run_daily_reminders
+        created_counts["mitra"] = await run_daily_reminders(db, now_dt, get_effective_preferences, send_notification, is_in_quiet_hours, claim=_claim_scheduled_job)
+    except Exception:
+        logger.warning("Mitra proactive reminder pass unavailable.")
+        created_counts["mitra"] = 0
     return created_counts
 
 

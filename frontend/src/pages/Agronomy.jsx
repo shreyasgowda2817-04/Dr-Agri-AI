@@ -1,3 +1,5 @@
+import { BriefingButtons } from '../components/chat/FarmBriefing';
+import MitraProactiveSettings from '../components/chat/MitraProactiveSettings';
 import MitraMemory from '../components/chat/MitraMemory';
 import CloudConsent from '../components/chat/CloudConsent';
 import MitraAnswerStatus from '../components/chat/MitraAnswerStatus';
@@ -80,7 +82,7 @@ const makeWelcomeMsg = (rawLang = 'en') => {
 };
 
 // ─── RICH MARKDOWN RENDERER ──────────────────────────────────────────
-const Agronomy = ({ embedded = false, owner }) => {
+const Agronomy = ({ embedded = false, owner, farmer }) => {
   const { t, i18n } = useTranslation();
 
   // State for History
@@ -588,6 +590,9 @@ const Agronomy = ({ embedded = false, owner }) => {
                 draftDisabled={loading || isListening || Boolean(attachedImage || input.trim())}
                 onDraft={query => { close(); setInput(query); }}
               />}
+              {farmer && <MitraProactiveSettings language={language} />}
+              {farmer && <BriefingButtons language={language} disabled={loading || isListening || Boolean(attachedImage || input.trim())}
+                onAsk={q => { close(); handleSend(q); }} />}
               {owner !== "guest" && <CloudConsent language={language} checked={cloud} onChange={allowCloud} />}
               <Link to={routes.expert[0]} onClick={close} className="gap-3 text-emerald-700 dark:text-emerald-300"><PhoneCall size={18}/>{label(routes.expert[1])}</Link>
               <details>
@@ -975,5 +980,6 @@ const Agronomy = ({ embedded = false, owner }) => {
 export default function ScopedAgronomy(props) {
   const user = useSelector(state => state.auth?.user);
   const owner = user?.id && !user.is_guest ? user.id : 'guest';
-  return <Agronomy key={owner} {...props} owner={owner}/>;
+  const farmer = owner !== 'guest' && String(user?.role || '').toUpperCase() === 'FARMER';
+  return <Agronomy key={owner} {...props} owner={owner} farmer={farmer}/>;
 }

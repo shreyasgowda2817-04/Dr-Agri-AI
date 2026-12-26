@@ -192,7 +192,11 @@ async def test_price_alerts_crud_triggers_market_notification_and_enforces_owner
 
     db["price_alerts"].insert_one = AsyncMock(side_effect=insert_alert)
     db["price_alerts"].delete_one = AsyncMock(side_effect=delete_alert_op)
-    db["market_prices"].find_one = AsyncMock(return_value={"modal_price": 2950})
+    # A current price alert requires a dated, official, per-quintal observation.
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+    quote = {"modal_price": 2950, "source": "Agmarknet Official Live API",
+             "date": datetime.combine(today, datetime.min.time()), "unit": "quintal"}
+    db["market_prices"].find_one = AsyncMock(return_value=quote)
 
     with patch("app.services.notification_service.send_notification", AsyncMock()) as mock_notify:
         created = await create_price_alert(
@@ -218,6 +222,23 @@ async def test_price_alerts_crud_triggers_market_notification_and_enforces_owner
     listed = await list_price_alerts(current_user=farmer, db=db)
     assert len(listed["alerts"]) == 1
     assert listed["alerts"][0]["id"] == created["id"]
+    assert listed["alerts"][0]["current_price"] == 2950
+    assert listed["alerts"][0]["price_date"] == today.isoformat()
+
+    # A prior-day observation must never trigger or be shown as a current price.
+    db["market_prices"].find_one.return_value = {**quote, "date": quote["date"] - timedelta(days=1)}
+    stale = await list_price_alerts(current_user=farmer, db=db)
+    assert stale["alerts"][0]["current_price"] is None
+    assert stale["alerts"][0]["triggered_now"] is False
+    with patch("app.services.notification_service.send_notification", AsyncMock()) as stale_notify:
+        stale_created = await create_price_alert(
+            PriceAlertCreate(crop="Tomato", state="Karnataka", district="Bengaluru",
+                             market="Yeshwanthpur", target_price=2800, condition="above"),
+            current_user=farmer, db=db,
+        )
+        assert stale_created["triggered_now"] is False
+        assert stale_created["current_price"] is None
+        stale_notify.assert_not_awaited()
 
     # Another farmer cannot delete this alert
     other_farmer = UserResponse(id="other-f", name="Suresh", email="s@agri.test", role="FARMER")

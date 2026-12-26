@@ -33,6 +33,7 @@ class WeatherData(BaseModel):
     retrieved_at: float
     fetched_at: str
     is_stale: bool = False
+    forecast_available: bool = False
     location_name: str
     source: str = "OpenWeatherMap"
 
@@ -55,7 +56,9 @@ async def fetch_weather_from_api(
             forecast_res = await client.get(forecast_url)
             forecast_data = forecast_res.json() if forecast_res.status_code == 200 else None
 
-            temp = current_data.get("main", {}).get("temp", 0)
+            if any(current_data.get("main", {}).get(k) is None for k in ("temp", "humidity")) or current_data.get("wind", {}).get("speed") is None:
+                return None
+            temp = current_data["main"]["temp"]
             feels_like = current_data.get("main", {}).get("feels_like", 0)
             humidity = current_data.get("main", {}).get("humidity", 0)
             wind_speed = current_data.get("wind", {}).get("speed", 0)
@@ -70,9 +73,12 @@ async def fetch_weather_from_api(
 
             rain_prob = 0.0
             forecast_desc = "No forecast available"
+            forecast_available = False
             if forecast_data and forecast_data.get("list"):
                 next_forecast = forecast_data["list"][0]
-                rain_prob = next_forecast.get("pop", 0) * 100
+                raw_pop = next_forecast.get("pop")
+                forecast_available = isinstance(raw_pop, (int, float)) and 0 <= raw_pop <= 1
+                rain_prob = raw_pop * 100 if forecast_available else 0.0
                 if next_forecast.get("weather"):
                     forecast_desc = next_forecast["weather"][0].get("description", "").title()
 
@@ -86,7 +92,7 @@ async def fetch_weather_from_api(
                 weather_condition=weather_desc,
                 cloud_coverage=clouds,
                 rain_probability=rain_prob,
-                forecast=forecast_desc,
+                forecast=forecast_desc, forecast_available=forecast_available,
                 retrieved_at=now_ts,
                 fetched_at=datetime.now(timezone.utc).isoformat(),
                 is_stale=False,
@@ -150,11 +156,14 @@ async def fetch_weather_from_open_meteo(
                 return None
             payload = res.json()
             curr = payload.get("current") or {}
-            if curr.get("temperature_2m") is None:
+            if any(curr.get(k) is None for k in ("temperature_2m", "relative_humidity_2m", "wind_speed_10m")):
                 return None
             hourly = payload.get("hourly") or {}
-            probs = hourly.get("precipitation_probability") or []
-            rain_prob = float(max(probs[:6]) if probs else 0.0)
+            current_hour = str(curr.get("time") or "")[:13]
+            upcoming = [p for t, p in zip(hourly.get("time") or [], hourly.get("precipitation_probability") or [])
+                        if current_hour and str(t)[:13] >= current_hour][:6]
+            probs = [p for p in upcoming if isinstance(p, (int, float)) and 0 <= p <= 100]
+            rain_prob = float(max(probs)) if probs else 0.0
             w_code = int(curr.get("weather_code") or 0)
             cond_desc = get_weather_code_status(w_code)
             wind_kmh = float(curr.get("wind_speed_10m") or 0.0)
@@ -169,7 +178,7 @@ async def fetch_weather_from_open_meteo(
                 weather_condition=cond_desc,
                 cloud_coverage=int(curr.get("cloud_cover") or 0),
                 rain_probability=rain_prob,
-                forecast=cond_desc,
+                forecast=cond_desc, forecast_available=bool(probs),
                 retrieved_at=now_ts,
                 fetched_at=datetime.now(timezone.utc).isoformat(),
                 is_stale=False,

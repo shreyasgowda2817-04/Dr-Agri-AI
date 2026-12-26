@@ -76,7 +76,11 @@ class _FakeCol:
                 self.docs[i] = d
                 return type("R", (), {"matched_count": 1, "modified_count": 1})()
         if upsert:
-            self.docs.append(dict(upd.get("$set", {})))
+            # MongoDB seeds an upsert document with equality filters and applies $setOnInsert.
+            doc = {k: v for k, v in (flt or {}).items() if not k.startswith("$") and not isinstance(v, dict)}
+            doc.update(upd.get("$setOnInsert", {}))
+            doc.update(upd.get("$set", {}))
+            self.docs.append(doc)
             return type("R", (), {"matched_count": 0, "modified_count": 1})()
         return type("R", (), {"matched_count": 0, "modified_count": 0})()
 
@@ -232,6 +236,17 @@ def test_notifications_rest_ownership_crud_prefs_push_and_reconnect_missed():
         assert put_p.status_code == 200
         got_p = client.get("/api/v1/notifications/preferences").json()["preferences"]
         assert got_p["quiet_hours_enabled"] is True and got_p["language"] == "kn"
+        assert got_p["mitra_proactive"] is False
+        # A farmer opt-in persists independently without resetting existing preferences.
+        assert client.put("/api/v1/notifications/preferences", json={"mitra_proactive": True}).status_code == 200
+        saved = client.get("/api/v1/notifications/preferences").json()["preferences"]
+        assert saved["mitra_proactive"] is True
+        assert saved["quiet_hours_enabled"] is True and saved["language"] == "kn"
+        active["u"] = _mk_user("u2")
+        assert client.get("/api/v1/notifications/preferences").json()["preferences"]["mitra_proactive"] is False
+        active["u"] = _mk_user("adm", role=UserRole.SUPER_ADMIN)
+        assert client.put("/api/v1/notifications/preferences", json={"mitra_proactive": True}).status_code == 403
+        active["u"] = _mk_user("u1")
 
         # Honest push config + subscribe + unsubscribe
         assert client.get("/api/v1/notifications/push/config").status_code == 200

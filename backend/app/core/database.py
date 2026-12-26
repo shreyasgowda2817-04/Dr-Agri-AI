@@ -78,6 +78,8 @@ async def connect_to_databases():
         )
         await db_instance.db["notifications"].create_index("expires_at", expireAfterSeconds=0)
         await db_instance.db["notification_preferences"].create_index("user_id", unique=True)
+        await db_instance.db["notification_preferences"].create_index([("mitra_proactive", 1), ("mitra_next_due_at", 1), ("user_id", 1)])
+        await db_instance.db["crop_tasks"].create_index([("user_id", 1), ("is_completed", 1), ("completed_at", 1)])
         await db_instance.db["push_subscriptions"].create_index("endpoint", unique=True)
         await db_instance.db["push_subscriptions"].create_index("user_id")
         await db_instance.db["notification_jobs"].create_index("job_key", unique=True)
