@@ -9,6 +9,8 @@ import unicodedata
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 
+from app.services.crop_catalog import CROP_MULTILINGUAL_ALIASES
+
 CROP_DATABASE = {
     "tomato": {
         "name": "Tomato",
@@ -363,6 +365,31 @@ CROP_DATABASE = {
     }
 }
 
+
+# Market aliases describe commodities too. Exclude generic words and processed
+# products that do not reliably identify a farmer's growing crop.
+_MARKET_ONLY_ALIASES = {
+    "gram", "soya", "copra", "elaneer", "ಎಳನೀರು", "jaggery", "gur", "bella", "ಬೆಲ್ಲ",
+    "गुड़", "chawal", "akki", "ಅಕ್ಕಿ", "चावल", "sonth", "paak", "aam", "आम",
+    "cluster beans", "french beans", "avare",
+}
+_CROP_KEYS = {"paddy": "rice"}
+_CROP_DISPLAY_NAMES = {"ragi": "Ragi (finger millet)", "tur": "Pigeon pea (tur)",
+                       "soyabean": "Soybean", "foxtail": "Foxtail millet", "jowar": "Jowar (sorghum)",
+                       "bajra": "Bajra (pearl millet)", "bengal gram": "Chickpea (Bengal gram)"}
+_CROP_LOOKUP = {key: {**data, "synonyms": tuple(data["synonyms"])}
+                for key, data in CROP_DATABASE.items()}
+for market_key, aliases in CROP_MULTILINGUAL_ALIASES.items():
+    key = _CROP_KEYS.get(market_key, market_key)
+    crop = _CROP_LOOKUP.setdefault(key, {
+        "name": _CROP_DISPLAY_NAMES.get(key, key.title()), "stages": {}, "synonyms": ()
+    })
+    crop["synonyms"] = tuple(dict.fromkeys((*crop["synonyms"], *
+        (alias for alias in aliases if alias not in _MARKET_ONLY_ALIASES))))
+# Ragi's regional names that are not already in the market service.
+_CROP_LOOKUP["ragi"]["synonyms"] += ("रागी", "मंडुआ", "नाचनी", "రాగి", "கேழ்வரகு", "ಕೆಪ್ಪು ರಾಗಿ", "ರಾಗಿ ಬೆಳೆ")
+
+
 EDUCATIONAL_TOPICS = {
     "crop": {
         "keywords": [
@@ -518,10 +545,41 @@ def _contains(text, words):
                if w.isascii() else w in text for w in words)
 
 
+_CROP_PATTERNS = tuple(
+    (key, re.compile(re.escape(_normalized(alias))), any("\u0c80" <= ch <= "\u0cff" for ch in alias))
+    for key, data in _CROP_LOOKUP.items() for alias in sorted(set((key, *data.get("synonyms", ()))))
+)
+
+
 def detect_crops_in_text(text):
+    """Recognize exact crop aliases, resolving nested aliases to the longer one."""
     q = _normalized(text)
-    return [key for key, data in CROP_DATABASE.items()
-            if _contains(q, (key, *data.get("synonyms", [])))]
+    def word_char(ch):
+        return bool(ch and (ch.isalnum() or unicodedata.category(ch).startswith("M") or ch in "_‌‍"))
+    # Common Kannada crop suffixes (e.g. ರಾಗಿಗೆ, ರಾಗಿಯಲ್ಲಿ).
+    suffixes = ("ಯಲ್ಲಿ", "ಯನ್ನು", "ಯಿಂದ", "ಗೆ", "ಯ")
+    hits = []
+    for key, pattern, kannada in _CROP_PATTERNS:
+        for match in pattern.finditer(q):
+            left, right = match.span()
+            if left and word_char(q[left - 1]):
+                continue
+            if right < len(q) and word_char(q[right]):
+                if not kannada:
+                    continue
+                end = next((right + len(suffix) for suffix in suffixes
+                            if q.startswith(suffix, right)
+                            and (right + len(suffix) == len(q) or not word_char(q[right + len(suffix)]))), None)
+                if end is None:
+                    continue
+                right = end
+            hits.append((left, right, key))
+    # Exact distinct aliases may identify multiple crops; avoid counting the
+    # shorter "jola" inside a longer "mekkejola" or "gram" in a pulse name.
+    keys = {key for left, right, key in hits
+            if not any(other_key != key and a <= left and b >= right and (a < left or b > right)
+                       for a, b, other_key in hits)}
+    return [key for key in _CROP_LOOKUP if key in keys]
 
 
 def detect_crop_in_text(text: str) -> Optional[str]:
@@ -538,7 +596,7 @@ def detect_stage_in_text(text: str) -> Optional[str]:
     
     stage_keywords = {
         "flowering": ["flowering", "bloom", "blooming", "flower stage", "फूल", "ಹೂವಾಡುವ", "ಹೂವು", "పూత", "பூக்கும்"],
-        "fruiting": ["fruiting", "fruit set", "grain filling", "pod filling", "tuber bulking", "फल बनने", "फल आने", "ಕಾಯಿ ಕಟ್ಟುವ", "ಕಾಳು ತುಂಬುವ", "కాయ దశ", "காய் பிடிக்கும்"],
+        "fruiting": ["fruiting", "fruit set", "grain filling", "grain-filling", "दाना भरने", "గింజ నిండే", "தானியம் நிரம்பும்", "pod filling", "tuber bulking", "फल बनने", "फल आने", "ಕಾಯಿ ಕಟ್ಟುವ", "ಕಾಳು ತುಂಬುವ", "కాయ దశ", "காய் பிடிக்கும்"],
         "vegetative": ["vegetative", "vegetative growth", "branching", "tillering", "knee high", "बढ़वार", "ಬೆಳವಣಿಗೆ", "ఎదుగుదల", "வளர்ச்சி"],
         "seedling": ["seedling", "seedlings", "nursery", "sowing", "transplanting", "germination", "पौध", "ಸಸಿ", "ನಾಟಿ", "நாற்று", "నారు"]
     }
@@ -661,6 +719,15 @@ _STAGE_OPTIONS = {
     "te": ("నారు దశ", "ఎదుగుదల", "పూత దశ", "కాయ దశ"),
     "ta": ("நாற்று", "வளர்ச்சி நிலை", "பூக்கும் நிலை", "காய் பிடிக்கும் நிலை"),
 }
+_CEREAL_CROPS = {"rice", "wheat", "maize", "ragi", "jowar", "bajra", "foxtail"}
+_GRAIN_STAGE = {"en": "Grain filling", "kn": "ಕಾಳು ತುಂಬುವ ಹಂತ", "hi": "दाना भरने की अवस्था",
+                "te": "గింజ నిండే దశ", "ta": "தானியம் நிரம்பும் நிலை"}
+
+def _stage_options(lang, crop_key=None):
+    options = _STAGE_OPTIONS.get(lang, _STAGE_OPTIONS["en"])
+    return (*options[:3], _GRAIN_STAGE.get(lang, _GRAIN_STAGE["en"])) if crop_key in _CEREAL_CROPS else options
+
+
 _DISEASE_TERMS = {
     "blight": ("blight", "alternaria", "phytophthora"),
     "curl": ("leaf curl virus", "tolcv"),
@@ -772,13 +839,18 @@ def dialogue_suggestions(query, language, history=()):
     lang = _normalize_lang_code(language, query)
     slots = dialogue_slots(query, history)
     if slots["topic"] == "fertilizer" and not slots["crops"]:
-        return list(_say(lang, ("Tomato", "Rice", "Chilli"), ("ಟೊಮೆಟೊ", "ಭತ್ತ", "ಮೆಣಸಿನಕಾಯಿ"),
-                         ("टमाटर", "धान", "मिर्च"), ("టమోటా", "వరి", "మిరప"), ("தக்காளி", "நெல்", "மிளகாய்")))
+        return list(_say(lang, ("Tomato", "Rice", "Ragi", "Chilli"), ("ಟೊಮೆಟೊ", "ಭತ್ತ", "ರಾಗಿ", "ಮೆಣಸಿನಕಾಯಿ"),
+                         ("टमाटर", "धान", "रागी", "मिर्च"), ("టమోటా", "వరి", "రాగి", "మిరప"), ("தக்காளி", "நெல்", "கேழ்வரகு", "மிளகாய்")))
     if slots["topic"] == "fertilizer" and not slots["stage"] and len(slots["crops"]) == 1:
-        return list(_STAGE_OPTIONS.get(lang, _STAGE_OPTIONS["en"]))
+        return list(_stage_options(lang, slots["crops"][0]))
     if slots["topic"] == "disease" and len(slots["crops"]) == 1 and not slots["leaf_location"]:
         return list(_say(lang, ("Older leaves", "New leaves", "Both leaves"), ("ಹಳೆಯ ಎಲೆಗಳು", "ಹೊಸ ಎಲೆಗಳು", "ಎರಡೂ"),
                          ("पुरानी पत्तियाँ", "नई पत्तियाँ", "दोनों")))
+    if len(slots["crops"]) == 1 and not slots["topic"]:
+        crop_name = _CROP_LOOKUP[slots["crops"][0]]["name"]
+        return list(_say(lang, (f"{crop_name} fertilizer", f"{crop_name} irrigation", f"{crop_name} disease"),
+                         (f"{crop_name} ಗೊಬ್ಬರ", f"{crop_name} ನೀರಾವರಿ", f"{crop_name} ರೋಗ"),
+                         (f"{crop_name} खाद", f"{crop_name} सिंचाई", f"{crop_name} रोग")))
     # Explicit, self-contained next questions; never suggest a dosage or invent symptoms.
     return list(_say(lang, ("How do I check soil moisture?", "How can I scan my crop?", "How can I talk to an expert?"),
                      ("ಮಣ್ಣಿನ ತೇವಾಂಶ ಪರಿಶೀಲಿಸುವುದು ಹೇಗೆ?", "ಬೆಳೆ ಸ್ಕ್ಯಾನ್ ಮಾಡುವುದು ಹೇಗೆ?", "ತಜ್ಞರನ್ನು ಸಂಪರ್ಕಿಸುವುದು ಹೇಗೆ?"),
@@ -799,8 +871,8 @@ def _ask_crop(lang, symptom=False):
                 "మీరు ఏ పంట సాగు చేస్తున్నారు?", "நீங்கள் எந்த பயிரை வளர்க்கிறீர்கள்?")
 
 
-def _ask_stage(crop, lang):
-    choices = " / ".join(_STAGE_OPTIONS.get(lang, _STAGE_OPTIONS["en"]))
+def _ask_stage(crop, lang, crop_key=None):
+    choices = " / ".join(_stage_options(lang, crop_key))
     return _say(lang, f"What stage is your **{crop}** crop in? {choices}?",
                 f"ನಿಮ್ಮ **{crop}** ಬೆಳೆ ಯಾವ ಹಂತದಲ್ಲಿದೆ? {choices}?",
                 f"आपकी **{crop}** फसल किस अवस्था में है? {choices}?",
@@ -853,10 +925,10 @@ def build_agronomy_expert_response(
     slots = dialogue_slots(query, history)
     crops, stage, topic = slots["crops"], slots["stage"], slots["topic"]
     if len(crops) > 1:
-        return _say(lang, f"Which crop do you want to focus on: **{' / '.join(CROP_DATABASE[c]['name'] for c in crops)}**?",
-                    f"ಯಾವ ಬೆಳೆಯ ಬಗ್ಗೆ ತಿಳಿಯಬೇಕು: **{' / '.join(CROP_DATABASE[c]['name'] for c in crops)}**?",
-                    f"किस फसल पर ध्यान देना है: **{' / '.join(CROP_DATABASE[c]['name'] for c in crops)}**?")
-    crop = CROP_DATABASE[crops[0]] if crops else None
+        return _say(lang, f"Which crop do you want to focus on: **{' / '.join(_CROP_LOOKUP[c]['name'] for c in crops)}**?",
+                    f"ಯಾವ ಬೆಳೆಯ ಬಗ್ಗೆ ತಿಳಿಯಬೇಕು: **{' / '.join(_CROP_LOOKUP[c]['name'] for c in crops)}**?",
+                    f"किस फसल पर ध्यान देना है: **{' / '.join(_CROP_LOOKUP[c]['name'] for c in crops)}**?")
+    crop = _CROP_LOOKUP[crops[0]] if crops else None
     name = crop["name"] if crop else None
 
     # Never treat today's measurements as tomorrow's forecast or approve spraying.
@@ -907,7 +979,7 @@ def build_agronomy_expert_response(
             # The existing caller supplies consenting owner-scoped crop names only.
             saved = detect_crops_in_text(user_context) if user_context else []
             if len(saved) == 1:
-                saved_name = CROP_DATABASE[saved[0]]["name"]
+                saved_name = _CROP_LOOKUP[saved[0]]["name"]
                 return _say(lang, f"Your saved crops include **{saved_name}**. Is that the crop you mean, or a different one?",
                             f"ನಿಮ್ಮ ಉಳಿಸಿದ ಬೆಳೆಗಳಲ್ಲಿ **{saved_name}** ಇದೆ. ಅದೇ ಬೆಳೆಯೇ ಅಥವಾ ಬೇರೆ ಬೆಳೆಯೇ?",
                             f"आपकी दर्ज फसल में **{saved_name}** है। क्या उसी की बात है या किसी और फसल की?")
@@ -917,12 +989,17 @@ def build_agronomy_expert_response(
                 "Fertilizer selection depends on growth stage and a soil test for nitrogen, phosphorus and potassium (NPK), not crop name alone.",
                 "ಗೊಬ್ಬರದ ಆಯ್ಕೆ ಬೆಳವಣಿಗೆಯ ಹಂತ ಮತ್ತು ಸಾರಜನಕ, ರಂಜಕ, ಪೊಟ್ಯಾಸಿಯಮ್ (NPK) ಮಣ್ಣಿನ ಪರೀಕ್ಷೆಯನ್ನು ಅವಲಂಬಿಸುತ್ತದೆ.",
                 "खाद का चयन विकास अवस्था और नाइट्रोजन, फास्फोरस, पोटैशियम (NPK) की मिट्टी जांच पर निर्भर करता है।")
-            return background + "\n\n" + _ask_stage(name, lang)
+            return background + "\n\n" + _ask_stage(name, lang, crops[0])
         if slots["q"] in {"no soil test", "no test yet", "not tested"}:
             return _say(lang, f"Without a soil test for **{name}**, avoid guessing a fertilizer dose. Open the soil tools or ask a local agronomist to help interpret a test before selecting a product.",
                         f"**{name}** ಬೆಳೆಗೆ ಮಣ್ಣು ಪರೀಕ್ಷೆ ಇಲ್ಲದೆ ಗೊಬ್ಬರದ ಪ್ರಮಾಣ ಊಹಿಸಬೇಡಿ. ಮಣ್ಣು ಪರೀಕ್ಷೆ ಸಾಧನ ಅಥವಾ ತಜ್ಞರ ಸಹಾಯ ಪಡೆಯಿರಿ.",
                         f"**{name}** के लिए मिट्टी जांच के बिना खाद की मात्रा का अंदाजा न लगाएं। मिट्टी जांच या स्थानीय विशेषज्ञ की सहायता लें।")
-        stage_name = _STAGE_OPTIONS.get(lang, _STAGE_OPTIONS["en"])[("seedling", "vegetative", "flowering", "fruiting").index(stage)]
+        stage_name = _stage_options(lang, crops[0])[("seedling", "vegetative", "flowering", "fruiting").index(stage)]
+        if crops[0] not in CROP_DATABASE:
+            return _say(lang,
+                f"**{name} — {stage_name}.** I recognize this crop, but I do not have a verified crop-specific fertilizer schedule. A soil test and previous fertilizer applications are needed before selecting a product or dose. Do you have a soil test result, or would you like to consult an agronomist?",
+                f"**{name} — {stage_name}.** ಈ ಬೆಳೆಯನ್ನು ಗುರುತಿಸಿದ್ದೇನೆ, ಆದರೆ ಬೆಳೆಗೆ ನಿರ್ದಿಷ್ಟವಾಗಿ ಪರಿಶೀಲಿಸಿದ ಗೊಬ್ಬರ ವೇಳಾಪಟ್ಟಿ ನನ್ನಲ್ಲಿಲ್ಲ. ಮಣ್ಣು ಪರೀಕ್ಷೆ ಮತ್ತು ಹಿಂದಿನ ಗೊಬ್ಬರ ಬಳಕೆ ತಿಳಿದ ನಂತರವೇ ಗೊಬ್ಬರ ಆಯ್ಕೆಮಾಡಿ. ಮಣ್ಣು ಪರೀಕ್ಷೆಯ ವರದಿ ಇದೆಯೇ? ತಜ್ಞರ ಸಲಹೆ ಬೇಕೇ?",
+                f"**{name} — {stage_name}।** मैं इस फसल को पहचानता हूँ, लेकिन मेरे पास इसकी सत्यापित खाद अनुसूची नहीं है। उत्पाद या मात्रा चुनने से पहले मिट्टी जांच और पिछली खाद की जानकारी चाहिए। क्या मिट्टी जांच की रिपोर्ट है, या विशेषज्ञ की सहायता चाहिए?")
         field_note = ""
         if lang == "en":
             action = crop.get("stages", {}).get(stage, {}).get("action", "")
@@ -948,6 +1025,11 @@ def build_agronomy_expert_response(
         return _say(lang, f"**{name} — crop management.** Check soil moisture around the roots, inspect leaves regularly for changes, and use a soil test to plan nutrition. Which area would you like to explore: nutrition, irrigation, or pest management?",
                     f"**{name} — ಬೆಳೆ ನಿರ್ವಹಣೆ.** ಬೇರುಗಳ ಸುತ್ತ ಮಣ್ಣಿನ ತೇವಾಂಶ ಮತ್ತು ಎಲೆಗಳ ಬದಲಾವಣೆಗಳನ್ನು ಪರಿಶೀಲಿಸಿ. ಮಣ್ಣು ಪರೀಕ್ಷೆಯಿಂದ ಪೋಷಣೆ ಯೋಜಿಸಿ. ಪೋಷಣೆ, ನೀರಾವರಿ ಅಥವಾ ಕೀಟ ನಿರ್ವಹಣೆ ಬಗ್ಗೆ ಕೇಳಬೇಕೇ?",
                     f"**{name} — फसल प्रबंधन।** जड़ों के पास मिट्टी की नमी और पत्तियों के बदलाव जांचें। मिट्टी जांच से पोषण की योजना बनाएं। पोषण, सिंचाई या कीट प्रबंधन पर जानकारी चाहिए?")
+    if crop and crops[0] not in CROP_DATABASE:
+        return _say(lang,
+            f"You're asking about **{name}**. I recognize the crop; which topic would you like help with: fertilizer, crop health, or irrigation?",
+            f"ನೀವು **{name}** ಬಗ್ಗೆ ಕೇಳುತ್ತಿದ್ದೀರಿ. ಬೆಳೆಯನ್ನು ಗುರುತಿಸಿದ್ದೇನೆ. ಗೊಬ್ಬರ, ಬೆಳೆ ಆರೋಗ್ಯ ಅಥವಾ ನೀರಾವರಿ ಬಗ್ಗೆ ಸಹಾಯ ಬೇಕೇ?",
+            f"आप **{name}** के बारे में पूछ रहे हैं। फसल की पहचान है। खाद, फसल स्वास्थ्य या सिंचाई में कौन-सी मदद चाहिए?")
     if crop:
         stages = ", ".join(_STAGE_OPTIONS.get(lang, _STAGE_OPTIONS["en"])[("seedling", "vegetative", "flowering", "fruiting").index(k)]
                            for k in crop.get("stages", {}) if k in ("seedling", "vegetative", "flowering", "fruiting"))

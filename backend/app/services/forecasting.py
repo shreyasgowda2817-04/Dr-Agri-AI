@@ -18,6 +18,7 @@ from sklearn.ensemble import RandomForestRegressor
 
 from app.core.config import _BACKEND_ENV_FILE, settings
 from app.core.database import db_instance
+from app.services.crop_catalog import CROP_MULTILINGUAL_ALIASES
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -31,54 +32,6 @@ CATEGORY_RULES = [
     ("Vegetables", ("tomato", "onion", "potato", "brinjal", "cabbage", "cauliflower", "okra", "bhindi", "beans", "carrot", "radish", "raddish", "pumpkin", "cucumber", "cucumbar", "gourd", "drumstick", "capsicum", "spinach", "beetroot", "sweet potato", "tapioca", "elephant yam", "pea")),
     ("Commercial Crops", ("arecanut", "cotton", "sugarcane", "coffee", "tea", "rubber", "tobacco", "jute", "cashew", "cocoa", "betel")),
 ]
-
-CROP_MULTILINGUAL_ALIASES: Dict[str, tuple] = {
-    "tomato": ("tomato", "tomatoes", "tamatar", "tamoto", "tameta", "ಟೊಮೆಟೊ", "टमाटर"),
-    "onion": ("onion", "onions", "pyaz", "pyaaz", "kanda", "eerulli", "irulli", "vengayam", "ಈರುಳ್ಳಿ", "प्याज"),
-    "potato": ("potato", "potatoes", "aloo", "aalu", "alu", "batata", "batate", "alugadde", "ಆಲೂಗಡ್ಡೆ", "आलू"),
-    "ragi": ("ragi", "raagi", "finger millet", "nachni", "mandua", "ರಾಗಿ", "रागी"),
-    "paddy": ("paddy", "rice", "dhan", "dhaan", "chawal", "bhatta", "akki", "nellu", "ಭತ್ತ", "ಅಕ್ಕಿ", "धान", "चावल"),
-    "wheat": ("wheat", "gehu", "gehun", "godhi", "ಗೋಧಿ", "गेहूं"),
-    "maize": ("maize", "corn", "makka", "makkai", "bhutta", "mekkejola", "ಮೆಕ್ಕೆಜೋಳ", "ಮಕ್ಕಜೋಳ", "मक्का"),
-    "jowar": ("jowar", "sorghum", "jola", "ಜೋಳ", "ज्वार"),
-    "bajra": ("bajra", "pearl millet", "sajje", "cumbu", "ಸಜ್ಜೆ", "बाजरा"),
-    "foxtail": ("foxtail millet", "navane", "kangni", "ನವಣೆ", "कंगनी"),
-    "arecanut": ("arecanut", "areca", "betelnut", "supari", "adike", "adake", "paak", "ಅಡಿಕೆ", "सुपारी"),
-    "coconut": ("coconut", "copra", "nariyal", "tengu", "elaneer", "ತೆಂಗು", "ತೆಂಗಿನಕಾಯಿ", "ಎಳನೀರು", "नारियल"),
-    "groundnut": ("groundnut", "peanut", "peanuts", "moongfali", "mungfali", "shengdana", "kadalekai", "shenga", "ಕಡಲೆಕಾಯಿ", "ಶೇಂಗಾ", "मूंगफली"),
-    "soyabean": ("soyabean", "soybean", "soya", "ಸೋಯಾಬೀನ್", "सोयाबीन"),
-    "sunflower": ("sunflower", "surajmukhi", "ಸೂರ್ಯಕಾಂತಿ", "सूरजमुखी"),
-    "cotton": ("cotton", "kapas", "kappas", "hatti", "ಹತ್ತಿ", "कपास"),
-    "sugarcane": ("sugarcane", "ganna", "kabbu", "jaggery", "gur", "bella", "ಕಬ್ಬು", "ಬೆಲ್ಲ", "गन्ना", "गुड़"),
-    "coffee": ("coffee", "kaapi", "kafi", "arabica", "robusta", "ಕಾಫಿ", "कॉफी"),
-    "tur": ("tur", "toor", "tuvar", "arhar", "red gram", "togari", "ತೊಗರಿ", "ತೊಗರಿಬೇಳೆ", "अरहर", "तूर"),
-    "bengal gram": ("bengal gram", "chana", "channa", "gram", "chickpea", "kadale", "ಕಡಲೆ", "चना"),
-    "green gram": ("green gram", "moong", "mung", "hesaru", "ಹೆಸರುಕಾಳು", "मूंग"),
-    "black gram": ("black gram", "urad", "urd", "uddina", "ಉದ್ದಿನಕಾಳು", "उड़द"),
-    "horse gram": ("horse gram", "kulthi", "huruli", "hurali", "ಹುರುಳಿ", "कुलथी"),
-    "chilli": ("chilli", "chili", "chilly", "chillies", "mirch", "mirchi", "menasinkayi", "byadgi", "ಮೆಣಸಿನಕಾಯಿ", "मिर्च"),
-    "turmeric": ("turmeric", "haldi", "arishina", "arisina", "ಅರಿಶಿನ", "हल्दी"),
-    "ginger": ("ginger", "adrak", "sonth", "shunti", "ಶುಂಠಿ", "अदरक"),
-    "garlic": ("garlic", "lahsun", "lasun", "bellulli", "ಬೆಳ್ಳುಳ್ಳಿ", "लहसुन"),
-    "coriander": ("coriander", "dhaniya", "kothmir", "kottambari", "ಕೊತ್ತಂಬರಿ", "धनिया"),
-    "mango": ("mango", "mangoes", "aam", "mavina", "mavu", "ಮಾವು", "ಮಾವಿನಹಣ್ಣು", "आम"),
-    "banana": ("banana", "bananas", "kela", "balehannu", "bale", "yelakki", "elakki", "ಬಾಳೆಹಣ್ಣು", "केला"),
-    "pomegranate": ("pomegranate", "anar", "dalimbe", "daalimbe", "ದಾಳಿಂಬೆ", "अनार"),
-    "grapes": ("grapes", "angoor", "drakshi", "ದ್ರಾಕ್ಷಿ", "अंगूर"),
-    "sapota": ("sapota", "chikoo", "chiku", "chikoos", "ಸಪೋಟ", "ಚಿಕ್ಕು", "चीकू"),
-    "mousambi": ("mousambi", "mosambi", "sweet lime", "ಮೂಸಂಬಿ", "मौसंबी"),
-    "rose": ("rose", "gulab", "gulabi", "ಗುಲಾಬಿ", "गुलाब"),
-    "jasmine": ("jasmine", "mallige", "kakada", "chameli", "mogra", "ಮಲ್ಲಿಗೆ", "चमेली"),
-    "marigold": ("marigold", "genda", "chendu", "ಚೆಂಡು ಹೂ", "गेंदा"),
-    "ladies finger": ("ladies finger", "lady finger", "okra", "bhindi", "bhendi", "bendekai", "ಬೆಂಡೆಕಾಯಿ", "भिंडी"),
-    "bottle gourd": ("bottle gourd", "lauki", "ghiya", "dudhi", "sorekayi", "ಸೋರೆಕಾಯಿ", "लौकी"),
-    "bitter gourd": ("bitter gourd", "karela", "hagalkai", "ಹಾಗಲಕಾಯಿ", "करेला"),
-    "beans": ("beans", "french beans", "cluster beans", "avare", "ಬೀನ್ಸ್", "फलियां"),
-    "brinjal": ("brinjal", "eggplant", "aubergine", "baingan", "badanekai", "ಬದನೆಕಾಯಿ", "बैंगन"),
-    "cabbage": ("cabbage", "patta gobhi", "band gobhi", "elekosu", "ಎಲೆಕೋಸು", "पत्ता गोभी"),
-    "cauliflower": ("cauliflower", "phool gobhi", "gobi", "hookosu", "ಹೂಕೋಸು", "फूलगोभी"),
-    "carrot": ("carrot", "carrots", "gajar", "gajjari", "ಕ್ಯಾರೆಟ್", "गाजर"),
-}
 
 _NLP_STOPWORDS = {
     "what", "whats", "is", "the", "of", "for", "in", "at", "to", "on", "show", "me",
