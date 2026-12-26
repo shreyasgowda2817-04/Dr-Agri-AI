@@ -711,7 +711,7 @@ function Widget({ owner, hidden, preferred }) {
       className={
         open
           ? 'fixed inset-0 z-[200] pointer-events-none md:inset-auto md:bottom-6 md:right-6'
-          : 'fixed bottom-20 mb-[calc(1rem+env(safe-area-inset-bottom,0px))] md:mb-0 md:bottom-6 right-3 sm:right-6 z-[45]'
+          : 'fixed bottom-[calc(16px+max(var(--mitra-bar-height,80px),env(safe-area-inset-bottom,0px)))] right-4 md:bottom-6 md:right-6 z-[45]'
       }
     >
       {!open ? (

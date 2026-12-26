@@ -229,7 +229,7 @@ describe('Chatbot AI & Agronomy Assistant Multi-Turn Integration', () => {
       expect(launcher.textContent).toContain('Mitra');
       expect(launcher.textContent).toContain('AI');
       expect(launcher.parentElement.className).toContain('z-[45]');
-      expect(launcher.parentElement.className).toContain('bottom-20');
+      expect(launcher.parentElement.className).toContain('var(--mitra-bar-height,80px)');
       expect(launcher.parentElement.className).toContain('env(safe-area-inset-bottom,0px)');
 
       fireEvent.click(launcher);

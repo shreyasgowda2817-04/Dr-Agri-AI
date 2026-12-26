@@ -207,12 +207,12 @@ describe('Admin Dashboard Mobile Responsiveness', () => {
       </Provider>
     );
 
-    // Chatbot widget container must have mobile bottom-20 and desktop bottom-6
+    // Chatbot widget container must have mobile bar clearance and desktop bottom-6
     const widgetContainer = container.firstChild;
-    expect(widgetContainer.className).toContain('bottom-20');
+    expect(widgetContainer.className).toContain('var(--mitra-bar-height,80px)');
     expect(widgetContainer.className).toContain('md:bottom-6');
-    expect(widgetContainer.className).toContain('right-3');
-    expect(widgetContainer.className).toContain('sm:right-6');
+    expect(widgetContainer.className).toContain('right-4');
+    expect(widgetContainer.className).toContain('md:right-6');
 
     // Chat launcher button is within the viewport
     const chatBtn = screen.getByRole('button', { name: /Open AI Assistant/i });
