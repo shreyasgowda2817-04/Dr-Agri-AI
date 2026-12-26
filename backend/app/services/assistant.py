@@ -191,8 +191,6 @@ def localized(text, lang):
 
 def market_crop(query):
     crops = detect_crops_in_text(query)
-    if re.search(r"\bragi\b|ರಾಗಿ|रागी", query, re.I):
-        crops.append("ragi")
     return crops[0] if len(crops) == 1 else None
 
 

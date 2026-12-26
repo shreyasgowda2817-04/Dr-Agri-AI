@@ -285,3 +285,38 @@ def test_agronomy_knowledge_kannada_and_hindi_localizers():
 
 
 
+
+@pytest.mark.asyncio
+async def test_ragi_followup_regression():
+    """Exact farmer-reported interaction through the production chat route."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        first = await ac.post("/api/v1/chat/message", json={
+            "message": "What fertilizer should I use?",
+            "language": "en-US", "allow_cloud": False, "use_farm_context": False,
+        })
+        assert first.status_code == 200
+        assert "which crop" in first.json()["reply"].lower()
+        history = [{"role": "user", "content": "What fertilizer should I use?"}]
+        second = await ac.post("/api/v1/chat/message", json={
+            "message": "Ragi", "history": history,
+            "language": "en-US", "allow_cloud": False, "use_farm_context": False,
+        })
+        assert second.status_code == 200
+        answer = second.json()
+        assert answer["intent"] == "agronomy"
+        assert "Ragi" in answer["reply"] and "What stage" in answer["reply"]
+        assert "Grain filling" in answer["follow_up_suggestions"]
+        third = await ac.post("/api/v1/chat/message", json={
+            "message": "Grain filling", "history": history + [{"role": "user", "content": "Ragi"}],
+            "language": "en-US", "allow_cloud": False, "use_farm_context": False,
+        })
+        assert third.status_code == 200
+        assert "Ragi" in third.json()["reply"] and "soil test" in third.json()["reply"]
+        assert "kg/acre" not in third.json()["reply"]
+        kn = await ac.post("/api/v1/chat/message", json={
+            "message": "ರಾಗಿ", "history": [{"role": "user", "content": "ಗೊಬ್ಬರ ಬೇಕು"}],
+            "language": "auto", "allow_cloud": False, "use_farm_context": False,
+        })
+        assert kn.status_code == 200
+        assert "ಯಾವ ಹಂತ" in kn.json()["reply"]
+        assert "ಕಾಳು ತುಂಬುವ ಹಂತ" in kn.json()["follow_up_suggestions"]
