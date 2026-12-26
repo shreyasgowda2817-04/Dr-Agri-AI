@@ -1,9 +1,8 @@
 import { useTranslation } from 'react-i18next';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
-import { fetchUser } from '../store/slices/authSlice';
-import api from '../services/api';
+import { fetchUser, setUser } from '../store/slices/authSlice';
 import {
   MapPin,
   ArrowRight,
@@ -15,13 +14,29 @@ import {
   User,
   Droplets,
   Sprout,
+  AlertTriangle,
+  RefreshCw,
+  WifiOff,
+  Loader2,
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import { LogoIcon } from '../components/common/AppLogo';
 import { applyDocumentLanguage } from '../utils/languageUtils';
 import { getRoleHomeRoute } from '../utils/roleRouting';
+import { isOfflineBrowser } from '../utils/apiConfig';
+import {
+  readOnboardingDraft,
+  writeOnboardingDraft,
+  clearOnboardingDraft,
+  getPendingOnboardingSync,
+  queuePendingOnboardingSync,
+  clearPendingOnboardingSync,
+  markOnboardingPostponed,
+  clearOnboardingPostponed,
+  generateOnboardingIdempotencyKey,
+  submitOnboardingProfile,
+} from '../utils/onboardingSync';
 
-const DRAFT_KEY = 'dr_agri_onboarding_draft';
 const INDIAN_STATES = [
   'Karnataka',
   'Maharashtra',
@@ -63,43 +78,45 @@ const ALERT_TOPICS = [
   { id: 'schemes', label: 'Government Schemes' },
 ];
 
-const readDraft = () => {
-  try {
-    const raw = localStorage.getItem(DRAFT_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-};
-
 const Onboarding = () => {
   const { t, i18n } = useTranslation();
-  const draft = readDraft();
+  const { user, isAuthenticated } = useSelector((state) => state.auth);
+  const userId = user?.id || user?._id || null;
+  const draft = readOnboardingDraft(userId);
+  const pendingQueued = getPendingOnboardingSync(userId);
 
   const [step, setStep] = useState(Number(draft.step) >= 1 && Number(draft.step) <= 5 ? Number(draft.step) : 1);
   const [preferredLanguage, setPreferredLanguage] = useState(
     draft.preferredLanguage || i18n?.language || 'en'
   );
-  const [stateName, setStateName] = useState(draft.stateName || 'Karnataka');
+  const [stateName, setStateName] = useState(draft.stateName || '');
   const [district, setDistrict] = useState(draft.district || '');
   const [village, setVillage] = useState(draft.village || '');
-  const [farmType, setFarmType] = useState(draft.farmType || 'individual');
+  const [farmType, setFarmType] = useState(draft.farmType || '');
   const [farmSize, setFarmSize] = useState(draft.farmSize || '');
   const [crops, setCrops] = useState(Array.isArray(draft.crops) ? draft.crops : []);
-  const [soilType, setSoilType] = useState(draft.soilType || 'Red Soil');
-  const [irrigation, setIrrigation] = useState(draft.irrigation || 'Drip');
+  const [soilType, setSoilType] = useState(draft.soilType || '');
+  const [irrigation, setIrrigation] = useState(draft.irrigation || '');
   const [alertPrefs, setAlertPrefs] = useState(
     Array.isArray(draft.alertPrefs) ? draft.alertPrefs : ['disease', 'weather', 'market']
   );
   const [loading, setLoading] = useState(false);
+  const [loadingAction, setLoadingAction] = useState(null);
+  const [statusMessage, setStatusMessage] = useState('');
   const [locating, setLocating] = useState(false);
+  const [saveError, setSaveError] = useState(null);
+  const [isOffline, setIsOffline] = useState(() => isOfflineBrowser());
 
-  const { user } = useSelector((state) => state.auth);
+  const submittingRef = useRef(false);
+  const pendingIdemKeyRef = useRef(pendingQueued?.idempotencyKey || null);
+  const pendingPayloadRef = useRef(null);
+  const mountedDraftEffectRef = useRef(false);
+
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const routeLocation = useLocation();
 
-  const resolveDestination = (targetUser = user) => {
+  const resolveDestination = useCallback((targetUser = user) => {
     const stateFrom = routeLocation.state?.from?.pathname;
     let storedFrom = null;
     try {
@@ -108,48 +125,43 @@ const Onboarding = () => {
     if (stateFrom && stateFrom !== '/onboarding') return stateFrom;
     if (storedFrom && storedFrom !== '/onboarding') return storedFrom;
     return getRoleHomeRoute(targetUser);
-  };
+  }, [routeLocation.state, user]);
 
   useEffect(() => {
     if (user && user.is_onboarded) {
-      const stateFrom = routeLocation.state?.from?.pathname;
-      let storedFrom = null;
+      const dest = resolveDestination(user);
+      clearOnboardingDraft(userId);
+      clearPendingOnboardingSync(userId);
+      clearOnboardingPostponed(userId);
       try {
-        storedFrom = sessionStorage.getItem('post_auth_redirect');
-      } catch {}
-      const dest =
-        (stateFrom && stateFrom !== '/onboarding' ? stateFrom : null) ||
-        (storedFrom && storedFrom !== '/onboarding' ? storedFrom : null) ||
-        getRoleHomeRoute(user);
-      try {
-        localStorage.removeItem(DRAFT_KEY);
         sessionStorage.removeItem('post_auth_redirect');
       } catch {}
       navigate(dest, { replace: true });
     }
-  }, [user, navigate, routeLocation.state]);
+  }, [user, userId, navigate, resolveDestination]);
 
   // Persist onboarding progress automatically so farmers never lose step state
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        DRAFT_KEY,
-        JSON.stringify({
-          step,
-          preferredLanguage,
-          stateName,
-          district,
-          village,
-          farmType,
-          farmSize,
-          crops,
-          soilType,
-          irrigation,
-          alertPrefs,
-        })
-      );
-    } catch {}
-  }, [step, preferredLanguage, stateName, district, village, farmType, farmSize, crops, soilType, irrigation, alertPrefs]);
+    if (!userId) return;
+    if (mountedDraftEffectRef.current) {
+      pendingIdemKeyRef.current = null;
+    } else {
+      mountedDraftEffectRef.current = true;
+    }
+    writeOnboardingDraft(userId, {
+      step,
+      preferredLanguage,
+      stateName,
+      district,
+      village,
+      farmType,
+      farmSize,
+      crops,
+      soilType,
+      irrigation,
+      alertPrefs,
+    });
+  }, [userId, step, preferredLanguage, stateName, district, village, farmType, farmSize, crops, soilType, irrigation, alertPrefs]);
 
   const handleLanguagePick = (lang) => {
     setPreferredLanguage(lang);
@@ -202,48 +214,203 @@ const Onboarding = () => {
     );
   };
 
-  const saveStepProgress = async (markComplete = false) => {
+  const buildPayload = useCallback((action = 'complete') => {
     const langLocale = preferredLanguage.startsWith('kn')
       ? 'kn-IN'
       : preferredLanguage.startsWith('hi')
         ? 'hi-IN'
         : 'en-US';
     const loc = [village.trim(), district.trim(), stateName].filter(Boolean).join(', ');
-    await api.post('/auth/onboarding', {
+    if (!pendingIdemKeyRef.current) {
+      pendingIdemKeyRef.current = generateOnboardingIdempotencyKey(userId);
+    }
+    return {
       location: loc,
-      state: stateName,
+      state: stateName || undefined,
       district: district.trim() || undefined,
       village: village.trim() || undefined,
       preferred_language: langLocale,
-      crops,
-      farm_size: farmSize || '5',
-      farm_type: farmType,
-      soil_type: soilType,
-      irrigation,
+      crops: Array.isArray(crops) ? crops : [],
+      farm_size: farmSize ? String(farmSize) : null,
+      farm_type: farmType || null,
+      soil_type: soilType || undefined,
+      irrigation: irrigation || undefined,
       alert_preferences: alertPrefs,
       onboarding_step: step,
-      is_onboarded: markComplete,
-    });
-  };
+      is_onboarded: true,
+      onboarding_skipped: action === 'skip',
+      idempotency_key: pendingIdemKeyRef.current,
+    };
+  }, [preferredLanguage, village, district, stateName, userId, crops, farmSize, farmType, soilType, irrigation, alertPrefs, step]);
 
-  const handleFinish = async () => {
-    if (loading) return;
+  const classifyOnboardingError = useCallback((err, action) => {
+    const status = err?.response?.status;
+    const detail = err?.response?.data?.detail;
+    if (status === 401) {
+      return {
+        code: 'session_expired',
+        messageKey: 'auth_err_session_expired',
+        fallbackMessage: 'Your session has expired. Please sign in again.',
+        message: t('auth_err_session_expired', 'Your session has expired. Please sign in again.'),
+        retryable: false,
+        canPostpone: false,
+        action,
+      };
+    }
+    if (isOfflineBrowser() || err?.isOffline) {
+      const fb =
+        'You are offline. Your farm preferences are saved on this device and will sync automatically when you reconnect.';
+      return {
+        code: 'offline',
+        messageKey: 'onb_err_offline',
+        fallbackMessage: fb,
+        message: t('onb_err_offline', fb),
+        retryable: true,
+        canPostpone: Boolean(isAuthenticated && userId),
+        action,
+      };
+    }
+    if (err?.code === 'ECONNABORTED' || err?.code === 'ETIMEDOUT') {
+      const fb = 'Saving is taking longer than expected. Please try again.';
+      return {
+        code: 'timeout',
+        messageKey: 'onb_err_timeout',
+        fallbackMessage: fb,
+        message: t('onb_err_timeout', fb),
+        retryable: true,
+        canPostpone: Boolean(isAuthenticated && userId),
+        action,
+      };
+    }
+    if (!err?.response || status === 502 || status === 503 || status === 504) {
+      const fb =
+        'Unable to reach the server right now. Your preferences are safely kept on this device—retry or continue to your dashboard and we will sync them once connected.';
+      return {
+        code: 'backend_unreachable',
+        messageKey: 'onb_err_backend_unreachable',
+        fallbackMessage: fb,
+        message: t('onb_err_backend_unreachable', fb),
+        retryable: true,
+        canPostpone: Boolean(isAuthenticated && userId),
+        action,
+      };
+    }
+    const fb = 'Could not save onboarding profile yet. Please try again.';
+    return {
+      code: 'server_error',
+      messageKey: typeof detail === 'string' && detail.trim() ? null : 'onb_err_save_generic',
+      fallbackMessage: typeof detail === 'string' && detail.trim() ? detail.trim() : fb,
+      message:
+        typeof detail === 'string' && detail.trim()
+          ? detail.trim()
+          : t('onb_err_save_generic', fb),
+      retryable: status >= 500,
+      canPostpone: false,
+      action,
+    };
+  }, [t, isAuthenticated, userId]);
+
+  const handlePostponeToDashboard = useCallback(() => {
+    if (!isAuthenticated || !userId) {
+      navigate('/login?session_expired=1', { replace: true });
+      return;
+    }
+    const pendingPayload = pendingPayloadRef.current || buildPayload('complete');
+    queuePendingOnboardingSync(userId, pendingPayload, saveError?.action || 'complete');
+    markOnboardingPostponed(userId);
+    toast.info(
+      t('onb_postponed_notice', 'Saved on this device. We will sync your profile when the server is reachable.')
+    );
+    navigate(resolveDestination(user), { replace: true });
+  }, [isAuthenticated, userId, navigate, buildPayload, saveError?.action, t, resolveDestination, user]);
+
+  const handleFinish = useCallback(async (action = 'complete') => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setLoading(true);
+    setLoadingAction(action);
+    setSaveError(null);
+    setStatusMessage('');
+
+    const payload = buildPayload(action);
+    pendingPayloadRef.current = payload;
+    if (userId) {
+      queuePendingOnboardingSync(userId, payload, action);
+    }
+
     try {
-      await saveStepProgress(true);
-      const userRes = await dispatch(fetchUser());
-      const updatedUser = userRes?.payload || user;
+      const res = await submitOnboardingProfile(payload, {
+        retryOptions: {
+          onRetry: () => {
+            setStatusMessage(t('onb_retrying', 'Retrying connection...'));
+          },
+        },
+      });
+      const savedProfile = res?.data;
+      let updatedUser = savedProfile && typeof savedProfile === 'object' ? savedProfile : null;
+      if (updatedUser) {
+        dispatch(setUser(updatedUser));
+      } else {
+        const userRes = await dispatch(fetchUser());
+        updatedUser = userRes?.payload && typeof userRes.payload === 'object' ? userRes.payload : user;
+      }
+      clearOnboardingDraft(userId);
+      clearPendingOnboardingSync(userId);
+      clearOnboardingPostponed(userId);
       try {
-        localStorage.removeItem(DRAFT_KEY);
         sessionStorage.removeItem('post_auth_redirect');
       } catch {}
       navigate(resolveDestination(updatedUser), { replace: true });
-    } catch {
-      toast.error('Could not save onboarding profile. Please try again.');
+    } catch (err) {
+      const errInfo = classifyOnboardingError(err, action);
+      setSaveError(errInfo);
+      if (errInfo.code === 'session_expired') {
+        clearPendingOnboardingSync(userId);
+        toast.error(errInfo.message);
+        navigate('/login?session_expired=1', { replace: true });
+        return;
+      }
+      if (action === 'skip' && errInfo.canPostpone) {
+        markOnboardingPostponed(userId);
+        toast.info(
+          t('onb_postponed_notice', 'Saved on this device. We will sync your profile when the server is reachable.')
+        );
+        navigate(resolveDestination(user), { replace: true });
+        return;
+      }
+      toast.error(errInfo.message);
     } finally {
+      submittingRef.current = false;
       setLoading(false);
+      setLoadingAction(null);
+      setStatusMessage('');
     }
-  };
+  }, [
+    buildPayload,
+    userId,
+    t,
+    dispatch,
+    user,
+    navigate,
+    resolveDestination,
+    classifyOnboardingError,
+  ]);
+
+  useEffect(() => {
+    const onOffline = () => setIsOffline(true);
+    const onOnline = () => {
+      setIsOffline(false);
+      if (userId && getPendingOnboardingSync(userId) && saveError?.retryable && !submittingRef.current) {
+        handleFinish(saveError.action || 'complete');
+      }
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [userId, saveError, handleFinish]);
 
   const inputClass =
     'w-full px-4 py-3 min-h-[48px] bg-slate-50 dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/70 rounded-xl text-slate-900 dark:text-white text-sm font-medium outline-none focus:ring-2 focus:ring-[#096B50]';
@@ -263,13 +430,63 @@ const Onboarding = () => {
 
             <button
               type="button"
-              onClick={handleFinish}
+              onClick={() => handleFinish('skip')}
               disabled={loading}
-              className="min-h-[44px] px-3 text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline cursor-pointer"
+              className="min-h-[44px] px-3 text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              {t('onb_skip_dashboard', 'Skip to Dashboard')}
+              {loading && loadingAction === 'skip' && <Loader2 size={14} className="animate-spin" />}
+              <span>{loading && loadingAction === 'skip' ? (statusMessage || 'Saving...') : t('onb_skip_dashboard', 'Skip to Dashboard')}</span>
             </button>
           </div>
+
+          {isOffline && (
+            <div
+              role="status"
+              className="mb-4 px-3.5 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-100 text-xs sm:text-sm font-medium flex items-center gap-2"
+            >
+              <WifiOff size={16} className="shrink-0" />
+              <span>{t('onb_err_offline', 'You are offline. Your farm preferences are saved on this device and will sync automatically when you reconnect.')}</span>
+            </div>
+          )}
+
+          {saveError && (
+            <div
+              role="alert"
+              aria-live="assertive"
+              className="mb-4 p-4 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/70 text-red-900 dark:text-red-100 space-y-3"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle size={18} className="text-red-700 dark:text-red-300 shrink-0 mt-0.5" />
+                <p className="text-sm font-medium leading-relaxed">
+                  {saveError.messageKey ? t(saveError.messageKey, saveError.fallbackMessage) : saveError.message}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {saveError.retryable && (
+                  <button
+                    type="button"
+                    onClick={() => handleFinish(saveError.action || 'complete')}
+                    disabled={loading}
+                    className="min-h-[44px] px-4 rounded-xl bg-[#096B50] hover:bg-[#103D32] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                  >
+                    <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+                    <span>{loading ? (statusMessage || t('onb_retrying', 'Retrying connection...')) : t('onb_retry_save', 'Retry Save')}</span>
+                  </button>
+                )}
+                {saveError.canPostpone && (
+                  <button
+                    type="button"
+                    onClick={handlePostponeToDashboard}
+                    disabled={loading}
+                    className="min-h-[44px] px-4 rounded-xl bg-white dark:bg-[#071A14] border border-red-200 dark:border-red-800 text-slate-900 dark:text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-[#103D32] disabled:opacity-60 cursor-pointer"
+                  >
+                    <span>{t('onb_postpone_dashboard', 'Continue & Sync Later')}</span>
+                    <ArrowRight size={14} />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* 5-Step Progress Indicator */}
           <div className="mb-6">
@@ -380,7 +597,8 @@ const Onboarding = () => {
                     onChange={(e) => setStateName(e.target.value)}
                     className={inputClass}
                   >
-                    {INDIAN_STATES.map((st) => (
+                    <option value="">{t('choose_optional','—')}</option>
+                      {INDIAN_STATES.map((st) => (
                       <option key={st} value={st}>
                         {st}
                       </option>
@@ -573,6 +791,7 @@ const Onboarding = () => {
                       onChange={(e) => setSoilType(e.target.value)}
                       className={inputClass}
                     >
+                      <option value="">{t('choose_optional','—')}</option>
                       {SOIL_OPTIONS.map((s) => (
                         <option key={s} value={s}>
                           {s}
@@ -590,6 +809,7 @@ const Onboarding = () => {
                       onChange={(e) => setIrrigation(e.target.value)}
                       className={inputClass}
                     >
+                      <option value="">{t('choose_optional','—')}</option>
                       {IRRIGATION_OPTIONS.map((m) => (
                         <option key={m} value={m}>
                           {m}
@@ -673,7 +893,7 @@ const Onboarding = () => {
                     <strong>Crops:</strong> {crops.length > 0 ? crops.join(', ') : 'None selected yet'}
                   </p>
                   <p>
-                    <strong>Preferences:</strong> {soilType} • {irrigation}
+                    <strong>Preferences:</strong> {[soilType,irrigation].filter(Boolean).join(' • ') || '—'}
                   </p>
                 </div>
 
@@ -687,11 +907,16 @@ const Onboarding = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={handleFinish}
+                    onClick={() => handleFinish('complete')}
                     disabled={loading}
                     className="flex-1 min-h-[48px] bg-[#096B50] hover:bg-[#103D32] text-white rounded-xl font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                   >
-                    <span>{loading ? 'Saving Profile...' : t('onb_open_dashboard', 'Open Farmer Dashboard')}</span>
+                    {loading && loadingAction === 'complete' && <Loader2 size={16} className="animate-spin" />}
+                    <span>
+                      {loading && loadingAction === 'complete'
+                        ? (statusMessage || 'Saving Profile...')
+                        : t('onb_open_dashboard', 'Open Farmer Dashboard')}
+                    </span>
                     <ArrowRight size={18} />
                   </button>
                 </div>

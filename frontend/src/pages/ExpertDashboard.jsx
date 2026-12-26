@@ -28,6 +28,7 @@ import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
 import { PageContainer } from '../components/ui/LayoutPrimitives';
 import api from '../services/api';
+import { resolveAbsoluteApiBaseUrl, resolveWsUrl } from '../utils/apiConfig';
 
 const ExpertDashboard = () => {
   const { t } = useTranslation();
@@ -227,11 +228,7 @@ const ExpertDashboard = () => {
   useEffect(() => {
     const handleUnload = () => {
       if (activeCallId && activeCall) {
-        const apiUrl = import.meta.env.VITE_API_URL || 'https://dr-agri-ai.onrender.com/api/v1';
-        const parsedBase = (apiUrl.startsWith('http://') || apiUrl.startsWith('https://'))
-          ? apiUrl.replace(/\/+$/, '')
-          : window.location.origin + '/api/v1';
-        const beaconUrl = `${parsedBase}/consultations/call/${activeCallId}/leave-beacon`;
+        const beaconUrl = `${resolveAbsoluteApiBaseUrl()}/consultations/call/${activeCallId}/leave-beacon`;
         navigator.sendBeacon?.(beaconUrl);
       }
     };
@@ -438,23 +435,7 @@ const ExpertDashboard = () => {
 
     const connectExpertWs = () => {
       try {
-        const path = `/api/v1/consultations/ws/experts/${expertUserId}`;
-        let wsUrl;
-        if (import.meta.env.VITE_WS_HOST) {
-          const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-          wsUrl = `${proto}//${import.meta.env.VITE_WS_HOST}${path}`;
-        } else if (import.meta.env.VITE_API_URL && (import.meta.env.VITE_API_URL.startsWith('http://') || import.meta.env.VITE_API_URL.startsWith('https://'))) {
-          try {
-            const parsed = new URL(import.meta.env.VITE_API_URL);
-            const proto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
-            wsUrl = `${proto}//${parsed.host}${path}`;
-          } catch {}
-        }
-        if (!wsUrl) {
-          const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-          const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-          wsUrl = `${proto}//${isLocal ? 'localhost:8000' : 'dr-agri-ai.onrender.com'}${path}`;
-        }
+        const wsUrl = resolveWsUrl(`/api/v1/consultations/ws/experts/${expertUserId}`);
 
         ws = new WebSocket(wsUrl);
 

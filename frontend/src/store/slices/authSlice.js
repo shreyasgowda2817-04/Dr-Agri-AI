@@ -10,7 +10,14 @@ import {
   setRememberMePreference,
 } from '../../utils/authStorage';
 
-const API_URL = import.meta.env.VITE_API_URL || 'https://dr-agri-ai.onrender.com/api/v1';
+import {
+  resolveApiBaseUrl,
+  refreshSessionSingleFlight,
+  isOfflineBrowser,
+} from '../../utils/apiConfig';
+import { clearAllOnboardingLocalState } from '../../utils/onboardingSync';
+
+const API_URL = resolveApiBaseUrl();
 
 // Safe dual-storage helpers (localStorage for remember_me=true, sessionStorage for session-only)
 const getStoredItem = (key) => readAuthStorage(key);
@@ -65,6 +72,14 @@ export const restoreSession = createAsyncThunk(
 
     // Step 1: If an unexpired access token exists in storage, verify/refresh user profile via /auth/me
     if (token && !isTokenExpired(token)) {
+      if (isOfflineBrowser()) {
+        const cachedUserStr = getStoredItem('user');
+        let cachedUser = null;
+        try {
+          cachedUser = cachedUserStr ? JSON.parse(cachedUserStr) : null;
+        } catch {}
+        return { user: cachedUser, token, refreshToken, isOffline: true };
+      }
       try {
         const response = await axios.get(`${API_URL}/auth/me`, {
           headers: { Authorization: `Bearer ${token}` },
@@ -91,36 +106,22 @@ export const restoreSession = createAsyncThunk(
       }
     }
 
-    // Step 2: Attempt to restore session using refreshToken (body + header) AND HttpOnly cookie
+    // Step 2: Deduplicated single-flight session refresh across app boot and API interceptor
     try {
-      const refreshHeaders = {};
-      if (refreshToken) {
-        refreshHeaders['X-Refresh-Token'] = refreshToken;
-      }
-
-      const refreshResponse = await axios.post(
-        `${API_URL}/auth/refresh`,
-        { refresh_token: refreshToken || undefined },
-        {
-          headers: refreshHeaders,
-          withCredentials: true,
-          timeout: 15000,
-        }
-      );
-
-      const { access_token, refresh_token: newRefreshToken, user } = refreshResponse.data;
-      if (access_token) {
-        const cleanUser = normalizeAuthUser(user);
-        setStoredItem('token', access_token);
-        const finalRefreshToken = newRefreshToken || refreshToken;
-        if (finalRefreshToken) setStoredItem('refreshToken', finalRefreshToken);
-        if (cleanUser) setStoredItem('user', JSON.stringify(cleanUser));
-        return { user: cleanUser, token: access_token, refreshToken: finalRefreshToken };
-      }
-      return rejectWithValue('No token returned');
+      const refreshed = await refreshSessionSingleFlight({ apiUrl: API_URL, timeoutMs: 12000 });
+      const cleanUser = normalizeAuthUser(refreshed.user);
+      const finalRefreshToken = refreshed.refresh_token || refreshToken;
+      if (cleanUser) setStoredItem('user', JSON.stringify(cleanUser));
+      return { user: cleanUser, token: refreshed.access_token, refreshToken: finalRefreshToken };
     } catch (refreshErr) {
-      // If network error or server down, DO NOT log out! Keep cached credentials
-      if (!refreshErr.response || refreshErr.response.status >= 500 || refreshErr.code === 'ERR_NETWORK') {
+      // If network error, offline, cooldown, or server down, DO NOT log out! Keep cached credentials
+      if (
+        !refreshErr.response ||
+        refreshErr.response.status >= 500 ||
+        refreshErr.code === 'ERR_NETWORK' ||
+        refreshErr.code === 'ERR_CONNECTION_COOLDOWN' ||
+        refreshErr.isOffline
+      ) {
         console.warn("Refresh request failed due to network/server timeout. Retaining cached session.");
         const cachedUserStr = getStoredItem('user');
         let cachedUser = null;
@@ -136,6 +137,7 @@ export const restoreSession = createAsyncThunk(
       removeStoredItem('token');
       removeStoredItem('refreshToken');
       removeStoredItem('user');
+      clearAllOnboardingLocalState();
       return rejectWithValue('Session revoked or expired');
     }
   },
@@ -208,6 +210,7 @@ export const logoutUser = createAsyncThunk(
       removeStoredItem('agrivision_cart');
       removeStoredItem('notificationsClearedAt');
       removeStoredItem('dr_agri_onboarding_draft');
+      clearAllOnboardingLocalState();
       try {
         if (typeof window !== 'undefined' && window.sessionStorage) {
           window.sessionStorage.removeItem('post_auth_redirect');
@@ -288,6 +291,7 @@ const authSlice = createSlice({
       removeStoredItem('agrivision_cart');
       removeStoredItem('notificationsClearedAt');
       removeStoredItem('dr_agri_onboarding_draft');
+      clearAllOnboardingLocalState();
       try {
         if (typeof window !== 'undefined' && window.sessionStorage) {
           window.sessionStorage.removeItem('post_auth_redirect');

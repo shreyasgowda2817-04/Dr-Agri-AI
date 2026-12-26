@@ -1,3 +1,5 @@
+import { followUpHistory, voiceSummary } from '../components/chat/mitraRecords';
+import Mitra, { MitraStart } from '../components/chat/Mitra';
 import ChatOptions from '../components/chat/ChatOptions';
 import { commands, recognizeCommand } from '../components/chat/voiceCommands';
 import { useSelector } from 'react-redux';
@@ -93,6 +95,7 @@ const Agronomy = ({ embedded = false, owner }) => {
   const [activeSessionId, setActiveSessionId] = useState(() => sessions[0].id);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [input, setInput] = useState('');
+  const [mitra, setMitra] = useState(false);
   const [loading, setLoading] = useState(false);
   const [language, setLanguage] = useState(() => toAgronomySpeechLocale(i18n?.language || 'en'));
   const [editingChatId, setEditingChatId] = useState(null);
@@ -298,7 +301,7 @@ const Agronomy = ({ embedded = false, owner }) => {
     }
   };
 
-  const handleSend = async (textOverride = null) => {
+  const handleSend = async (textOverride = null, once = false) => {
     // If speech recognition is running, stop it cleanly
     if (isListening && typeof stopListening === 'function') stopListening();
     stopSpeaking();
@@ -312,8 +315,9 @@ const Agronomy = ({ embedded = false, owner }) => {
     const imageToSubmit = attachedImage?.dataUrl || null;
 
     // Prepare multi-turn history from current session messages
-    const historyPayload = messages
-      .filter((m,i) => m.id !== 'welcome' && m.text && !m.isError && (m.sender==='user' ? (!messages[i+1]?.intent || messages[i+1].intent==='agronomy') : (!m.intent || m.intent==='agronomy')))
+    const previous = once ? messages.slice(0,-2) : messages;
+    const historyPayload = previous
+      .filter((m,i) => m.id !== 'welcome' && m.text && !m.isError && (m.sender==='user' ? (!previous[i+1]?.intent || previous[i+1].intent==='agronomy') : (!m.intent || m.intent==='agronomy')))
       .slice(-8)
       .map(m => ({
         role: m.sender === 'user' ? 'user' : 'model',
@@ -327,7 +331,7 @@ const Agronomy = ({ embedded = false, owner }) => {
       imageDataUrl: imageToSubmit,
       timestamp: Date.now()
     };
-    const newMessages = [...messages, userMsg];
+    const newMessages = [...previous, userMsg];
     updateActiveSession(newMessages);
     setInput('');
     setAttachedImage(null);
@@ -339,16 +343,17 @@ const Agronomy = ({ embedded = false, owner }) => {
       const response = await api.post('/chat/message', {
         message: trimmedText,
         language: language,
-        history: historyPayload,
+        history: followUpHistory(previous, trimmedText, historyPayload),
         thread: activeSessionId,
         answer_mode: answerMode,
-        use_farm_context: useFarmContext,
+        use_farm_context: useFarmContext || once,
         ...(imageToSubmit ? { image_base64: imageToSubmit } : {}),
       });
 
       const result = await hydrate(response.data);
       const aiMsg = {
         ...result,
+        query: trimmedText,
         id: crypto.randomUUID(),
         sender: 'ai',
         text: response.data.reply,
@@ -361,6 +366,7 @@ const Agronomy = ({ embedded = false, owner }) => {
         timestamp: Date.now()
       };
       updateActiveSession([...newMessages, aiMsg]);
+      return { reviewInChat: result.needs_permission || result.params?.entry_review, text: voiceSummary(result, label), language };
     } catch (error) {
       console.error("Agronomy chat error:", error);
       const errorMsg = {
@@ -374,12 +380,13 @@ const Agronomy = ({ embedded = false, owner }) => {
       updateActiveSession([...newMessages, errorMsg]);
     } finally {
       setLoading(false);
-      setTimeout(() => inputRef.current?.focus(), 100);
+      if (!mitra) setTimeout(() => inputRef.current?.focus(), 100);
     }
   };
 
   const command = voiceDraftReady && !isListening && !attachedImage ? recognizeCommand(input) : null;
-  const runCommand = () => {
+  const runCommand = (commandOverride) => {
+    const command = commandOverride || recognizeCommand(input);
     if (!command) return;
     setInput('');
     setVoiceDraftReady(false);
@@ -507,8 +514,11 @@ const Agronomy = ({ embedded = false, owner }) => {
           <span className="rounded-xl bg-emerald-700 p-2 text-white"><Sprout size={20}/></span>
           <h1 className="flex-1 text-base font-bold truncate">Dr Agri AI Assistant</h1>
           {speakingMsgId && <button className="p-3" aria-label="Stop reading" onClick={() => { stopSpeaking(); setSpeakingMsgId(null); }}><VolumeX size={20}/></button>}
+          {mitra && <Mitra language={language} onSend={handleSend} onCommand={runCommand} onExit={() => setMitra(false)}/>}
           <ChatOptions title={label('Chat options|ಚಾಟ್ ಆಯ್ಕೆಗಳು|चैट विकल्प')} closeLabel={label('Close|ಮುಚ್ಚಿ|बंद करें')}>
             {close => <>
+              <MitraStart lang={label} disabled={loading || isListening || Boolean(attachedImage || input.trim())}
+                start={() => { close(); stopSpeaking(); setSpeakingMsgId(null); setMitra(true); }}/>
               <div className="flex flex-wrap gap-2">
                 <button type="button" disabled={loading} onClick={() => { close(); handleNewChat(); }} className="inline-flex items-center gap-2 bg-emerald-700 text-white px-4 rounded-xl">
                   <Plus size={18}/>{label('New chat|ಹೊಸ ಚಾಟ್|नई चैट')}
@@ -670,7 +680,8 @@ const Agronomy = ({ embedded = false, owner }) => {
                       ) : (
                         <>
                           <MarkdownMessage content={msg.text} />
-                          {msg.intent && msg.intent !== 'agronomy' && <Cards msg={msg} lang={translate(language)} member={owner !== 'guest'} active={false} />}
+                          {msg.intent && msg.intent !== 'agronomy' && <Cards msg={msg} lang={translate(language)} member={owner !== 'guest'} active={!loading && msg === messages.at(-1) && Boolean(msg.query) && !attachedImage && !input.trim()}
+                            allow={() => handleSend(msg.query, true)} />}
                         </>
                       )}
 
@@ -836,7 +847,7 @@ const Agronomy = ({ embedded = false, owner }) => {
             {/* Editable Transcript Review Banner */}
             {voiceDraftReady && input.trim() && !isListening && (
               <div className="mb-1 px-2 text-sm text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-2">
-                {command ? <button type="button" className="rounded-xl bg-emerald-700 text-white font-semibold min-h-11 px-4" onClick={runCommand}>{label(commands[command])} →</button> : <span>{translate(language)('Ready to send|ಕಳುಹಿಸಲು ಸಿದ್ಧ|भेजने के लिए तैयार')}</span>}
+                {command ? <button type="button" className="rounded-xl bg-emerald-700 text-white font-semibold min-h-11 px-4" onClick={() => runCommand()}>{label(commands[command])} →</button> : <span>{translate(language)('Ready to send|ಕಳುಹಿಸಲು ಸಿದ್ಧ|भेजने के लिए तैयार')}</span>}
                 <button
                   type="button"
                   onClick={() => { setInput(''); setVoiceDraftReady(false); }}

@@ -14,6 +14,7 @@ import {
 } from '../store/slices/notificationSlice';
 import { localizeNotificationText } from '../utils/notificationTemplates';
 import { useTranslation } from 'react-i18next';
+import { resolveWsUrl } from '../utils/apiConfig';
 
 function playSubtleChime() {
   try {
@@ -65,17 +66,8 @@ const NotificationListener = () => {
     // Load initial persisted notifications once per user session
     dispatch(fetchNotifications({ tab: 'all', page: 1, limit: 20 }));
 
-    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    let defaultWsHost = window.location.hostname === 'localhost' ? 'localhost:8000' : 'dr-agri-ai.onrender.com';
-    if (import.meta.env.VITE_API_URL) {
-      try {
-        defaultWsHost = new URL(import.meta.env.VITE_API_URL).host;
-      } catch {}
-    }
-
-    const wsHost = import.meta.env.VITE_WS_HOST || defaultWsHost;
     const tokenParam = token ? `?token=${encodeURIComponent(token)}` : '';
-    const wsUrl = `${wsProtocol}//${wsHost}/api/v1/notifications/ws/${user.id}${tokenParam}`;
+    const wsUrl = resolveWsUrl(`/api/v1/notifications/ws/${user.id}${tokenParam}`);
 
     let retryAttempt = 0;
 

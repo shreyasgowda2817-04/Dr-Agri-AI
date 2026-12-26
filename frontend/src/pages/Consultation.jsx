@@ -1,3 +1,4 @@
+import RetryPanel from '../components/ui/RetryPanel';
 import { useTranslation } from "react-i18next";
 import { useState, useEffect } from 'react';
 import WebRTCVideoCall from '../components/consultation/WebRTCVideoCall';
@@ -6,6 +7,7 @@ import { Video, Calendar, Clock, Star, PhoneCall, FileText, ShoppingCart, CheckC
 import { useSelector, useDispatch } from 'react-redux';
 import { addItem, openCart } from '../store/slices/cartSlice';
 import api from '../services/api';
+import { resolveAbsoluteApiBaseUrl } from '../utils/apiConfig';
 import { toast } from 'react-toastify';
 import useQueryTab from '../hooks/useQueryTab';
 import PageTabBar from '../components/ui/PageTabBar';
@@ -24,6 +26,7 @@ const Consultation = () => {
   const [prescriptions, setPrescriptions] = useState([]);
   const [supplies, setSupplies] = useState([]);
   const [consultationHistory, setConsultationHistory] = useState({ calls: [], appointments: [] });
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Filters, Consent & Scheduling
@@ -49,11 +52,13 @@ const Consultation = () => {
   const dispatch = useDispatch();
 
   const fetchExperts = async () => {
+    setLoading(true);
+    setLoadFailed(false);
     try {
       const res = await api.get('/consultations/experts');
       setExperts(res.data);
-    } catch (err) {
-      console.error("Failed to load experts", err);
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -277,11 +282,7 @@ const Consultation = () => {
   useEffect(() => {
     const handleUnload = () => {
       if (reviewCallId && activeCall) {
-        const apiUrl = import.meta.env.VITE_API_URL || 'https://dr-agri-ai.onrender.com/api/v1';
-        const parsedBase = (apiUrl.startsWith('http://') || apiUrl.startsWith('https://'))
-          ? apiUrl.replace(/\/+$/, '')
-          : window.location.origin + '/api/v1';
-        const beaconUrl = `${parsedBase}/consultations/call/${reviewCallId}/leave-beacon`;
+        const beaconUrl = `${resolveAbsoluteApiBaseUrl()}/consultations/call/${reviewCallId}/leave-beacon`;
         navigator.sendBeacon?.(beaconUrl);
       }
     };
@@ -348,7 +349,7 @@ const Consultation = () => {
         badge={
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 px-2.5 py-0.5 rounded-full text-xs font-semibold">
-              <Clock size={12} /> {t("available_24_7")}
+              <Clock size={12} /> {loading || loadFailed ? '—' : experts.filter(e => e.is_available).length} {t('online', 'Online')}
             </span>
             <span className="inline-flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/50 text-[#047857] dark:text-[#D3F881] border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 rounded-full text-xs font-semibold">
               <Calendar size={12} /> {t("book_instantly")}
@@ -359,7 +360,7 @@ const Consultation = () => {
 
       <PageTabBar
         tabs={[
-          { id: 'experts', label: 'Available Experts', icon: Video, count: experts.length },
+          { id: 'experts', label: 'Available Experts', icon: Video, count: loading || loadFailed ? undefined : experts.length },
           { id: 'appointments', label: 'Appointments', icon: Calendar, count: consultationHistory.appointments?.length || 0 },
           { id: 'history', label: 'Consultation History', icon: Clock, count: consultationHistory.calls?.length || 0 },
         ]}
@@ -400,7 +401,7 @@ const Consultation = () => {
         </div>
       </div>
 
-      {loading ? (
+      {loadFailed ? <RetryPanel retry={fetchExperts}/> : loading ? (
         <div className="flex justify-center p-10"><div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#096B50]"></div></div>
       ) : (
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">

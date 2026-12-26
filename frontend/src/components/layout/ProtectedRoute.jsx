@@ -2,6 +2,7 @@ import { useSelector } from 'react-redux';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import SEO from '../../seo/SEO.jsx';
 import { LogoIcon } from '../common/AppLogo';
+import { isOnboardingPostponed } from '../../utils/onboardingSync';
 
 const ProtectedRoute = () => {
   const { user, isAuthenticated, isInitializing, authLoading, hasResolvedInitialAuth } = useSelector((state) => state.auth);
@@ -43,7 +44,7 @@ const ProtectedRoute = () => {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  if (user && !user.is_onboarded && location.pathname !== '/onboarding') {
+  if (user && !user.is_onboarded && !isOnboardingPostponed(user) && location.pathname !== '/onboarding') {
     return <Navigate to="/onboarding" state={{ from: location }} replace />;
   }
 

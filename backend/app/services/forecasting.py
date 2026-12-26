@@ -1454,16 +1454,21 @@ class MarketForecastingService:
         rates.sort(key=lambda r: (r["date"] if r["date"] != "N/A" else "", r["modal_price"]), reverse=True)
 
         valid_priced = [r for r in rates if r["modal_price"] > 0]
-        if valid_priced:
+        # One mandi can report many crops. Only compare like commodities.
+        distinct_mandis = {
+            tuple(str(row.get(k) or "").strip().casefold() for k in ("state", "district", "market"))
+            for row in rates if row.get("market")
+        }
+        same_crop = len({str(row["commodity"]).casefold() for row in valid_priced}) == 1
+        if valid_priced and same_crop:
             top = max(valid_priced, key=lambda r: r["modal_price"])
             low = min(valid_priced, key=lambda r: r["modal_price"])
             avg_price = round(sum(r["modal_price"] for r in valid_priced) / len(valid_priced))
-            latest_date = max(r["date"] for r in valid_priced)
         else:
             top = None
             low = None
             avg_price = None
-            latest_date = None
+        latest_date = max((r["date"] for r in valid_priced if r["date"] != "N/A"), default=None)
 
         safe_limit = max(1, min(int(limit or 60), 200))
         safe_page = max(1, int(page or 1))
@@ -1477,7 +1482,7 @@ class MarketForecastingService:
         return {
             "rates": paginated_rates,
             "summary": {
-                "markets_count": total_results,
+                "markets_count": len(distinct_mandis),
                 "total_results": total_results,
                 "page": safe_page,
                 "limit": safe_limit,

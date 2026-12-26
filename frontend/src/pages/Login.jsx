@@ -27,6 +27,7 @@ import useAuthProviders from '../hooks/useAuthProviders';
 import { resolveAuthorizedDestination } from '../utils/roleRouting';
 import { readPendingMfa, storePendingMfa, clearPendingMfa } from '../utils/authStorage';
 import { parseAuthError, validateEmailFormat, validateMobileDigits } from '../utils/authErrors';
+import { resolveOAuthUrl } from '../utils/apiConfig';
 
 function bufferToBase64url(buf) {
   const bytes = new Uint8Array(buf);
@@ -517,6 +518,27 @@ const Login = () => {
   };
 
   const hasMoreOptions = Boolean(providers.email_otp || providers.webauthn_passkey);
+  const displayedErrorInfo =
+    errorInfo ||
+    (providers.unavailable
+      ? {
+          code: 'unavailable',
+          message: t('auth_err_unavailable', 'Our service is temporarily unavailable. Please try again later.'),
+          retryable: true,
+        }
+      : null);
+
+  const handleRetryAction = async () => {
+    if (!providers.loaded || providers.unavailable) {
+      await providers.refresh?.();
+    }
+    if (lastRetryRef.current) {
+      lastRetryRef.current();
+    } else if (errorInfo?.code === 'service_unavailable') {
+      const recovered = await providers.refresh?.();
+      if (recovered) setErrorInfo(null);
+    }
+  };
 
   const inputBase =
     'w-full pl-11 pr-4 py-3 min-h-[48px] bg-slate-50 dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/70 rounded-xl text-slate-900 dark:text-white focus:bg-white dark:focus:bg-[#0A221A] focus:ring-2 focus:ring-[#096B50] dark:focus:ring-[#D3F881] outline-none transition font-medium placeholder:text-slate-400 dark:placeholder:text-emerald-200/40';
@@ -541,8 +563,8 @@ const Login = () => {
       />
 
       <AuthErrorAlert
-        errorInfo={errorInfo}
-        onRetry={errorInfo?.retryable ? () => lastRetryRef.current?.() : null}
+        errorInfo={displayedErrorInfo}
+        onRetry={displayedErrorInfo?.retryable ? handleRetryAction : null}
       />
 
       {mfaChallenge ? (
@@ -1155,7 +1177,7 @@ const Login = () => {
               </div>
 
               <a
-                href={`${import.meta.env.VITE_API_URL || 'https://dr-agri-ai.onrender.com/api/v1'}/oauth/login/google`}
+                href={resolveOAuthUrl('/oauth/login/google')}
                 className="w-full min-h-[48px] flex items-center justify-center gap-2.5 py-3 px-4 bg-white dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/70 rounded-xl hover:bg-slate-50 dark:hover:bg-[#103D32] transition font-bold text-slate-800 dark:text-white text-sm"
               >
                 <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">

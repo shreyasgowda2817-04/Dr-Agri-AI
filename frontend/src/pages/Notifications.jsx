@@ -1,3 +1,4 @@
+import RetryPanel from '../components/ui/RetryPanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
@@ -47,7 +48,7 @@ const Notifications = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
-  const { items = [], unreadCount = 0, loading = false, hasMore = false, page = 1 } = useSelector(
+  const { items = [], unreadCount = 0, error, loading = false, hasMore = false, page = 1 } = useSelector(
     (state) => state.notifications || EMPTY_NOTIF_STATE
   );
   const [tab, setTab] = useState('all');
@@ -96,7 +97,7 @@ const Notifications = () => {
               {getUiLabel('notifications', lang)}
             </h1>
             <p className="text-sm text-[#64748B] dark:text-slate-400">
-              {unreadCount > 0 ? `${unreadCount} unread` : getUiLabel('caught_up', lang)}
+              {error || loading ? "—" : unreadCount > 0 ? `${unreadCount} unread` : getUiLabel('caught_up', lang)}
             </p>
           </div>
         </div>
@@ -166,7 +167,7 @@ const Notifications = () => {
 
       {/* History List */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-[#E2E8F0] dark:border-slate-800 overflow-hidden">
-        {loading && items.length === 0 ? (
+        {error ? <RetryPanel retry={() => dispatch(fetchNotifications({tab, category, page:1, limit:20, append:false}))}/> : loading && items.length === 0 ? (
           <div className="p-6 space-y-4">
             {[1, 2, 3, 4].map((i) => (
               <div key={i} className="h-16 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse" />

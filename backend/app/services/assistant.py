@@ -134,7 +134,7 @@ GUIDES = [
     ),
     (
         "tasks",
-        r"tasks?|kelasa|pending work|calendar|do.*farm today|ಕೆಲಸ|कार्य|आज.*काम",
+        r"tasks?|kelasa|pending work|calendar|do.*farm today|ಕೆಲಸ|कार्य|(?:आज|कल).*काम",
         "calendar crops",
         "Review pending tasks in date order. Update completed work in the calendar.|ಬಾಕಿ ಕೆಲಸಗಳನ್ನು ಕ್ಯಾಲೆಂಡರ್‌ನಲ್ಲಿ ನೋಡಿ.|कैलेंडर में बाकी काम देखें।",
     ),
@@ -189,7 +189,21 @@ def localized(text, lang):
 
 
 def identify(message, history=()):
-    q = message.casefold().strip(" ?!.")
+    q = message.casefold().strip(" ?!.।")
+    topic = None
+    if re.fullmatch(r"(?:and |what about )?(?:tomorrow|today|yesterday|ನಾಳೆ|ಇಂದು|ನಿನ್ನೆ|कल|आज|naale|ivattu|aaj|kal)", q):
+        previous = next((x.content for x in reversed(history) if x.role == "user"), "")
+        if previous:
+            prior = identify(previous)[0]
+            if prior in ("tasks", "history"):
+                topic = prior
+    if re.search(r"what (?:should|can|do) i do (?:on my farm )?(?:today|tomorrow)|daily farm plan|ಇಂದು ಏನು ಮಾಡ|आज क्या कर|ivattu enu mad|aaj kya kar", q):
+        topic = "tasks"
+    if re.search(r"ನನ್ನ ಸ್ಕ್ಯಾನ್|मेरे स्कैन|nanna last scan|which crop did i scan|yesterday[’']s scan", q):
+        topic = "history"
+
+    if re.search(r"ಖರ್ಚ|खर्च|kharchu|kharcha|ಆದಾಯ|आमदनी", q):
+        topic = "finance"
     for term, intent in (
         ("nanna bele", "my crops"),
         ("nanna order", "my order"),
@@ -211,7 +225,7 @@ def identify(message, history=()):
         r"\b(yellow|curling|disease|spots|wilting|drying)\b|ರೋಗ|बीमारी", q
     ) and not re.search(r"scan|history|report|expert|buy|support|photo", q):
         return "agronomy", [], None, q
-    if re.fullmatch(
+    if not topic and re.fullmatch(
         r"(and |what about )?(tomorrow|yesterday|next week|today|its status|cheaper|under ₹?\d+|ನಾಳೆ|कल)",
         q,
     ):
@@ -234,7 +248,7 @@ def identify(message, history=()):
         if last in {"weather", "forecast", "check weather"}:
             q = "weather in " + q
     for key, pattern, actions, copy in GUIDES:
-        if re.search(pattern, q):
+        if key == topic or (not topic and re.search(pattern, q)):
             return key, actions.split(), copy, q
     tokens = re.findall("[a-z]{6,}", q)
     for token in tokens[:10]:
@@ -370,11 +384,20 @@ async def records(db, uid, key, q):
         ref = re.search(r"\bord-[a-z0-9-]+\b", q)
         if ref:
             query["order_ref"] = ref[0].upper()
-    if key == "history" and "yesterday" in q:
-        today = datetime.now(timezone(timedelta(hours=5, minutes=30))).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        )
-        query["created_at"] = {"$gte": today - timedelta(days=1), "$lt": today}
+    if key in ("tasks", "history"):
+        offset = None
+        if re.search(r"tomorrow|ನಾಳೆ|naale", q):
+            offset = 1
+        elif re.search(r"yesterday|ನಿನ್ನೆ", q):
+            offset = -1
+        elif re.search(r"कल|\bkal\b", q):
+            offset = 1 if key == "tasks" else -1
+        elif re.search(r"today|ಇಂದು|ಇವತ್ತು|ivattu|आज|\baaj\b|daily farm plan", q):
+            offset = 0
+        if offset is not None:
+            ist = timezone(timedelta(hours=5, minutes=30))
+            start = datetime.now(ist).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=offset)
+            query[sort] = {"$gte": start, "$lt": start + timedelta(days=1)}
     docs = (
         await db[table]
         .find(query, {k: 1 for k in fields})

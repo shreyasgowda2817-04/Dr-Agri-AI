@@ -1,3 +1,4 @@
+import RetryPanel from '../components/ui/RetryPanel';
 import { useTranslation } from "react-i18next";
 import { useState, useEffect } from 'react';
 import {motion} from 'framer-motion';
@@ -11,6 +12,7 @@ const Support = () => {
   
 
   const [tickets, setTickets] = useState([]);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [activeTicket, setActiveTicket] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
@@ -25,13 +27,15 @@ const Support = () => {
   const [replyMessage, setReplyMessage] = useState('');
 
   const fetchTickets = async () => {
+    setLoading(true);
+    setLoadFailed(false);
     
 
     try {
       const res = await api.get('/support/');
       setTickets(res.data);
     } catch {
-      toast.error('Failed to load tickets');
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -277,7 +281,7 @@ const Support = () => {
         </div>
       ) : (
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-          {tickets.length === 0 ? (
+          {loadFailed ? <RetryPanel retry={fetchTickets}/> : tickets.length === 0 ? (
             <div className="p-12 text-center">
               <div className="w-16 h-16 bg-gray-100 text-gray-400 rounded-full flex items-center justify-center mx-auto mb-4">
                 <MessageSquare size={24} />

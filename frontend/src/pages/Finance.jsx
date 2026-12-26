@@ -1,3 +1,4 @@
+import RetryPanel from '../components/ui/RetryPanel';
 import { useTranslation } from "react-i18next";
 import { useState, useEffect, useCallback } from 'react';
 import api from '../services/api';
@@ -10,7 +11,8 @@ import useQueryTab from '../hooks/useQueryTab';
 import PageTabBar from '../components/ui/PageTabBar';
 
 const Finance = ({ embedded = false }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const copy = (en, kn, hi) => ({kn,hi})[i18n?.language?.slice(0,2)] || en;
 
   const [activeTab, setActiveTab] = useQueryTab(['overview', 'income', 'expenses', 'reports'], 'overview');
   const [summary, setSummary] = useState(null);
@@ -18,6 +20,7 @@ const Finance = ({ embedded = false }) => {
   const [resolvingDupId, setResolvingDupId] = useState(null);
   const [farms, setFarms] = useState([]);
   const [crops, setCrops] = useState([]);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -35,19 +38,21 @@ const Finance = ({ embedded = false }) => {
   const [filterFarmId, setFilterFarmId] = useState('');
   const [filterSeason, setFilterSeason] = useState('');
   const [filterFy, setFilterFy] = useState('');
-  const [budgetTarget, setBudgetTarget] = useState(() => {
-    try {
-      return Number(localStorage.getItem('dr_agri_season_budget') || 25000);
-    } catch {
-      return 25000;
-    }
-  });
+  const { user } = useSelector((state) => state.auth);
+  const budgetKey = user?.id && 'dr_agri_season_budget:' + user.id;
+  const [budgetTarget, setBudgetTarget] = useState('');
+  useEffect(() => {
+    try { setBudgetTarget((budgetKey && localStorage.getItem(budgetKey)) || ''); }
+    catch { setBudgetTarget(''); }
+  }, [budgetKey]);
   const [ocrLoading, setOcrLoading] = useState(false);
 
   const [generatingDossier, setGeneratingDossier] = useState(false);
-  const { user } = useSelector((state) => state.auth);
+
 
   const fetchSummary = useCallback(async () => {
+    setLoadFailed(false);
+    setLoading(true);
     try {
       const params = {};
       if (filterFarmId) params.farm_id = filterFarmId;
@@ -63,8 +68,8 @@ const Finance = ({ embedded = false }) => {
       if (Array.isArray(farmsRes.data)) setFarms(farmsRes.data);
       if (Array.isArray(cropsRes.data)) setCrops(cropsRes.data);
       setDuplicates(Array.isArray(dupRes?.data?.duplicate_groups) ? dupRes.data.duplicate_groups : []);
-    } catch (error) {
-      console.error('Error fetching finance summary', error);
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -457,6 +462,7 @@ const Finance = ({ embedded = false }) => {
     doc.save(`Invoice_${transaction.id}.pdf`);
   };
 
+  if (loadFailed) return <RetryPanel retry={fetchSummary}/>;
   if (loading) return (
     <div className="flex h-screen items-center justify-center">
       <div className="flex gap-2">
@@ -536,11 +542,11 @@ const Finance = ({ embedded = false }) => {
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-6 gap-4">
         <div>
           {embedded ? (
-            <h2 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white tracking-tight">Farm Income &amp; Expenses</h2>
+            <h2 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white tracking-tight">{copy('Farm Income & Expenses', 'ಕೃಷಿ ಆದಾಯ ಮತ್ತು ಖರ್ಚು', 'खेती की आय और खर्च')}</h2>
           ) : (
-            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white tracking-tight">Farm Income &amp; Expenses</h1>
+            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white tracking-tight">{copy('Farm Income & Expenses', 'ಕೃಷಿ ಆದಾಯ ಮತ್ತು ಖರ್ಚು', 'खेती की आय और खर्च')}</h1>
           )}
-          <p className="text-[#096B50] dark:text-[#D3F881] font-bold mt-1 uppercase tracking-widest text-xs">Plot, Crop &amp; Seasonal P&amp;L</p>
+          <p className="text-[#096B50] dark:text-[#D3F881] font-bold mt-1 uppercase tracking-widest text-xs">{copy('Profit by plot, crop and season','ಜಮೀನು, ಬೆಳೆ ಮತ್ತು ಹಂಗಾಮಿನ ಪ್ರಕಾರ ಲಾಭ','खेत, फसल और मौसम के अनुसार लाभ')}</p>
         </div>
         <div className="flex flex-wrap gap-2 w-full md:w-auto shrink-0">
           <button
@@ -564,7 +570,7 @@ const Finance = ({ embedded = false }) => {
             className="text-xs sm:text-sm min-h-[40px] bg-[#096B50]/10 text-[#096B50] dark:text-[#D3F881] px-4 py-2 rounded-xl font-bold flex items-center justify-center gap-1.5 hover:bg-[#096B50]/20 transition disabled:opacity-50 cursor-pointer"
             title="Self-reported summary (not an audited financial statement)"
           >
-            <FileText size={15} /> Self-Reported Dossier
+            <FileText size={15} /> {copy('Download farm report','ಕೃಷಿ ವರದಿ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ','खेती की रिपोर्ट डाउनलोड करें')}
           </button>
           <button
             type="button"
@@ -630,20 +636,23 @@ const Finance = ({ embedded = false }) => {
 
         <div className="flex items-center gap-2 text-xs font-bold">
           <Target size={15} className="text-[#096B50]" />
-          <span>Season Budget Limit: ₹</span>
+          <span>{copy('Season Budget Limit: ₹', 'ಹಂಗಾಮಿನ ಬಜೆಟ್ ₹', 'मौसम का बजट ₹')}</span>
           <input
             type="number"
-            value={budgetTarget}
+            value={budgetTarget} min="0" placeholder="—"
+            aria-label={copy('Season budget','ಹಂಗಾಮಿನ ಬಜೆಟ್','मौसम का बजट')}
             onChange={(e) => {
-              const v = Number(e.target.value || 0);
+              const v = e.target.value;
               setBudgetTarget(v);
-              try { localStorage.setItem('dr_agri_season_budget', String(v)); } catch {}
+              try { if (budgetKey) localStorage.setItem(budgetKey, v); } catch {}
             }}
             className="w-24 bg-[#F7F9F4] dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-2 py-1 text-xs font-bold"
           />
-          <span className={(summary?.total_expenses || 0) > budgetTarget ? 'text-rose-600' : 'text-[#096B50]'}>
-            ({budgetTarget > 0 ? `${Math.min(100, Math.round(((summary?.total_expenses || 0) / budgetTarget) * 100))}% used` : '0%'})
-          </span>
+          {budgetTarget > 0 && summary?.total_expenses != null && (
+            <span className={summary.total_expenses > Number(budgetTarget) ? 'text-rose-600' : 'text-[#096B50]'}>
+              {Math.round(summary.total_expenses / budgetTarget * 100)}% {copy('used','ಬಳಕೆ','खर्च')}
+            </span>
+          )}
         </div>
       </div>
 

@@ -237,6 +237,17 @@ async def route_question(body, user, db, lang):
             return out
         if not body.use_farm_context:
             out["needs_permission"] = True
+            out["reply"] = localized(
+                "Allow access for this answer to check your records.|ಈ ಉತ್ತರಕ್ಕಾಗಿ ನಿಮ್ಮ ವಿವರ ನೋಡಲು ಅನುಮತಿ ನೀಡಿ.|इस जवाब के लिए अपना रिकॉर्ड देखने की अनुमति दें।",
+                lang,
+            )
+            return out
+        if key == "finance" and re.search(r"\b(add|record|log|serisi|jodo)\b|ಸೇರಿಸಿ|ದಾಖಲಿಸಿ|जोड़|दर्ज", q):
+            out["reply"] = localized(
+                "Review the amount and confirm on screen to save. Nothing has been recorded yet.|ಮೊತ್ತ ಪರಿಶೀಲಿಸಿ ಪರದೆಯ ಮೇಲೆ ದೃಢೀಕರಿಸಿ. ಇನ್ನೂ ಉಳಿಸಿಲ್ಲ.|राशि जाँचकर स्क्रीन पर पुष्टि करें। अभी कुछ दर्ज नहीं हुआ है।",
+                lang,
+            )
+            out["params"] = {"entry_review": True}
             return out
         try:
             if key == "cart":

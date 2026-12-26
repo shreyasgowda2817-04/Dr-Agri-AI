@@ -37,7 +37,8 @@ const isPlaceholderText = (val) => {
 };
 
 const AnalysisCard = ({ result, onRetake, onRequestExpert }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const copy = (en, kn, hi) => ({kn,hi})[i18n?.language?.slice(0,2)] || en;
   const [showTech, setShowTech] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
   const [fullscreenImg, setFullscreenImg] = useState(null);
@@ -161,7 +162,7 @@ const AnalysisCard = ({ result, onRetake, onRequestExpert }) => {
             <AlertTriangle className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" size={20} />
             <div className="space-y-1">
               <h3 className="text-sm font-bold text-amber-900 dark:text-amber-200">
-                Diagnosis Uncertain — Product Recommendations Withheld
+                {copy('Diagnosis Uncertain — Product Recommendations Withheld', 'ರೋಗ ಖಚಿತವಾಗಿಲ್ಲ. ಉತ್ಪನ್ನಗಳನ್ನು ಸೂಚಿಸಿಲ್ಲ.', 'रोग की पुष्टि नहीं हुई। उत्पाद सुझाए नहीं गए हैं।')}
               </h3>
               <p className="text-sm text-amber-800 dark:text-amber-300 leading-relaxed">
                 {headlineWarning}
@@ -180,7 +181,7 @@ const AnalysisCard = ({ result, onRetake, onRequestExpert }) => {
                 onClick={onRetake}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#047857] text-white text-xs font-bold hover:bg-[#065f46] transition cursor-pointer"
               >
-                <Camera size={14} /> Retake Leaf Photo
+                <Camera size={14} /> {copy('Retake Leaf Photo', 'ಎಲೆಯ ಫೋಟೋ ಮತ್ತೆ ತೆಗೆಯಿರಿ', 'पत्ते की फोटो फिर लें')}
               </button>
             )}
             {onRequestExpert && (
@@ -189,7 +190,7 @@ const AnalysisCard = ({ result, onRetake, onRequestExpert }) => {
                 onClick={onRequestExpert}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white dark:bg-[#0D1A15] border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs font-bold hover:bg-amber-100 dark:hover:bg-amber-950/50 transition cursor-pointer"
               >
-                <UserCheck size={14} /> Request Expert Review
+                <UserCheck size={14} /> {copy('Request Expert Review', 'ತಜ್ಞರ ಸಲಹೆ ಪಡೆಯಿರಿ', 'विशेषज्ञ की राय लें')}
               </button>
             )}
           </div>

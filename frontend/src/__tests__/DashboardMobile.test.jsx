@@ -77,7 +77,7 @@ describe('Dashboard Mobile Hero & Quick Actions Layout', () => {
     expect(screen.getAllByText(/Ramesh/i).length).toBeGreaterThanOrEqual(2);
 
     // Verify AI crop scan description
-    expect(screen.getByText(/Instant AI disease diagnosis & health insights for your crops/i)).toBeTruthy();
+    expect(screen.getByText(/Take a leaf photo to check for signs of disease/i)).toBeTruthy();
 
     // Verify prominent "Scan Now" button
     const scanNowBtn = screen.getByRole('link', { name: /Scan Now/i });

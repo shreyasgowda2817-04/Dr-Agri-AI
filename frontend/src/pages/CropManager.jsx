@@ -1,3 +1,4 @@
+import RetryPanel from '../components/ui/RetryPanel';
 import { useTranslation } from "react-i18next";
 import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import ConfirmModal from '../components/ui/ConfirmModal';
@@ -61,6 +62,7 @@ const CropManager = () => {
 
   const [farms, setFarms] = useState([]);
   const [crops, setCrops] = useState([]);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editingCrop, setEditingCrop] = useState(null);
@@ -90,6 +92,7 @@ const CropManager = () => {
   }, [farmIdFilter]);
 
   const fetchData = async () => {
+    setLoadFailed(false);
     
 
     setLoading(true);
@@ -101,7 +104,7 @@ const CropManager = () => {
       setFarms(farmsRes.data);
       setCrops(cropsRes.data);
     } catch {
-      toast.error('Failed to load data');
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -320,8 +323,8 @@ const CropManager = () => {
       <PageTabBar
         ariaLabel="My Farm sections"
         tabs={[
-          { id: 'crops', label: t('my_crops', 'Registered Crops'), icon: Sprout, count: crops.length },
-          { id: 'plots', label: t('farm_plots', 'Farm Plots'), icon: MapPin, count: farms.length },
+          { id: 'crops', label: t('my_crops', 'Registered Crops'), icon: Sprout, count: loadFailed || loading ? undefined : crops.length },
+          { id: 'plots', label: t('farm_plots', 'Farm Plots'), icon: MapPin, count: loadFailed || loading ? undefined : farms.length },
           { id: 'tasks', label: t('daily_tasks', 'Daily Tasks'), icon: CheckSquare },
           { id: 'finance', label: t('farm_finance', 'Farm Finance'), icon: PieChart },
         ]}
@@ -339,7 +342,7 @@ const CropManager = () => {
         <Suspense fallback={<div className="py-12 text-center text-sm font-medium text-gray-500 dark:text-gray-400">Loading farm finance ledger...</div>}>
           <Finance embedded />
         </Suspense>
-      ) : (
+      ) : loadFailed ? <RetryPanel retry={fetchData}/> : (
         <>
           {/* Real DB Summary Cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">

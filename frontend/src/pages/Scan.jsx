@@ -207,9 +207,9 @@ const Scan = () => {
   }, []);
 
   const refreshOfflineQueue = useCallback(async () => {
-    const rows = await getQueuedScans();
+    const rows = await getQueuedScans(user?.id);
     setQueuedScans(rows || []);
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     refreshMeta();
@@ -385,6 +385,7 @@ const Scan = () => {
   const handleConfirmOfflineSave = async () => {
     try {
       await enqueueOfflineScan({
+        owner: user?.id,
         files: images.map((img) => img.file),
         cropHint: cropHint || (selectedPlotId ? 'Linked Farm Plot' : 'Crop Leaf'),
         plotId: selectedPlotId,
@@ -409,9 +410,10 @@ const Scan = () => {
     let lastUploadedResult = null;
     try {
       for (const entry of queuedScans) {
-        if (!entry.files?.length) continue;
+        if (!user?.id || entry.owner !== user.id || !entry.files?.length) continue;
         const formData = new FormData();
         const restored = entry.files.map((f) => dataUrlToFile(f.dataUrl, f.name, f.type));
+        formData.append('idempotency_key', entry.id);
         formData.append('file', restored[0]);
         for (const extra of restored.slice(1)) formData.append('files', extra);
         if (entry.plotId) formData.append('plot_id', entry.plotId);
@@ -424,7 +426,7 @@ const Scan = () => {
           headers: { 'Content-Type': 'multipart/form-data' },
         });
         lastUploadedResult = res.data;
-        await removeQueuedScan(entry.id);
+        await removeQueuedScan(entry.id, user.id);
         uploaded++;
       }
       if (uploaded > 0) {
@@ -442,6 +444,7 @@ const Scan = () => {
         'Analysis is temporarily unavailable. Please try again.'
       );
     } finally {
+      await refreshOfflineQueue();
       setSyncingQueue(false);
     }
   };
@@ -597,7 +600,7 @@ const Scan = () => {
       y += 4;
       doc.setTextColor(146, 64, 14);
       y = wrap(result.uncertainty_warning || 'We could not confidently identify the problem. Try another photo or consult an expert.', 15, y, 180, 5);
-    } else if (result.disease_overview?.description) {
+    } else if (!isUncertainResult && result.disease_overview?.description) {
       y += 4;
       doc.setTextColor(51, 65, 85);
       y = wrap(result.disease_overview.description, 15, y, 180, 5);
@@ -679,10 +682,14 @@ const Scan = () => {
       ? (result.uncertainty_warning || t('problem_uncertain_msg', 'Problem could not be confirmed.'))
       : String(result.disease_name).replace(/___/g, ' ');
 
-    const speechParts = [cropTxt, diseaseTxt];
+    const caution = {
+      kn: 'ರೋಗ ಖಚಿತವಾಗಿಲ್ಲ. ಸ್ಪಷ್ಟವಾದ ಫೋಟೋ ಮತ್ತೆ ತೆಗೆಯಿರಿ ಅಥವಾ ತಜ್ಞರನ್ನು ಕೇಳಿ.',
+      hi: 'रोग की पुष्टि नहीं हुई। साफ फोटो फिर लें या विशेषज्ञ से पूछें।',
+    }[activeLang] || 'The problem is unconfirmed. Take a clearer photo or ask an expert.';
+    const speechParts = isUncertainResult ? [caution] : [cropTxt, diseaseTxt];
 
     if (
-      !result.is_uncertain &&
+      !isUncertainResult &&
       result.is_validated_severity !== false &&
       result.severity &&
       !isPlaceholder(result.severity)
@@ -693,9 +700,9 @@ const Scan = () => {
     const immediateSteps = Array.isArray(result.recovery_plan?.immediate_actions)
       ? result.recovery_plan.immediate_actions.slice(0, 2).filter(Boolean)
       : [];
-    if (immediateSteps.length > 0) {
+    if (!isUncertainResult && immediateSteps.length > 0) {
       speechParts.push(immediateSteps.join('. '));
-    } else if (result.disease_overview?.description) {
+    } else if (!isUncertainResult && result.disease_overview?.description) {
       speechParts.push(result.disease_overview.description);
     }
 
@@ -1211,7 +1218,7 @@ const Scan = () => {
                             setIsDragging(false);
                             if (e.dataTransfer.files?.length) processIncomingFiles(e.dataTransfer.files);
                           }}
-                          className={`relative rounded-2xl border-2 border-dashed transition-all p-6 sm:p-8 min-h-[250px] flex flex-col items-center justify-center text-center ${
+                          className={`relative rounded-2xl border-2 border-dashed transition-all p-3 sm:p-8 sm:min-h-[250px] flex flex-col items-center justify-center text-center ${
                             isDragging
                               ? 'border-[#047857] bg-[#047857]/10'
                               : 'border-gray-300 dark:border-[#1E3B2F] bg-[#F8FAFC] dark:bg-[#0D1A15] hover:border-[#047857]'
@@ -1261,7 +1268,7 @@ const Scan = () => {
                             </div>
                           ) : (
                             <>
-                              <div className="w-16 h-16 rounded-2xl bg-white dark:bg-[#13261F] shadow-xs border border-gray-200/70 dark:border-[#1E3B2F] flex items-center justify-center mb-4 text-[#047857] dark:text-[#D3F881]">
+                              <div className="w-16 h-16 rounded-2xl bg-white dark:bg-[#13261F] shadow-xs border border-gray-200/70 dark:border-[#1E3B2F] hidden sm:flex items-center justify-center mb-4 text-[#047857] dark:text-[#D3F881]">
                                 <UploadCloud size={32} />
                               </div>
                               <h2 className="text-lg font-bold text-gray-900 dark:text-white">
@@ -1273,19 +1280,19 @@ const Scan = () => {
                             </>
                           )}
 
-                          <div className="flex flex-wrap items-center justify-center gap-3 mt-5">
+                          <div className="flex w-full flex-wrap items-center justify-center gap-3 mt-3">
                             <button
                               type="button"
                               onClick={() => startCamera()}
                               disabled={cameraLoading}
-                              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#047857] hover:bg-[#065f46] text-white text-sm font-bold transition cursor-pointer"
+                              className="inline-flex min-h-12 w-full sm:w-auto justify-center items-center gap-2 px-5 py-2.5 rounded-xl bg-[#047857] hover:bg-[#065f46] text-white text-sm font-bold transition cursor-pointer"
                             >
                               <Camera size={17} /> {t('open_camera', 'Open Camera')}
                             </button>
                             <button
                               type="button"
                               onClick={() => fileInputRef.current?.click()}
-                              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white dark:bg-[#13261F] border border-gray-300 dark:border-[#1E3B2F] hover:border-[#047857] text-gray-800 dark:text-gray-100 text-sm font-bold transition cursor-pointer"
+                              className="inline-flex min-h-12 w-full sm:w-auto justify-center items-center gap-2 px-5 py-2.5 rounded-xl bg-white dark:bg-[#13261F] border border-gray-300 dark:border-[#1E3B2F] hover:border-[#047857] text-gray-800 dark:text-gray-100 text-sm font-bold transition cursor-pointer"
                             >
                               <ImageIcon size={17} /> {t('upload_from_gallery', 'Upload from Gallery')}
                             </button>

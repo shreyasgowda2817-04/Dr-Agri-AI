@@ -1,3 +1,4 @@
+import ListenButton from '../components/ui/ListenButton';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSelector } from 'react-redux';
 import api from '../services/api';
@@ -27,15 +28,20 @@ const DEFAULT_WIDGET_PREFS = {
   alerts_schemes: true,
 };
 
+const istDayKey = (date) => new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Kolkata'}).format(date);
+
 const Dashboard = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const copy = (en, kn, hi) => ({kn,hi})[i18n?.language?.slice(0,2)] || en;
+  const unavailable = copy('Unavailable','ಲಭ್ಯವಿಲ್ಲ','उपलब्ध नहीं');
+  const [tasksFailed, setTasksFailed] = useState(false);
   const { user } = useSelector((state) => state.auth);
 
   // Cached real API slices
-  const { data: historyData, loading: loadingHistory } = useFetchWithCache('/reports/history', []);
-  const { data: finance, loading: loadingFinance } = useFetchWithCache('/finance/summary', { total_revenue: 0, total_expenses: 0, net_profit: 0, chart_data: [] });
-  const { data: farmsData, loading: loadingFarms } = useFetchWithCache('/finance/farms', []);
-  const { data: cropsData, loading: loadingCrops } = useFetchWithCache('/crops', []);
+  const { data: historyData, loading: loadingHistory, error: errorHistory } = useFetchWithCache('/reports/history', []);
+  const { data: finance, loading: loadingFinance, error: errorFinance } = useFetchWithCache('/finance/summary', { total_revenue: 0, total_expenses: 0, net_profit: 0, chart_data: [] });
+  const { data: farmsData, loading: loadingFarms, error: errorFarms } = useFetchWithCache('/finance/farms', []);
+  const { data: cropsData, loading: loadingCrops, error: errorCrops } = useFetchWithCache('/crops', []);
 
   const history = useMemo(
     () => (Array.isArray(historyData) ? historyData : (historyData?.items || [])),
@@ -56,14 +62,16 @@ const Dashboard = () => {
 
   // Weather & Telemetry State
   const [searchParams] = useSearchParams();
+  const weatherKey = user?.id ? 'dr_agri_weather:' + user.id : null;
   const cachedWeather = (() => {
     try {
-      return sessionStorage.getItem('dr_agri_weather');
+      const cached = weatherKey && JSON.parse(sessionStorage.getItem(weatherKey));
+      return cached?.current ? {...cached, is_stale:true} : null;
     } catch {
       return null;
     }
   })();
-  const [weather, setWeather] = useState(cachedWeather ? JSON.parse(cachedWeather) : null);
+  const [weather, setWeather] = useState(cachedWeather);
   const [loadingTelemetry, setLoadingTelemetry] = useState(!cachedWeather);
   const [searchingCity, setSearchingCity] = useState(false);
   const [isGpsActive, setIsGpsActive] = useState(false);
@@ -80,7 +88,7 @@ const Dashboard = () => {
   const [tasks, setTasks] = useState([]);
   const [loadingTasks, setLoadingTasks] = useState(true);
   const [experts, setExperts] = useState([]);
-  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [unreadNotifications, setUnreadNotifications] = useState(null);
 
   // Chart range ('7d' | '30d')
   const [chartRange, setChartRange] = useState('7d');
@@ -96,31 +104,30 @@ const Dashboard = () => {
           : {
               ...res.data,
               current: {
-                temperature_2m: res.data.temperature ?? 28,
-                relative_humidity_2m: res.data.humidity ?? 60,
-                apparent_temperature: res.data.feels_like ?? res.data.temperature ?? 28,
-                wind_speed_10m: res.data.wind_speed ?? 8,
-                weather_code: 1,
-                is_day: 1,
+                temperature_2m: res.data.temperature,
+                relative_humidity_2m: res.data.humidity,
+                apparent_temperature: res.data.feels_like,
+                wind_speed_10m: res.data.wind_speed == null ? null : Math.round(res.data.wind_speed * 3.6),
+                weather_code: null,
               },
               daily: {
                 time: [],
                 weather_code: [],
                 temperature_2m_max: [],
                 temperature_2m_min: [],
-                precipitation_probability_max: [res.data.rain_probability ?? 0],
+                precipitation_probability_max: [res.data.rain_probability],
               },
             };
         setWeather(normalized);
         if (customLabel) setGpsLocationName(normalized.location_name || customLabel);
         try {
-          sessionStorage.setItem('dr_agri_weather', JSON.stringify(normalized));
+          if (weatherKey) sessionStorage.setItem(weatherKey, JSON.stringify(normalized));
         } catch {
           // ignore
         }
-      }
+      } else setWeather(null);
     } catch {
-      // handled gracefully by fallback UI
+      setWeather(prev => !customLabel && prev ? {...prev,is_stale:true} : null);
     } finally {
       setLoadingTelemetry(false);
       setSearchingCity(false);
@@ -206,9 +213,10 @@ const Dashboard = () => {
     // 2. Tasks
     api.get('/calendar/tasks')
       .then((res) => {
+        setTasksFailed(!Array.isArray(res?.data));
         setTasks(Array.isArray(res?.data) ? res.data : []);
       })
-      .catch(() => {})
+      .catch(() => setTasksFailed(true))
       .finally(() => setLoadingTasks(false));
 
     // 3. Experts
@@ -257,54 +265,38 @@ const Dashboard = () => {
       !h.disease_name.toLowerCase().includes('background')
   ).length;
 
-  // Non-random analytics derived directly from historical scan reports + current health score
   const { dynamicChart, hasRealHistoryTrend } = useMemo(() => {
     const days = chartRange === '30d' ? 30 : 7;
-    const baselineHealth = healthScore?.score ? Math.round(healthScore.score / 10) : 75;
     const byDate = new Map();
-
     for (const report of history) {
-      if (!report.created_at) continue;
-      const key = new Date(report.created_at).toISOString().slice(0, 10);
-      const isHealthy = (report.disease_name || '').toLowerCase().includes('healthy');
-      const severity = Number(report.severity_percentage ?? (report.severity === 'High' ? 65 : report.severity === 'Medium' ? 35 : 15));
-      const reportHealth = report.is_uncertain ? baselineHealth : (isHealthy ? 96 : Math.max(20, 100 - severity));
-      const existing = byDate.get(key) || [];
-      existing.push(reportHealth);
-      byDate.set(key, existing);
+      if (!report.created_at || report.is_uncertain || report.is_validated_severity === false ||
+          report.severity_percentage == null || String(report.severity_percentage).trim() === '') continue;
+      const date = new Date(report.created_at);
+      const severity = Number(report.severity_percentage);
+      if (!Number.isFinite(date.getTime()) || !Number.isFinite(severity) || severity < 0 || severity > 100) continue;
+      const key = istDayKey(date);
+      const entries = byDate.get(key) || [];
+      entries.push(severity);
+      byDate.set(key, entries);
     }
-
     const points = [];
-    let lastKnown = baselineHealth;
-    const step = days === 30 ? 3 : 1;
-    for (let i = days - 1; i >= 0; i -= step) {
+    for (let i = days - 1; i >= 0; i--) {
       const dt = new Date(Date.now() - i * 86400000);
-      const isoKey = dt.toISOString().slice(0, 10);
-      const label = days === 7
-        ? dt.toLocaleDateString('en-US', { weekday: 'short' })
-        : dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      const entries = byDate.get(isoKey);
-      if (entries && entries.length > 0) {
-        lastKnown = Math.round(entries.reduce((a, b) => a + b, 0) / entries.length);
-      }
+      const entries = byDate.get(istDayKey(dt));
       points.push({
-        name: label,
-        health: lastKnown,
-        risk: Math.max(0, 100 - lastKnown),
+        name: dt.toLocaleDateString(i18n?.language || 'en-IN', {timeZone:'Asia/Kolkata', month:'short', day:'numeric'}),
+        severity: entries ? Math.round(entries.reduce((a,b) => a+b, 0) / entries.length) : null,
       });
     }
+    return {dynamicChart: points, hasRealHistoryTrend: points.some(point => point.severity != null)};
+  }, [history, chartRange, i18n?.language]);
 
-    return {
-      dynamicChart: points,
-      hasRealHistoryTrend: byDate.size > 0,
-    };
-  }, [history, chartRange, healthScore?.score]);
-
-  const istDayKey = (d) =>
-    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
   const todayIstKey = istDayKey(new Date());
 
-  const pendingTasks = tasks.filter((tk) => !tk.is_completed).slice(0, 4);
+  const [showDetails, setShowDetails] = useState(() => typeof window === 'undefined' || window.innerWidth >= 768);
+  const taskDate = task => Date.parse(task.scheduled_date) || Infinity;
+  const pendingTasks = tasks.filter(task => !task.is_completed)
+    .sort((a, b) => taskDate(a) - taskDate(b)).slice(0, 4);
   const overdueTasksCount = useMemo(
     () =>
       tasks.filter((tk) => {
@@ -317,6 +309,7 @@ const Dashboard = () => {
     [tasks, todayIstKey]
   );
   const totalOpenTasksCount = useMemo(() => tasks.filter((tk) => !tk.is_completed).length, [tasks]);
+  const alertDataMissing = tasksFailed || errorHistory || unreadNotifications == null;
   const actionableAttentionCount = diseasesFound + overdueTasksCount + unreadNotifications;
 
   const totalRevenueVal = Number(finance?.total_revenue || 0);
@@ -337,33 +330,49 @@ const Dashboard = () => {
     return <Cloud size={size} className="text-gray-300 shrink-0" />;
   };
 
+  const advice = alertDataMissing
+    ? copy('Some updates are unavailable. Check your connection and retry.', 'ಕೆಲವು ಮಾಹಿತಿ ಲಭ್ಯವಿಲ್ಲ. ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.', 'कुछ जानकारी उपलब्ध नहीं है। कनेक्शन जाँचकर फिर कोशिश करें।')
+    : overdueTasksCount > 0
+      ? copy(`You have ${overdueTasksCount} overdue farm task${overdueTasksCount === 1 ? '' : 's'}. Check your daily tasks.`, `ಬಾಕಿ ಇರುವ ಕೆಲಸಗಳು ${overdueTasksCount}. ದಿನದ ಕೆಲಸಗಳನ್ನು ನೋಡಿ.`, `समय पर पूरे नहीं हुए कामों की संख्या ${overdueTasksCount} है। आज के काम देखें।`)
+      : !healthScore
+        ? copy('Add your farm plot and scan a leaf for advice.', 'ನಿಮ್ಮ ಜಮೀನು ಸೇರಿಸಿ ಮತ್ತು ಸಲಹೆಗಾಗಿ ಎಲೆಯನ್ನು ಸ್ಕ್ಯಾನ್ ಮಾಡಿ.', 'अपना खेत जोड़ें और सलाह के लिए पत्ती स्कैन करें।')
+        : healthScore.score < 700
+          ? copy('Check your crop alerts and inspect the plants.', 'ಬೆಳೆಯ ಎಚ್ಚರಿಕೆಗಳನ್ನು ನೋಡಿ ಮತ್ತು ಗಿಡಗಳನ್ನು ಪರೀಕ್ಷಿಸಿ.', 'फसल की सूचनाएँ देखें और पौधों की जाँच करें।')
+          : !weather?.is_stale && weather?.current?.relative_humidity_2m > 75
+            ? copy('Humidity is high. Check the lower leaves for spots.', 'ತೇವಾಂಶ ಹೆಚ್ಚಿದೆ. ಕೆಳಗಿನ ಎಲೆಗಳಲ್ಲಿ ಕಲೆಗಳಿವೆಯೇ ನೋಡಿ.', 'नमी अधिक है। नीचे की पत्तियों पर धब्बे देखें।')
+            : copy('Check your tasks and the latest weather before starting field work.', 'ಕೆಲಸ ಆರಂಭಿಸುವ ಮೊದಲು ಇಂದಿನ ಕೆಲಸಗಳು ಮತ್ತು ಹವಾಮಾನ ನೋಡಿ.', 'खेत का काम शुरू करने से पहले आज के काम और मौसम देखें।');
+
   return (
     <div className="w-full max-w-7xl mx-auto overflow-hidden space-y-4 sm:space-y-5">
       {/* ─── MOBILE-ONLY ILLUSTRATIVE HERO BANNER (< 768px) ─── */}
       <div className="block md:hidden w-full rounded-2xl sm:rounded-3xl overflow-hidden relative shadow-lg border border-[#096B50]/30 bg-gray-950">
+        <picture className="contents">
+          <source media="(min-width: 768px)" srcSet="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" />
+          <source type="image/webp" srcSet="/dr_agri_banner.webp" />
         <img
-          src="/dr_agri_banner.png"
+          fetchPriority="high" src="/dr_agri_banner.png"
           alt="Dr Agri AI Farmer and Crop Field"
           className="absolute inset-0 w-full h-full object-cover object-[78%_center] select-none"
         />
+        </picture>
         <div className="absolute inset-0 bg-gradient-to-t from-gray-950 via-gray-950/80 to-gray-900/35"></div>
         <div className="absolute inset-0 bg-gradient-to-r from-gray-950/95 via-gray-950/70 to-transparent"></div>
 
-        <div className="relative z-10 p-4 xs:p-5 flex flex-col justify-between min-h-[250px] xs:min-h-[265px]">
+        <div className="relative z-10 p-4 xs:p-5 flex flex-col justify-between min-h-[190px] gap-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="inline-flex items-center gap-1.5 bg-[#103D32]/90 backdrop-blur-md px-2.5 py-1 rounded-full border border-[#D3F881]/30 text-[11px] font-bold text-[#D3F881] shadow-xs">
               <Sparkles size={12} />
               <span>Dr. Agri AI</span>
               <span className="opacity-60">•</span>
-              <span className="text-emerald-100 font-medium">Smart Farm</span>
+              <span className="text-emerald-100 font-medium">{copy('Smart Farm','ನನ್ನ ಜಮೀನು','मेरा खेत')}</span>
             </div>
 
             {loadingTelemetry ? (
               <div className="inline-flex items-center gap-1.5 bg-black/55 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/15 text-[11px] text-gray-300 animate-pulse">
                 <Cloud size={13} />
-                <span>Locating...</span>
+                <span>{copy('Locating…','ಸ್ಥಳ ಹುಡುಕಲಾಗುತ್ತಿದೆ…','स्थान खोज रहे हैं…')}</span>
               </div>
-            ) : weather?.current ? (
+            ) : weather?.current?.temperature_2m != null && !weather.is_stale ? (
               <div className="inline-flex items-center gap-1.5 bg-black/60 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/20 shadow-xs text-white">
                 {renderWeatherIcon(weather.current.weather_code, 13)}
                 <span className="font-extrabold text-xs">{Math.round(weather.current.temperature_2m)}{t('_c')}</span>
@@ -386,24 +395,24 @@ const Dashboard = () => {
               </h2>
             </div>
 
-            <p className="text-gray-200 text-xs xs:text-sm font-medium leading-relaxed max-w-[270px] xs:max-w-xs drop-shadow-xs">
-              Instant AI disease diagnosis & health insights for your crops.
+            <p className="text-gray-100 text-base font-medium leading-snug max-w-[270px] xs:max-w-xs drop-shadow-xs">
+              {copy('Take a leaf photo to check for signs of disease.', 'ರೋಗದ ಲಕ್ಷಣಗಳನ್ನು ನೋಡಲು ಎಲೆಯ ಫೋಟೋ ತೆಗೆಯಿರಿ.', 'रोग के लक्षण देखने के लिए पत्ती की फोटो लें।')}
             </p>
 
             <div className="pt-1.5 flex items-center gap-2.5 flex-wrap">
               <Link
                 to="/scan"
-                className="inline-flex items-center justify-center gap-2 bg-[#096B50] hover:bg-[#103D32] active:scale-95 text-white px-5 py-2.5 rounded-xl text-xs xs:text-sm font-bold shadow-lg border border-[#D3F881]/40 transition-all duration-150"
+                className="inline-flex items-center justify-center gap-2 bg-[#096B50] hover:bg-[#103D32] active:scale-95 text-white px-3 min-h-12 rounded-xl text-base font-bold shadow-lg border border-[#D3F881]/40 transition-all duration-150"
               >
                 <Zap size={16} />
-                <span>Scan Now</span>
+                <span>{copy('Scan Now', 'ಈಗ ಸ್ಕ್ಯಾನ್ ಮಾಡಿ', 'अभी स्कैन करें')}</span>
                 <ArrowRight size={14} className="text-[#D3F881]" />
               </Link>
               <Link
                 to="/notifications"
-                className="inline-flex items-center gap-1.5 bg-white/10 backdrop-blur-md text-white px-3 py-2 rounded-xl text-xs font-bold border border-white/15"
+                className="inline-flex items-center gap-1.5 bg-white/10 backdrop-blur-md text-white px-3 min-h-12 rounded-xl text-base font-bold border border-white/15"
               >
-                <Bell size={14} /> {unreadNotifications > 0 ? `${unreadNotifications} Alerts` : 'Alerts'}
+                <Bell size={14} /> {unreadNotifications > 0 && unreadNotifications} {copy('Alerts','ಸೂಚನೆಗಳು','सूचनाएँ')}
               </Link>
             </div>
           </div>
@@ -412,11 +421,14 @@ const Dashboard = () => {
 
       {/* ─── DESKTOP & TABLET BANNER HEADER (>= 768px) ─── */}
       <div className="hidden md:flex w-full min-h-[16rem] sm:h-72 rounded-3xl overflow-hidden relative shadow-sm border border-gray-200 dark:border-[#1E3B2F] flex-col justify-between">
-        <img
-          src="/dashboard-banner.jpg"
+        <picture className="contents">
+          <source media="(max-width: 767px)" srcSet="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" />
+          <source type="image/webp" srcSet="/dashboard-banner.webp" />
+          <img loading="lazy" decoding="async" src="/dashboard-banner.jpg"
           alt="Smart Farm Dashboard Banner"
           className="absolute inset-0 w-full h-full object-cover object-[center_25%]"
         />
+        </picture>
         <div className="absolute inset-0 bg-gradient-to-b from-gray-900/85 via-gray-900/35 to-gray-900/90"></div>
 
         <div className="relative z-10 p-6 md:p-8 flex justify-between items-start gap-4">
@@ -425,7 +437,7 @@ const Dashboard = () => {
               <h1 className="text-3xl font-bold text-white tracking-tight drop-shadow-sm">
                 {t('overview')}
               </h1>
-              {weather?.current && (
+              {weather?.current?.temperature_2m != null && !weather.is_stale && (
                 <div className="flex items-center gap-1.5 bg-black/45 backdrop-blur-md px-3 py-1 rounded-full border border-white/20 shadow-sm">
                   {renderWeatherIcon(weather.current.weather_code, 15)}
                   <span className="text-white font-bold text-sm">{Math.round(weather.current.temperature_2m)}{t('_c')}</span>
@@ -455,35 +467,140 @@ const Dashboard = () => {
       {/* Proactive Copilot Insight */}
       {widgetPrefs.intelligence && (
         <div className="bg-gradient-to-r from-[#096B50]/10 to-teal-50 dark:from-[#13261F] dark:to-[#0D1A15] border border-[#096B50]/20 dark:border-[#1E3B2F] rounded-2xl p-4 sm:p-5 flex items-start gap-3 sm:gap-4">
-          <div className="w-10 h-10 bg-white dark:bg-[#103D32] rounded-full flex items-center justify-center flex-shrink-0 shadow-sm border border-[#096B50]/20">
+          <div className="hidden sm:flex w-10 h-10 bg-white dark:bg-[#103D32] rounded-full items-center justify-center flex-shrink-0 shadow-sm border border-[#096B50]/20">
             <ShieldCheck size={18} className="text-[#096B50] dark:text-[#D3F881]" />
           </div>
           <div className="w-full min-w-0">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs sm:text-sm font-bold text-gray-900 dark:text-gray-100">Today&apos;s Farm Advice</h3>
-              <Link to="/notifications" className="text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline shrink-0">
-                Notification Centre ({unreadNotifications})
+              <h3 className="text-base font-bold text-gray-900 dark:text-gray-100">{copy("Today's Farm Advice", 'ಇಂದಿನ ಕೃಷಿ ಸಲಹೆ', 'आज की खेती की सलाह')}</h3>
+              <Link to="/notifications" className="min-h-11 inline-flex items-center text-sm font-bold text-[#096B50] dark:text-[#D3F881] hover:underline shrink-0">
+                {copy('Alerts','ಸೂಚನೆಗಳು','सूचनाएँ')} {unreadNotifications != null && '('+unreadNotifications+')'}
               </Link>
             </div>
-            <p className="text-gray-700 dark:text-gray-300 text-xs sm:text-sm mt-1">
-              {loadingHealth ? (
-                <span className="animate-pulse bg-gray-200 dark:bg-gray-700 h-4 w-56 block rounded"></span>
-              ) : overdueTasksCount > 0 ? (
-                `You have ${overdueTasksCount} overdue farm task${overdueTasksCount === 1 ? '' : 's'}${diseasesFound > 0 ? ` and ${diseasesFound} crop health flag(s)` : ''}. Review your schedule and notifications.`
-              ) : healthScore ? (
-                healthScore.score < 700
-                  ? 'Crop health is below 700/1000. Review flagged disease alerts or schedule a field inspection.'
-                  : weather?.current?.relative_humidity_2m > 75
-                    ? 'High humidity detected around your plot. Inspect lower leaves for fungal blight before irrigating.'
-                    : t('ai_weather_brief')
-              ) : 'Add your farm plots and run your first crop scan to build tailored agronomic insights.'}
-            </p>
+            {loadingHealth ? <div className="animate-pulse bg-gray-200 dark:bg-gray-700 h-4 w-full rounded"/> : <>
+              <p className="text-gray-800 dark:text-gray-200 text-base leading-relaxed">{advice}</p>
+              <ListenButton language={i18n?.language || 'en'} text={advice}/>
+            </>}
           </div>
         </div>
       )}
 
+      {/* Upcoming Tasks & Registered Crops */}
+      {widgetPrefs.tasks_crops && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+          {/* Tasks Card */}
+          <div className="bg-white dark:bg-[#13261F] rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F] p-5 shadow-sm flex flex-col justify-between">
+            <div className="flex items-center justify-between mb-4 gap-2">
+              <h2 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                <CalendarDays size={18} className="text-[#096B50] dark:text-[#D3F881]" />
+                {t('daily_tasks', 'Daily Farm Tasks')}
+              </h2>
+              <Link to="/crops?tab=tasks" className="min-h-11 inline-flex items-center text-sm font-bold text-[#096B50] dark:text-[#D3F881] hover:underline shrink-0">
+                {t('view_all', 'View All')}
+              </Link>
+            </div>
+            {loadingTasks ? (
+              <div className="space-y-2 animate-pulse">
+                <div className="h-10 bg-gray-100 dark:bg-gray-800 rounded-xl"></div>
+                <div className="h-10 bg-gray-100 dark:bg-gray-800 rounded-xl"></div>
+              </div>
+            ) : tasksFailed ? unavailable : pendingTasks.length === 0 ? (
+              <div className="text-sm text-gray-500 dark:text-gray-400 py-4">
+                {copy('No pending farm tasks.', 'ಬಾಕಿ ಕೆಲಸಗಳಿಲ್ಲ.', 'कोई काम बाकी नहीं है।')} <Link to="/crops?tab=tasks" className="text-[#096B50] font-bold hover:underline">{copy('Add a task','ಕೆಲಸ ಸೇರಿಸಿ','काम जोड़ें')}</Link>.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {pendingTasks.map((task) => {
+                  const schedDt = task.scheduled_date ? new Date(task.scheduled_date) : null;
+                  const schedKey = schedDt && !Number.isNaN(schedDt.getTime()) ? istDayKey(schedDt) : null;
+                  const isOverdue = task.due_bucket
+                    ? task.due_bucket === 'overdue'
+                    : Boolean(schedKey && schedKey < todayIstKey);
+                  const isToday = !isOverdue && (task.due_bucket ? task.due_bucket === 'today' : schedKey === todayIstKey);
+                  return (
+                    <div key={task.id} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#F7F9F4] dark:bg-[#0D1A15] border border-gray-200/70 dark:border-[#1E3B2F]">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-base font-bold text-gray-900 dark:text-white break-words">{task.title}</span>
+                          {isOverdue && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300">
+                              {t('overdue_tasks', 'Overdue')}
+                            </span>
+                          )}
+                          {isToday && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                              {t('due_today', 'Due Today')}
+                            </span>
+                          )}
+                          {task.ai_adjusted && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
+                              <CloudRain size={10} /> {t('ai_shifted', 'AI Shifted')}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate">
+                          {task.plot_name ? `${task.plot_name} • ` : ''}{task.task_type} • {schedDt ? schedDt.toLocaleDateString() : 'Scheduled'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCompleteTask(task.id)}
+                        className="px-3 py-1.5 rounded-lg bg-[#096B50] text-white text-xs font-bold hover:bg-[#103D32] shrink-0 cursor-pointer"
+                      >
+                        {t('done_filter', 'Done')}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Registered Crops Card */}
+          <div className="bg-white dark:bg-[#13261F] rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F] p-5 shadow-sm flex flex-col justify-between">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                <Sprout size={18} className="text-[#096B50] dark:text-[#D3F881]" />
+                Registered Crops & Acreage
+              </h2>
+              <Link to="/crops" className="text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline">
+                Manage Crops
+              </Link>
+            </div>
+            {loadingCrops ? (
+              <div className="space-y-2 animate-pulse">
+                <div className="h-10 bg-gray-100 dark:bg-gray-800 rounded-xl"></div>
+                <div className="h-10 bg-gray-100 dark:bg-gray-800 rounded-xl"></div>
+              </div>
+            ) : errorCrops ? unavailable : crops.length === 0 ? (
+              <div className="text-sm text-gray-500 dark:text-gray-400 py-4">
+                {copy('No crops logged yet.', 'ಇನ್ನೂ ಬೆಳೆ ಸೇರಿಸಿಲ್ಲ.', 'अभी कोई फसल नहीं जोड़ी है।')} <Link to="/crops" className="text-[#096B50] font-bold hover:underline">{copy('Add crops sown this season', 'ಈ ಹಂಗಾಮಿನ ಬೆಳೆ ಸೇರಿಸಿ', 'इस मौसम की फसल जोड़ें')}</Link>.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {crops.slice(0, 4).map((c, idx) => (
+                  <div key={c.id || idx} className="p-3 rounded-xl bg-[#F7F9F4] dark:bg-[#0D1A15] border border-gray-200/70 dark:border-[#1E3B2F]">
+                    <div className="font-bold text-sm text-gray-900 dark:text-white truncate">{c.crop_name || c.name}</div>
+                    <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                      {c.variety || 'Standard'} {c.area_acres ? `• ${c.area_acres} ac` : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {(widgetPrefs.kpis || widgetPrefs.health_chart) && (
+        <button type="button" aria-expanded={showDetails} onClick={() => setShowDetails(!showDetails)}
+          className="min-h-12 w-full rounded-xl border bg-white dark:bg-[#13261F] text-emerald-800 dark:text-emerald-200 font-semibold">
+          {showDetails ? copy('Hide farm summary','ಜಮೀನಿನ ಸಾರಾಂಶ ಮರೆಮಾಡಿ','खेत का सारांश छिपाएँ')
+            : copy('Show farm summary and charts','ಜಮೀನಿನ ಸಾರಾಂಶ ಮತ್ತು ಚಾರ್ಟ್ ನೋಡಿ','खेत का सारांश और चार्ट देखें')}
+        </button>
+      )}
       {/* KPI Grid */}
-      {widgetPrefs.kpis && (
+      {showDetails && widgetPrefs.kpis && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
           <StatCard
             isLoading={loadingHealth}
@@ -495,9 +612,9 @@ const Dashboard = () => {
           <StatCard
             isLoading={loadingHistory || loadingTasks}
             title="Active Farm Alerts"
-            value={actionableAttentionCount.toString()}
+            value={alertDataMissing ? "—" : actionableAttentionCount.toString()}
             trend={
-              actionableAttentionCount > 0
+              alertDataMissing ? unavailable : actionableAttentionCount > 0
                 ? `${overdueTasksCount} overdue • ${diseasesFound} scan${diseasesFound === 1 ? '' : 's'}`
                 : totalOpenTasksCount > 0
                   ? `${totalOpenTasksCount} due soon`
@@ -509,22 +626,22 @@ const Dashboard = () => {
           <StatCard
             isLoading={loadingFinance}
             title="Net Farm Balance"
-            value={`₹${Number(netBalance).toLocaleString('en-IN')}`}
-            trend={`Rev ₹${totalRevenueVal.toLocaleString('en-IN')} • Exp ₹${totalExpensesVal.toLocaleString('en-IN')}`}
+            value={errorFinance ? "—" : `₹${Number(netBalance).toLocaleString('en-IN')}`}
+            trend={errorFinance ? unavailable : `Rev ₹${totalRevenueVal.toLocaleString('en-IN')} • Exp ₹${totalExpensesVal.toLocaleString('en-IN')}`}
             icon={<IndianRupee className="text-purple-500" />}
           />
           <StatCard
             isLoading={loadingFarms}
             title="Plots & Crops"
-            value={`${farms.length} / ${crops.length}`}
-            trend={t('connected')}
+            value={errorFarms || errorCrops ? "—" : `${farms.length} / ${crops.length}`}
+            trend={errorFarms || errorCrops ? unavailable : t('connected')}
             icon={<Target className="text-blue-500" />}
           />
         </div>
       )}
 
       {/* Health Score Gauge + Crop Trend Chart */}
-      {widgetPrefs.health_chart && (
+      {showDetails && widgetPrefs.health_chart && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
           <div className="lg:col-span-1 bg-white dark:bg-[#13261F] rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F] p-4 sm:p-6 shadow-sm flex flex-col min-w-0">
             <h2 className="text-sm sm:text-base font-bold text-gray-900 dark:text-white flex items-center gap-2 mb-4">
@@ -578,9 +695,7 @@ const Dashboard = () => {
               <div>
                 <h2 className="text-sm sm:text-base font-bold text-gray-900 dark:text-white">Crop Health</h2>
                 <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
-                  {hasRealHistoryTrend
-                    ? `Derived from ${history.length} field scan report${history.length === 1 ? '' : 's'}`
-                    : 'Baseline from current farm condition (run crop scans to plot trend)'}
+                  {copy('Average reported severity by day','ದಿನದ ಸರಾಸರಿ ತೀವ್ರತೆ','दिन के अनुसार औसत गंभीरता')}
                 </p>
               </div>
               <select
@@ -596,14 +711,12 @@ const Dashboard = () => {
             <div className="h-[220px] sm:h-72 w-full min-w-0">
               {loadingHistory ? (
                 <div className="w-full h-full bg-gray-100 dark:bg-gray-700 rounded-xl animate-pulse"></div>
+              ) : !hasRealHistoryTrend ? (
+                <p className="text-sm">{errorHistory ? unavailable : copy('No severity readings for these dates.', 'ಈ ದಿನಗಳ ತೀವ್ರತೆಯ ಮಾಹಿತಿ ಇಲ್ಲ.', 'इन तारीखों के लिए गंभीरता का डेटा नहीं है।')}</p>
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={dynamicChart} margin={{ top: 4, right: 4, left: -22, bottom: 0 }}>
                     <defs>
-                      <linearGradient id="colorHealth" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#096B50" stopOpacity={0.22} />
-                        <stop offset="95%" stopColor="#096B50" stopOpacity={0} />
-                      </linearGradient>
                       <linearGradient id="colorRisk" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="5%" stopColor="#EF4444" stopOpacity={0.14} />
                         <stop offset="95%" stopColor="#EF4444" stopOpacity={0} />
@@ -616,119 +729,11 @@ const Dashboard = () => {
                       contentStyle={{ borderRadius: '10px', border: 'none', backgroundColor: 'rgba(16, 61, 50, 0.95)', boxShadow: '0 4px 12px rgba(0,0,0,0.2)' }}
                       itemStyle={{ color: '#F9FAFB', fontSize: '13px', fontWeight: '500' }}
                     />
-                    <Area type="monotone" dataKey="health" stroke="#096B50" strokeWidth={2.5} fillOpacity={1} fill="url(#colorHealth)" name="Health %" />
-                    <Area type="monotone" dataKey="risk" stroke="#EF4444" strokeWidth={2} fillOpacity={1} fill="url(#colorRisk)" name="Risk %" />
+                    <Area type="linear" dataKey="severity" dot={{ r: 3 }} stroke="#EF4444" strokeWidth={2} fill="url(#colorRisk)" name={copy('Severity %','ತೀವ್ರತೆ %','गंभीरता %')} />
                   </AreaChart>
                 </ResponsiveContainer>
               )}
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Upcoming Tasks & Registered Crops */}
-      {widgetPrefs.tasks_crops && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-          {/* Tasks Card */}
-          <div className="bg-white dark:bg-[#13261F] rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F] p-5 shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between mb-4 gap-2">
-              <h2 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                <CalendarDays size={18} className="text-[#096B50] dark:text-[#D3F881]" />
-                {t('daily_tasks', 'Daily Farm Tasks')}
-              </h2>
-              <Link to="/crops?tab=tasks" className="text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline shrink-0">
-                {t('view_all', 'View All')}
-              </Link>
-            </div>
-            {loadingTasks ? (
-              <div className="space-y-2 animate-pulse">
-                <div className="h-10 bg-gray-100 dark:bg-gray-800 rounded-xl"></div>
-                <div className="h-10 bg-gray-100 dark:bg-gray-800 rounded-xl"></div>
-              </div>
-            ) : pendingTasks.length === 0 ? (
-              <div className="text-sm text-gray-500 dark:text-gray-400 py-4">
-                No pending farm tasks. <Link to="/crops?tab=tasks" className="text-[#096B50] font-bold hover:underline">Schedule next spray or irrigation</Link>.
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {pendingTasks.map((task) => {
-                  const schedDt = task.scheduled_date ? new Date(task.scheduled_date) : null;
-                  const schedKey = schedDt && !Number.isNaN(schedDt.getTime()) ? istDayKey(schedDt) : null;
-                  const isOverdue = task.due_bucket
-                    ? task.due_bucket === 'overdue'
-                    : Boolean(schedKey && schedKey < todayIstKey);
-                  const isToday = !isOverdue && (task.due_bucket ? task.due_bucket === 'today' : schedKey === todayIstKey);
-                  return (
-                    <div key={task.id} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#F7F9F4] dark:bg-[#0D1A15] border border-gray-200/70 dark:border-[#1E3B2F]">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-bold text-gray-900 dark:text-white truncate">{task.title}</span>
-                          {isOverdue && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300">
-                              {t('overdue_tasks', 'Overdue')}
-                            </span>
-                          )}
-                          {isToday && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
-                              {t('due_today', 'Due Today')}
-                            </span>
-                          )}
-                          {task.ai_adjusted && (
-                            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
-                              <CloudRain size={10} /> {t('ai_shifted', 'AI Shifted')}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate">
-                          {task.plot_name ? `${task.plot_name} • ` : ''}{task.task_type} • {schedDt ? schedDt.toLocaleDateString() : 'Scheduled'}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCompleteTask(task.id)}
-                        className="px-3 py-1.5 rounded-lg bg-[#096B50] text-white text-xs font-bold hover:bg-[#103D32] shrink-0 cursor-pointer"
-                      >
-                        {t('done_filter', 'Done')}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Registered Crops Card */}
-          <div className="bg-white dark:bg-[#13261F] rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F] p-5 shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                <Sprout size={18} className="text-[#096B50] dark:text-[#D3F881]" />
-                Registered Crops & Acreage
-              </h2>
-              <Link to="/crops" className="text-xs font-bold text-[#096B50] dark:text-[#D3F881] hover:underline">
-                Manage Crops
-              </Link>
-            </div>
-            {loadingCrops ? (
-              <div className="space-y-2 animate-pulse">
-                <div className="h-10 bg-gray-100 dark:bg-gray-800 rounded-xl"></div>
-                <div className="h-10 bg-gray-100 dark:bg-gray-800 rounded-xl"></div>
-              </div>
-            ) : crops.length === 0 ? (
-              <div className="text-sm text-gray-500 dark:text-gray-400 py-4">
-                No crops logged yet. <Link to="/crops" className="text-[#096B50] font-bold hover:underline">Add crops sown this season</Link>.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {crops.slice(0, 4).map((c, idx) => (
-                  <div key={c.id || idx} className="p-3 rounded-xl bg-[#F7F9F4] dark:bg-[#0D1A15] border border-gray-200/70 dark:border-[#1E3B2F]">
-                    <div className="font-bold text-sm text-gray-900 dark:text-white truncate">{c.crop_name || c.name}</div>
-                    <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                      {c.variety || 'Standard'} {c.area_acres ? `• ${c.area_acres} ac` : ''}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -746,9 +751,9 @@ const Dashboard = () => {
                 View All ({history.length})
               </Link>
             </div>
-            {history.length === 0 ? (
+            {errorHistory ? unavailable : history.length === 0 ? (
               <p className="text-sm text-gray-500 dark:text-gray-400 py-3">
-                No crop scans recorded yet. <Link to="/scan" className="text-[#096B50] font-bold hover:underline">Scan a leaf photo</Link>.
+                {copy('No crop scans recorded yet.', 'ಇನ್ನೂ ಸ್ಕ್ಯಾನ್ ಮಾಡಿಲ್ಲ.', 'अभी कोई स्कैन नहीं है।')} <Link to="/scan" className="text-[#096B50] font-bold hover:underline">{copy('Scan a leaf photo', 'ಎಲೆಯ ಚಿತ್ರ ಸ್ಕ್ಯಾನ್ ಮಾಡಿ', 'पत्ते की फोटो स्कैन करें')}</Link>.
               </p>
             ) : (
               <div className="space-y-2.5">

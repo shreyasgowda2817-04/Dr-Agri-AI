@@ -737,3 +737,18 @@ async def test_nlp_commodity_search_synonyms_typos_plurals_and_stopword_queries(
     # Plural 'potatoes' -> Potato
     res_potato = await get_distinct_commodities(state="Karnataka", search="potatoes", db=db)
     assert res_potato["commodities"] == ["Potato"]
+
+@pytest.mark.asyncio
+async def test_one_mandi_reporting_two_crops_has_no_mixed_price_comparison():
+    db = _make_mock_db()
+    rows = []
+    for crop in ("Tomato", "Onion"):
+        rows.extend(_build_price_history(days=1, market="K.R. Market", commodity=crop, base=2400, source="Agmarknet"))
+    db["market_prices"].find.return_value = _make_cursor(rows)
+    result = await get_commodity_rates(state="Karnataka", crop=None, district=None, market=None, search=None, sync_live=False, db=db)
+    summary = result["summary"]
+    assert summary["total_results"] == 2
+    assert summary["markets_count"] == 1
+    assert summary["latest_date"]
+    for field in ("highest_price", "lowest_price", "average_modal_price"):
+        assert summary[field] is None

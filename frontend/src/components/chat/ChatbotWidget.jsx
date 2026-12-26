@@ -1,3 +1,6 @@
+import { followUpHistory, voiceSummary } from './mitraRecords';
+import useLauncherPosition from '../../hooks/useLauncherPosition';
+import Mitra, { MitraStart } from './Mitra';
 import ChatOptions from './ChatOptions';
 import { commands, recognizeCommand } from './voiceCommands';
 import { Component, useEffect, useState, useRef } from 'react';
@@ -223,6 +226,7 @@ function Widget({ owner, hidden, preferred }) {
   const [threads, save] = useState(() => read(key, []));
   const [thread, select] = useState(() => threads[0]?.id || uid());
   const messages = threads.find((x) => x.id === thread)?.messages || [];
+  const [mitra, setMitra] = useState(false);
   const [open, show] = useState(false),
     [big, expand] = useState(false),
     [menu, panel] = useState('');
@@ -341,6 +345,7 @@ function Widget({ owner, hidden, preferred }) {
     write('chatbot_greeting_dismissed', true);
   }
   function close() {
+    setMitra(false);
     show(false);
     panel('');
     stopSpeaking();
@@ -373,6 +378,9 @@ function Widget({ owner, hidden, preferred }) {
   function submitDraft() {
     if (busy || isListening || photo) return;
     if (!command) return send(input);
+    runCommand(command);
+  }
+  function runCommand(command) {
     type('');
     review(false);
     resetTranscript?.();
@@ -501,7 +509,7 @@ function Widget({ owner, hidden, preferred }) {
         const { data } = await api.post('/chat/message', {
           message: query,
           language: languageCode,
-          history,
+          history: followUpHistory(prev, query, history),
           answer_mode: mode,
           use_farm_context: context || once,
           thread,
@@ -523,6 +531,7 @@ function Widget({ owner, hidden, preferred }) {
           language: languageCode,
         },
       ]);
+      return { reviewInChat: result.needs_permission || result.params?.entry_review, text: voiceSummary(result, t), language: languageCode };
     } catch (e) {
       if (scan) {
         update(prev);
@@ -554,18 +563,20 @@ function Widget({ owner, hidden, preferred }) {
       stream('');
     }
   }
+  useEffect(() => { if (hidden) setMitra(false); }, [hidden]);
+  useLauncherPosition(launcher, !hidden && !open);
   if (hidden) return null;
   return (
     <div
       className={
-        'fixed bottom-20 mb-4 md:mb-0 md:bottom-6 right-3 sm:right-6 ' +
+        'fixed bottom-20 mb-[calc(1rem+env(safe-area-inset-bottom))] md:mb-0 md:bottom-6 right-3 sm:right-6 ' +
         (open ? 'z-[200]' : 'z-30')
       }
     >
       {!open ? (
         <>
           {hint && (
-            <div className="absolute right-0 bottom-16 shadow-lg bg-white dark:bg-slate-900 dark:text-white rounded-2xl flex items-center pl-4 w-max max-w-[80vw]">
+            <div className="absolute right-0 bottom-16 shadow-lg bg-white dark:bg-slate-900 dark:text-white rounded-2xl hidden md:flex items-center pl-4 w-max max-w-[80vw]">
               <button
                 onClick={() => {
                   dismiss();
@@ -637,8 +648,11 @@ function Widget({ owner, hidden, preferred }) {
               <strong className="flex-1 leading-tight">
                 Dr Agri AI Assistant
               </strong>
+              {mitra && <Mitra language={base} onSend={send} onCommand={runCommand} onExit={() => setMitra(false)}/>}
               <ChatOptions title={lang('Chat options|ಚಾಟ್ ಆಯ್ಕೆಗಳು|चैट विकल्प')} closeLabel={lang('Close|ಮುಚ್ಚಿ|बंद करें')}>
                 {done => <div className="grid gap-2">
+                  <MitraStart lang={lang} disabled={busy || isListening || Boolean(photo || input.trim())}
+                    start={() => { done(); stopSpeaking(); talking(''); setMitra(true); }}/>
               <button
                 className="flex gap-2 items-center"
                 disabled={busy}

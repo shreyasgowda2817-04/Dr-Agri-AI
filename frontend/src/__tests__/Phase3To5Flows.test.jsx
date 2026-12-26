@@ -89,7 +89,7 @@ describe('Phase 3-5 Core Flows', () => {
     vi.clearAllMocks();
     localStorage.clear();
     sessionStorage.clear();
-    await clearQueuedScans();
+    await clearQueuedScans('u1');
   });
 
   it('renders DemoScan interactive sample toggle and scan CTA', () => {
@@ -305,6 +305,7 @@ describe('Phase 3-5 Core Flows', () => {
     ).rejects.toThrow(/consent is required/i);
 
     const entry = await enqueueOfflineScan({
+      owner: 'u1',
       files: [fakeFile],
       cropHint: 'Tomato',
       plotId: 'plot-1',
@@ -312,10 +313,12 @@ describe('Phase 3-5 Core Flows', () => {
     });
     expect(entry.consentGranted).toBe(true);
 
-    const queued = await getQueuedScans();
+    expect(await getQueuedScans('second-farmer')).toEqual([]);
+    await removeQueuedScan(entry.id, 'second-farmer');
+    const queued = await getQueuedScans('u1');
     expect(queued.length).toBe(1);
-    await removeQueuedScan(entry.id);
-    expect((await getQueuedScans()).length).toBe(0);
+    await removeQueuedScan(entry.id, 'u1');
+    expect((await getQueuedScans('u1')).length).toBe(0);
   });
 
   it('renders clear private report notice on 403 from PublicReport', async () => {

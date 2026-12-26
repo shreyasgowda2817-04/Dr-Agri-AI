@@ -19,6 +19,7 @@ import {
   Activity
 } from 'lucide-react';
 import { toast } from 'react-toastify';
+import { resolveWsUrl } from '../../utils/apiConfig';
 
 const ICE_SERVERS = {
   iceServers: [
@@ -265,27 +266,8 @@ export const WebRTCVideoCall = ({
       }
 
       // Connect Signaling WebSocket using unified URL resolution
-      const resolveWsUrl = () => {
-        const path = `/api/v1/consultations/ws/call/${roomName}?client_id=${currentUser?.id || 'anon'}&role=${isExpert ? 'expert' : 'farmer'}`;
-        if (import.meta.env.VITE_WS_HOST) {
-          const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-          return `${proto}//${import.meta.env.VITE_WS_HOST}${path}`;
-        }
-        const apiUrl = import.meta.env.VITE_API_URL;
-        if (apiUrl && (apiUrl.startsWith('http://') || apiUrl.startsWith('https://'))) {
-          try {
-            const parsed = new URL(apiUrl);
-            const proto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
-            return `${proto}//${parsed.host}${path}`;
-          } catch {}
-        }
-        const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const defaultHost = isLocal ? 'localhost:8000' : 'dr-agri-ai.onrender.com';
-        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        return `${proto}//${defaultHost}${path}`;
-      };
-
-      const socket = new WebSocket(resolveWsUrl());
+      const wsPath = `/api/v1/consultations/ws/call/${roomName}?client_id=${currentUser?.id || 'anon'}&role=${isExpert ? 'expert' : 'farmer'}`;
+      const socket = new WebSocket(resolveWsUrl(wsPath));
       ws.current = socket;
 
       let pingTimer = null;

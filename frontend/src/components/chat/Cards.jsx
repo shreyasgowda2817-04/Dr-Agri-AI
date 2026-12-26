@@ -1,3 +1,4 @@
+import { entryAmount } from './mitraRecords';
 import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
@@ -274,23 +275,25 @@ function RecordCard({ row: r }) {
     </>
   );
 }
-function ConfirmEntry({ msg, transcript }) {
+function ConfirmEntry({ msg, transcript, lang }) {
   const ticket = msg.intent === 'complaint';
   const [description, set] = useState(ticket ? '' : msg.query);
   const [share, consent] = useState(false);
   const [crop, choose] = useState('');
   const [status, note] = useState('');
   const busy = useRef(false);
-  const revenue = /income|revenue|ಆದಾಯ|आय/i.test(msg.query);
-  const amount = Number(
-    msg.query.replaceAll(',', '').match(/\d+(\.\d+)?/)?.[0],
-  );
-  if (!ticket && (!amount || !/\b(add|record|log)\b|ಸೇರಿಸಿ|जोड़/i.test(msg.query)))
-    return null;
+  const income = /income|revenue|ಆದಾಯ|आय|आमदनी/i.test(msg.query);
+  const expense = /expense|spent|ಖರ್ಚ|खर्च|kharch/i.test(msg.query);
+  const [kind, setKind] = useState(income === expense ? '' : income ? 'income' : 'expense');
+  const revenue = kind === 'income';
+  const [value, setValue] = useState(() => ticket ? '' : entryAmount(msg.query));
+  const amount = Number(value);
+  const valid = kind && /^\d+(?:\.\d{1,2})?$/.test(value) && amount > 0 && Number.isFinite(amount);
+  if (!ticket && !msg.params?.entry_review) return null;
   async function save() {
     if (busy.current) return;
     busy.current = true;
-    note('Saving…');
+    note(lang('Saving…|ಉಳಿಸಲಾಗುತ್ತಿದೆ…|सहेजा जा रहा है…'));
     try {
       const { data } = ticket
         ? await api.post('/chat/ticket', {
@@ -302,13 +305,13 @@ function ConfirmEntry({ msg, transcript }) {
         : await api.post(revenue ? '/finance/revenues' : '/finance/expenses', {
             amount,
             crop_name: crop || undefined,
-            category: /fertili/i.test(description) ? 'Fertilizer' : 'Other',
+            category: /fertili|ಗೊಬ್ಬರ|खाद/i.test(description) ? 'Fertilizer' : 'Other',
             description,
             idempotency_key: msg.id,
           });
-      note(ticket ? 'Ticket created · ' + data.id : 'Entry saved');
+      note(ticket ? 'Ticket created · ' + data.id : lang('Entry saved|ಉಳಿಸಲಾಗಿದೆ|दर्ज किया गया'));
     } catch {
-      note('Unable to confirm. Check existing records before retrying.');
+      note(lang('Unable to confirm. Check existing records before retrying.|ಮತ್ತೆ ಪ್ರಯತ್ನಿಸುವ ಮೊದಲು ದಾಖಲೆ ಪರಿಶೀಲಿಸಿ.|फिर कोशिश करने से पहले रिकॉर्ड देखें।'));
     }
   }
   return (
@@ -316,10 +319,20 @@ function ConfirmEntry({ msg, transcript }) {
       <strong>
         {ticket
           ? 'New support ticket'
-          : (revenue ? 'Income ' : 'Expense ') + money(amount) + ' · today'}
+          : lang('Review today’s entry|ಇಂದಿನ ದಾಖಲೆ ಪರಿಶೀಲಿಸಿ|आज की प्रविष्टि जाँचें')}
       </strong>
       {!status && (
         <>
+          {!ticket && <>
+            <select className={field} aria-label={lang('Entry type|ವಿಧ|प्रकार')} value={kind} onChange={e => setKind(e.target.value)}>
+              <option value="">{lang('Choose entry type|ವಿಧ ಆಯ್ಕೆ ಮಾಡಿ|प्रकार चुनें')}</option>
+              <option value="expense">{lang('Expense|ಖರ್ಚು|खर्च')}</option>
+              <option value="income">{lang('Income|ಆದಾಯ|आय')}</option>
+            </select>
+            <label className="block">{lang('Amount in rupees|ಮೊತ್ತ ರೂಪಾಯಿಗಳಲ್ಲಿ|राशि रुपये में')}
+              <input className={field} inputMode="decimal" value={value} onChange={e => setValue(e.target.value)} />
+            </label>
+          </>}
           <textarea
             aria-label="Description"
             className={field}
@@ -349,18 +362,18 @@ function ConfirmEntry({ msg, transcript }) {
               className={field}
               value={crop}
               aria-label="Crop"
-              placeholder={revenue ? 'Crop (required)' : 'Crop (optional)'}
+              placeholder={revenue ? lang('Crop (required)|ಬೆಳೆ (ಅಗತ್ಯ)|फसल (ज़रूरी)') : lang('Crop (optional)|ಬೆಳೆ (ಐಚ್ಛಿಕ)|फसल (वैकल्पिक)')}
               onChange={(e) => choose(e.target.value)}
             />
           )}
           <button
             disabled={
-              ticket ? description.trim().length < 6 : revenue && !crop.trim()
+              ticket ? description.trim().length < 6 : !valid || (revenue && !crop.trim())
             }
             className={pill}
             onClick={save}
           >
-            {ticket ? 'Confirm and submit' : 'Confirm and record'}
+            {ticket ? 'Confirm and submit' : lang('Confirm and record|ದೃಢೀಕರಿಸಿ ಉಳಿಸಿ|पुष्टि करके दर्ज करें')}
           </button>
         </>
       )}
@@ -439,9 +452,9 @@ export function Cards({ msg, lang, close, member, transcript, active, allow }) {
       )}
       {member &&
         active &&
-        ['finance', 'complaint'].includes(msg.intent) &&
+        (msg.intent === 'finance' || (msg.intent === 'complaint' && transcript != null)) &&
         !msg.needs_permission && (
-          <ConfirmEntry msg={msg} transcript={transcript} />
+          <ConfirmEntry key={msg.id} msg={msg} transcript={transcript} lang={lang} />
         )}
       <div className="flex gap-2 flex-wrap">
         {msg.actions?.map((a) => (

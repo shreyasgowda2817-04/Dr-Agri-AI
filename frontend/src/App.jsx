@@ -1,5 +1,5 @@
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
-import { ToastContainer } from 'react-toastify';
+import { ToastContainer, toast } from 'react-toastify';
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import {
@@ -9,8 +9,10 @@ import {
   setTokenFromOAuth,
   tokenRefreshedFromInterceptor,
   syncAuthFromStorage,
+  setUser,
 } from './store/slices/authSlice';
 import { clearCart } from './store/slices/cartSlice';
+import { syncPendingOnboardingForUser, getPendingOnboardingSync } from './utils/onboardingSync';
 import 'react-toastify/dist/ReactToastify.css';
 import DashboardLayout from './components/layout/DashboardLayout';
 import AdminLayout from './components/layout/AdminLayout';
@@ -242,6 +244,31 @@ function App() {
       }
     }
   }, [user?.id, user?._id, user?.preferred_language, i18n]);
+
+  // Background onboarding sync when connectivity returns for authenticated users
+  useEffect(() => {
+    const uid = user?.id || user?._id;
+    if (!uid || user?.is_onboarded) return undefined;
+
+    const trySync = () => {
+      if (!getPendingOnboardingSync(uid)) return;
+      syncPendingOnboardingForUser(user, {
+        onSynced: (savedUser) => {
+          dispatch(setUser(savedUser));
+          toast.success(
+            i18n?.t?.('onb_synced_toast', 'Pending onboarding preferences synced to your account.') ||
+              'Pending onboarding preferences synced to your account.'
+          );
+        },
+      });
+    };
+
+    trySync();
+    window.addEventListener('online', trySync);
+    return () => {
+      window.removeEventListener('online', trySync);
+    };
+  }, [user, dispatch, i18n]);
 
   return (
     <>

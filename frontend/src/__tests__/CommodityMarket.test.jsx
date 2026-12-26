@@ -166,6 +166,45 @@ describe('Market Insights & Mandi Prices', () => {
     await i18n.changeLanguage('en');
   });
 
+  it('keeps mobile filters off the price list, remembers selection and resets dependent filters', async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 360;
+    const storageKey = 'mandi-filters:f1';
+    api.get.mockImplementation(async url => {
+      if (url === '/commodity/catalog') return { data: SAMPLE_CATALOG_PAYLOAD };
+      if (url === '/commodity/rates') return { data: {
+        ...SAMPLE_RATES_PAYLOAD,
+        rates: [SAMPLE_RATES_PAYLOAD.rates[0], { ...SAMPLE_RATES_PAYLOAD.rates[1], commodity: 'Ragi' }],
+      } };
+      return { data: {} };
+    });
+    const mount = () => render(<Provider store={makeStore()}><MemoryRouter><CommodityPrices /></MemoryRouter></Provider>);
+    try {
+      const view = mount();
+      await screen.findByText('₹2800');
+      expect(screen.queryByText('₹2550')).toBeNull();
+      expect(screen.queryByLabelText('Select state')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+      fireEvent.change(screen.getByLabelText('Select district'), { target: { value: 'Bengaluru' } });
+      fireEvent.change(screen.getByLabelText('Select market'), { target: { value: 'Yeshwanthpur' } });
+      fireEvent.click(screen.getByText('Show results'));
+      await waitFor(() => expect(api.get).toHaveBeenCalledWith('/commodity/rates',
+        expect.objectContaining({ params: expect.objectContaining({ district: 'Bengaluru', market: 'Yeshwanthpur' }) })));
+      view.unmount();
+      mount();
+      await screen.findByRole('button', { name: 'Yeshwanthpur' });
+      fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+      expect(screen.getByLabelText('Select market').value).toBe('Yeshwanthpur');
+      fireEvent.click(screen.getByText('Reset'));
+      for (const field of ['Select state', 'Select district', 'Select market']) {
+        expect(screen.getByLabelText(field).value).toBe('');
+      }
+    } finally {
+      window.innerWidth = width;
+      sessionStorage.removeItem(storageKey);
+    }
+  });
+
   it('loads dynamic catalog & /commodity/rates without developer warnings, computes net return, and jumps to Predictor with 14-day horizon', async () => {
     api.get.mockImplementation((url) => {
       if (url === '/commodity/catalog') return Promise.resolve({ data: SAMPLE_CATALOG_PAYLOAD });

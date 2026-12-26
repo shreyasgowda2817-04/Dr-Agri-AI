@@ -44,7 +44,7 @@ const getConditionString = (code, t) => {
   return t('cond_unknown', 'Unknown');
 };
 
-const computeSprayWindowFromHourly = (hourly, currentTemp, currentWind) => {
+const computeSprayWindowFromHourly = (hourly) => {
   if (!Array.isArray(hourly?.time) || hourly.time.length === 0) return null;
   const safeHours = [];
   for (let i = 0; i < Math.min(24, hourly.time.length); i++) {
@@ -52,9 +52,10 @@ const computeSprayWindowFromHourly = (hourly, currentTemp, currentWind) => {
     if (Number.isNaN(dt.getTime())) continue;
     const hr = dt.getHours();
     if (hr < 6 || hr > 18) continue;
-    const rainProb = Number(hourly.precipitation_probability?.[i] ?? 0);
-    const wSpeed = Number(hourly.wind_speed_10m?.[i] ?? currentWind ?? 0);
-    const hTemp = Number(hourly.temperature_2m?.[i] ?? currentTemp ?? 25);
+    if (![hourly.precipitation_probability?.[i], hourly.wind_speed_10m?.[i], hourly.temperature_2m?.[i]].every(Number.isFinite)) continue;
+    const rainProb = hourly.precipitation_probability[i];
+    const wSpeed = hourly.wind_speed_10m[i];
+    const hTemp = hourly.temperature_2m[i];
     if (rainProb < 35 && wSpeed <= 15 && hTemp <= 35) {
       safeHours.push(hr);
     }
@@ -108,18 +109,20 @@ const PremiumWeatherWidget = ({
   const isDay = current.is_day;
   const displayPlace = weather.location_name || locationName || 'Farm Location';
 
-  const rainTodayProb = Number(daily.precipitation_probability_max?.[0] ?? 0);
+  const rainTodayProb = daily.precipitation_probability_max?.[0];
   const rainExpected = rainTodayProb > 50 || Number(current.precipitation || 0) > 0.5;
-  const humidity = Number(current.relative_humidity_2m || 0);
+  const humidity = current.relative_humidity_2m;
   const highHumidity = humidity > 80;
-  const temp = Number(current.temperature_2m || 0);
-  const windSpeed = Number(current.wind_speed_10m || 0);
+  const temp = current.temperature_2m;
+  const windSpeed = current.wind_speed_10m;
   const uvMax = daily.uv_index_max?.[0] ?? weather.agricultural_summary?.uv_max;
 
   const hasHourlyForecast = Array.isArray(hourly?.time) && hourly.time.length > 0;
-  const computedSprayWindow = weather.is_stale
+  const incomplete = ![rainTodayProb, humidity, temp, windSpeed].every(Number.isFinite);
+  const show = (value,unit) => Number.isFinite(value) ? Math.round(value) + unit : '—';
+  const computedSprayWindow = weather.is_stale || incomplete
     ? null
-    : computeSprayWindowFromHourly(hourly, temp, windSpeed) ||
+    : computeSprayWindowFromHourly(hourly) ||
       (!rainExpected && windSpeed <= 15 && temp <= 35 ? weather.agricultural_summary?.best_spray_window : null) ||
       null;
 
@@ -158,7 +161,7 @@ const PremiumWeatherWidget = ({
   const sprayUnavailableReason = !sprayWindowLabel
     ? weather.is_stale
       ? t('weather_spray_unavailable_stale', 'Unavailable (stale cache)')
-      : !hasHourlyForecast && !weather.agricultural_summary?.best_spray_window
+      : incomplete || (!hasHourlyForecast && !weather.agricultural_summary?.best_spray_window)
         ? t('weather_spray_unavailable_forecast', 'Forecast unavailable')
         : t('weather_avoid_spray', 'Avoid spraying today')
     : null;
@@ -170,6 +173,11 @@ const PremiumWeatherWidget = ({
     });
   }
 
+  if (incomplete || weather.is_stale) {
+    farmAdvisory = t('weather_spray_unavailable_forecast','Forecast unavailable');
+    riskLevel = irrigationNeed = '—';
+  }
+
   // Next 10 hourly slots
   const hourlySlots = [];
   if (Array.isArray(hourly.time) && hourly.time.length > 0) {
@@ -178,6 +186,7 @@ const PremiumWeatherWidget = ({
     if (startIdx < 0) startIdx = 0;
     for (let i = startIdx; i < Math.min(startIdx + 10, hourly.time.length); i++) {
       const dt = new Date(hourly.time[i]);
+      if (![hourly.temperature_2m?.[i], hourly.precipitation_probability?.[i], hourly.weather_code?.[i]].every(Number.isFinite)) continue;
       hourlySlots.push({
         label: i === startIdx ? t('weather_now', 'Now') : dt.toLocaleTimeString(locale, { hour: 'numeric', hour12: true }),
         temp: Math.round(hourly.temperature_2m?.[i] ?? temp),
@@ -293,23 +302,23 @@ const PremiumWeatherWidget = ({
       <div className="flex flex-col lg:flex-row gap-4 sm:gap-6 w-full max-w-full">
         {/* HERO SECTION */}
         <div className={`w-full max-w-full flex-1 weather-container shadow-xl min-h-[300px] sm:min-h-[360px] flex flex-col p-4 sm:p-6 md:p-8 ${getWeatherBackgroundClass(code, isDay)} relative isolate rounded-2xl overflow-hidden`}>
-          <WeatherVisuals code={code} isDay={isDay} />
+          {code != null && <WeatherVisuals code={code} isDay={isDay} />}
 
           <div className="z-10 flex flex-col h-full justify-between gap-6">
             <div className="flex justify-between items-start gap-4">
               <div className="min-w-0 flex-1">
                 <h3 className="text-5xl sm:text-7xl md:text-8xl font-light tracking-tighter drop-shadow-md">
-                  {Math.round(temp)}°
+                  {show(temp,'°')}
                 </h3>
                 <p className="text-xl sm:text-2xl font-medium mt-1 sm:mt-2 drop-shadow-sm truncate">
-                  {getConditionString(code, t)}
+                  {code == null ? weather.weather_condition || '—' : getConditionString(code, t)}
                 </p>
                 <div className="flex items-center gap-1.5 mt-1 sm:mt-2 opacity-90 text-xs sm:text-sm truncate">
                   <MapPin size={14} className="shrink-0" />
                   <span className="truncate">{displayPlace}</span>
                 </div>
               </div>
-              <div className="shrink-0">
+              <div className="shrink-0" hidden={code == null}>
                 <WeatherIcon code={code} size={56} className="opacity-90 drop-shadow-xl sm:hidden" />
                 <WeatherIcon code={code} size={84} className="opacity-90 drop-shadow-xl hidden sm:block" />
               </div>
@@ -319,19 +328,19 @@ const PremiumWeatherWidget = ({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-4 mt-auto bg-black/25 backdrop-blur-md rounded-xl sm:rounded-2xl p-3 sm:p-4 border border-white/10 w-full">
               <div className="flex flex-col min-w-0">
                 <span className="text-xs text-white/75 font-medium uppercase tracking-wider mb-0.5 truncate">{t("humidity")}</span>
-                <span className="font-semibold text-base sm:text-lg">{humidity}%</span>
+                <span className="font-semibold text-base sm:text-lg">{show(humidity,'%')}</span>
               </div>
               <div className="flex flex-col min-w-0">
                 <span className="text-xs text-white/75 font-medium uppercase tracking-wider mb-0.5 truncate">{t("wind")}</span>
-                <span className="font-semibold text-base sm:text-lg">{windSpeed} {t("km_h")}</span>
+                <span className="font-semibold text-base sm:text-lg">{show(windSpeed,' '+t('km_h'))}</span>
               </div>
               <div className="flex flex-col min-w-0">
                 <span className="text-xs text-white/75 font-medium uppercase tracking-wider mb-0.5 truncate">{t("feels_like")}</span>
-                <span className="font-semibold text-base sm:text-lg">{Math.round(current.apparent_temperature ?? temp)}°</span>
+                <span className="font-semibold text-base sm:text-lg">{show(current.apparent_temperature,'°')}</span>
               </div>
               <div className="flex flex-col min-w-0">
                 <span className="text-xs text-white/75 font-medium uppercase tracking-wider mb-0.5 truncate">{t("rain_chance")}</span>
-                <span className="font-semibold text-base sm:text-lg">{rainTodayProb}%</span>
+                <span className="font-semibold text-base sm:text-lg">{show(rainTodayProb,'%')}</span>
               </div>
             </div>
           </div>
@@ -342,7 +351,8 @@ const PremiumWeatherWidget = ({
           <h4 className="text-xs sm:text-sm font-bold text-gray-900 dark:text-white mb-4 uppercase tracking-wider">{t("7_day_forecast")}</h4>
           <div className="flex-1 flex flex-col justify-between space-y-2">
             {dailySlice.map((date, idx) => {
-              const dCode = daily.weather_code?.[idx] ?? 0;
+              if (![daily.weather_code?.[idx],daily.temperature_2m_max?.[idx],daily.temperature_2m_min?.[idx]].every(Number.isFinite)) return null;
+              const dCode = daily.weather_code[idx];
               const max = Math.round(daily.temperature_2m_max?.[idx] ?? 0);
               const min = Math.round(daily.temperature_2m_min?.[idx] ?? 0);
               const parsedDate = new Date(String(date).includes('T') ? date : `${date}T12:00:00`);

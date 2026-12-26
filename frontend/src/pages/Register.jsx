@@ -26,6 +26,7 @@ import { applyDocumentLanguage } from '../utils/languageUtils';
 import useAuthProviders from '../hooks/useAuthProviders';
 import { getRoleHomeRoute } from '../utils/roleRouting';
 import { parseAuthError, validateEmailFormat } from '../utils/authErrors';
+import { resolveOAuthUrl } from '../utils/apiConfig';
 
 function formatMMSS(totalSeconds) {
   const s = Math.max(0, Number(totalSeconds) || 0);
@@ -333,6 +334,23 @@ const Register = () => {
     }
   };
 
+  const displayedErrorInfo =
+    errorInfo ||
+    (providers.unavailable
+      ? {
+          code: 'unavailable',
+          message: t('auth_err_unavailable', 'Our service is temporarily unavailable. Please try again later.'),
+          retryable: true,
+        }
+      : null);
+
+  const handleRetryAction = async () => {
+    if (!providers.loaded || providers.unavailable) {
+      await providers.refresh?.();
+    }
+    lastRetryRef.current?.();
+  };
+
   const inputBase =
     'w-full pl-11 pr-4 py-3 min-h-[48px] bg-slate-50 dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/70 rounded-xl text-slate-900 dark:text-white focus:bg-white dark:focus:bg-[#0A221A] focus:ring-2 focus:ring-[#096B50] dark:focus:ring-[#D3F881] outline-none transition font-medium placeholder:text-slate-400 dark:placeholder:text-emerald-200/40';
 
@@ -346,8 +364,12 @@ const Register = () => {
       />
 
       <AuthErrorAlert
-        errorInfo={errorInfo}
-        onRetry={errorInfo?.retryable && lastRetryRef.current ? () => lastRetryRef.current?.() : null}
+        errorInfo={displayedErrorInfo}
+        onRetry={
+          displayedErrorInfo?.retryable && (lastRetryRef.current || providers.unavailable)
+            ? handleRetryAction
+            : null
+        }
       />
 
       {(providers.mobile_otp || providers.email_otp) && (
@@ -1025,7 +1047,7 @@ const Register = () => {
             <div className="h-px flex-1 bg-slate-200 dark:bg-emerald-900/60" />
           </div>
           <a
-            href={`${import.meta.env.VITE_API_URL || 'https://dr-agri-ai.onrender.com/api/v1'}/oauth/login/google`}
+            href={resolveOAuthUrl('/oauth/login/google')}
             className="w-full min-h-[48px] flex items-center justify-center gap-2.5 py-3 px-4 bg-white dark:bg-[#071A14] border border-slate-200 dark:border-emerald-900/70 rounded-xl hover:bg-slate-50 dark:hover:bg-[#103D32] transition font-bold text-slate-800 dark:text-white text-sm"
           >
             <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">

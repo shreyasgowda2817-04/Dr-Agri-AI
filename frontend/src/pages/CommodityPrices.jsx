@@ -1,6 +1,8 @@
+import useSpeechRecognition from '../hooks/useSpeechRecognition';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useSelector } from 'react-redux';
 import {
+  SlidersHorizontal, EllipsisVertical, Mic, Square,
   TrendingUp,
   TrendingDown,
   Brain,
@@ -174,6 +176,29 @@ const CommodityPrices = () => {
   const ratesAbortRef = useRef(null);
 
   // Location, Category, Commodity, Variety & Grade Filters
+  const savedKey = user?.id ? 'mandi-filters:' + user.id : null;
+  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.innerWidth < 1024);
+  const [sheet, setSheet] = useState('');
+  const dialogRef = useRef(null);
+  const editingFilters = sheet === 'filters';
+  const copy = text => text.split('|')[{kn:1,hi:2}[i18n.language?.slice(0,2)] || 0];
+  const voice = useSpeechRecognition(i18n.language, {continuous:false});
+  useEffect(() => {
+    const resize = () => setCompact(window.innerWidth < 1024);
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+  useEffect(() => {
+    if (!compact || !sheet) return;
+    const node = dialogRef.current;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    if (node.showModal) node.showModal();
+    else node.open = true;
+    return () => { node.close?.(); document.body.style.overflow = overflow; };
+  }, [compact, sheet]);
+  useEffect(() => { setSheet(''); }, [compact,activeTab]);
+
   const [category, setCategory] = useState('');
   const [state, setState] = useState('');
   const [district, setDistrict] = useState('');
@@ -230,6 +255,22 @@ const CommodityPrices = () => {
       .then((loaded) => {
         if (!active || appliedProfileDefaultsRef.current) return;
         appliedProfileDefaultsRef.current = true;
+        if (savedKey) {
+          try {
+            const saved = JSON.parse(sessionStorage.getItem(savedKey));
+            if (saved && (!saved.state || loaded.states.includes(saved.state)) &&
+                ['state','district','market','category','crop','variety','grade'].every(k=>typeof saved[k] === 'string')) {
+              setState(saved.state);
+              setDistrict(saved.district);
+              setMarket(saved.market);
+              setCategory(saved.category);
+              setCrop(saved.crop);
+              setVariety(saved.variety);
+              setGrade(saved.grade);
+              return;
+            }
+          } catch { /* Storage can be disabled. Use the existing profile defaults. */ }
+        }
         if (loaded.states.length > 0) {
           const matchedState =
             matchProfileToken(loaded.states, [user?.state, user?.location]) ||
@@ -250,7 +291,14 @@ const CommodityPrices = () => {
     return () => {
       active = false;
     };
-  }, [loadCatalog, user?.district, user?.location, user?.state]);
+  }, [loadCatalog, savedKey, user?.district, user?.location, user?.state]);
+
+  useEffect(() => {
+    if (!savedKey || !compact || !catalogReady || activeTab !== 'prices') return;
+    try {
+      sessionStorage.setItem(savedKey, JSON.stringify({state,district,market,category,crop,variety,grade}));
+    } catch { /* Filters still work without storage. */ }
+  }, [savedKey, compact, catalogReady, activeTab, state, district, market, category, crop, variety, grade]);
 
   // Fetch distinct commodities from complete DB for current location filters (never from paginated rates)
   useEffect(() => {
@@ -383,6 +431,7 @@ const CommodityPrices = () => {
 
   const handleCategoryChange = (nextCategory) => {
     setCategory(nextCategory);
+    setCommoditySearch('');
     setVariety('');
     setGrade('');
     setPage(1);
@@ -410,6 +459,7 @@ const CommodityPrices = () => {
 
   const handleDistrictChange = (nextDist) => {
     setDistrict(nextDist);
+    setCommoditySearch('');
     setMarket('');
     setVariety('');
     setGrade('');
@@ -419,7 +469,10 @@ const CommodityPrices = () => {
   };
 
   const handleMarketChange = (nextMarket) => {
+    setVariety('');
+    setGrade('');
     setMarket(nextMarket);
+    setCommoditySearch('');
     setRates([]);
     setRatesSummary(null);
     setPage(1);
@@ -450,6 +503,24 @@ const CommodityPrices = () => {
       }
     }
   };
+
+  const selectCrop = value => {
+    setCommoditySearch('');
+    handleCropChange(value);
+  };
+  const searchCrop = value => {
+    if (crop) handleCropChange('');
+    handleCommoditySearchChange(value);
+  };
+  const { finalTranscript, resetTranscript } = voice;
+  const searchRef = useRef(null);
+  useEffect(() => { searchRef.current = searchCrop; });
+  useEffect(() => {
+    if (compact && activeTab === 'prices' && finalTranscript) {
+      searchRef.current(finalTranscript.trim().replace(/[.?!।]+$/, ''));
+      resetTranscript();
+    }
+  }, [finalTranscript, resetTranscript, activeTab, compact]);
 
   const handleCommoditySearchKeyDown = (e) => {
     if (e.key === 'Enter' && commoditySearch.trim()) {
@@ -526,10 +597,10 @@ const CommodityPrices = () => {
   }, []);
 
   useEffect(() => {
-    if (activeTab === 'prices' && catalogReady) {
+    if (activeTab === 'prices' && catalogReady && !editingFilters) {
       loadMarketRates(false);
     }
-  }, [activeTab, catalogReady, loadMarketRates]);
+  }, [activeTab, catalogReady, loadMarketRates, editingFilters]);
 
   useEffect(() => {
     loadAlerts();
@@ -598,6 +669,7 @@ const CommodityPrices = () => {
     setState(nextState);
     setDistrict(nextDistrict);
     setMarket(nextMarket);
+    setCommoditySearch('');
     setCrop(nextCrop);
     setActiveTab('predictor');
     runPrediction({
@@ -735,61 +807,36 @@ const CommodityPrices = () => {
   const lastSyncDisplay = formatSyncTime(ratesSummary?.last_successful_sync_at || catalog.sync_status?.last_successful_sync_at);
   const isLiveFeedActive = Boolean(ratesSummary?.live_data_available);
 
-  return (
-    <div className="w-full max-w-7xl mx-auto space-y-4 sm:space-y-5 overflow-hidden">
-      {/* Page Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
-        <div>
-          <h1 className="text-[20px] sm:text-2xl font-bold text-gray-900 dark:text-white tracking-tight">
-            {t('market_title', 'Market Insights & Mandi Prices')}
-          </h1>
-          <p className="text-gray-600 dark:text-gray-300 font-medium text-sm mt-0.5">
-            {t('market_subtitle', 'Compare APMC mandi rates, transport-adjusted returns, price alerts, and ML price forecasts.')}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {catalog.counts?.commodities > 0 && (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-[#F8FAFC] dark:bg-[#0D1A15] text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-[#1E3B2F]">
-              {catalog.counts.commodities} {t('market_crop_label', 'Commodities')} • {catalog.counts.markets || ratesSummary?.markets_count || 0} Mandis
-            </span>
-          )}
-          {ratesSummary && (
-            <div
-              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold border ${
-                isLiveFeedActive
-                  ? 'bg-emerald-50 text-[#047857] border-emerald-200 dark:bg-emerald-950/40 dark:text-[#D3F881] dark:border-emerald-800'
-                  : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/30 dark:text-amber-200 dark:border-amber-800'
-              }`}
-            >
-              <Database size={13} />
-              <span>
-                {isLiveFeedActive
-                  ? t('market_status_live', 'Live Today')
-                  : `${t('market_status_recorded', 'Recorded')}${ratesSummary.latest_date ? ` • ${ratesSummary.latest_date}` : ''}`}
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Internal Tabs */}
-      <PageTabBar
-        tabs={[
-          { id: 'prices', label: t('commodity_prices', 'Commodity Prices'), icon: MapPin },
-          { id: 'predictor', label: t('price_predictor', 'Price Predictor'), icon: Brain },
-          { id: 'alerts', label: t('market_tab_alerts', 'Price Alerts'), icon: Bell, count: alerts.length },
-        ]}
-        activeTab={activeTab}
-        onChange={setActiveTab}
-      />
-
-      {/* ─── TAB 1: MANDI RATES & COMPARISON ─── */}
-      {activeTab === 'prices' && (
-        <div className="space-y-5">
-          {/* Dynamic Multi-Filter Panel (State, District, Market, Searchable Commodity, Variety, Grade) */}
+  const openSheet = name => {
+    if (voice.isListening) voice.stopListening();
+    setSheet(name);
+  };
+  const resetFilters = () => {
+    handleStateChange('');
+    handleCropChange('');
+    setCategory('');
+    setSearchQuery('');
+    setTransportCost('');
+    setSortBy('price_desc');
+  };
+  const chips = [
+    ['state',state,()=>handleStateChange('')],
+    ['district',district,()=>handleDistrictChange('')],
+    ['market',market,()=>handleMarketChange('')],
+    ['category',category,()=>handleCategoryChange('')],
+    ['crop',crop && getLocalizedCropDisplay(crop,i18n.language),()=>selectCrop('')],
+    ['variety',variety,()=>{setVariety('');setPage(1);}],
+    ['grade',grade,()=>{setGrade('');setPage(1);}],
+    ['search',searchQuery,()=>{setSearchQuery('');setPage(1);}],
+    ['transport',transportCost && '₹'+transportCost+'/q',()=>setTransportCost('')],
+  ];
+  // Only infer a single commodity when every result is on this page.
+  const totalRows = ratesSummary?.total_results ?? ratesSummary?.markets_count;
+  const comparableCrop = crop || (rates.length && rates.length === totalRows &&
+    rates.every(row => row.commodity === rates[0].commodity) ? rates[0].commodity : '');
+  const filterPanel = (
           <div className="bg-white dark:bg-[#13261F] p-4 sm:p-5 rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F] shadow-xs space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 items-end">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 items-end [&>div]:min-w-0">
               {/* 1. State */}
               <div>
                 <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
@@ -863,14 +910,14 @@ const CommodityPrices = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3.5 items-end">
+            <div className="grid grid-cols-2 lg:grid-cols-6 gap-3 items-end [&>div]:min-w-0">
               {/* 4. Searchable Commodity Selector */}
-              <div className="lg:col-span-2 space-y-1.5">
+              <div className="col-span-2 space-y-1.5">
                 <label className="block text-xs font-bold text-gray-700 dark:text-gray-300">
                   {t('market_crop_label', 'Commodity')} ({baseCommodities.length})
                 </label>
                 <div className="flex gap-2">
-                  <div className="relative flex-1 min-w-0">
+                  {!compact && <div className="relative flex-1 min-w-0">
                     <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                     <input
                       type="text"
@@ -891,16 +938,16 @@ const CommodityPrices = () => {
                         <X size={13} />
                       </button>
                     )}
-                  </div>
+                  </div>}
                   <select
-                    className="w-40 sm:w-44 border border-gray-200 dark:border-[#1E3B2F] rounded-xl px-2.5 py-2.5 bg-[#F8FAFC] dark:bg-[#0D1A15] text-gray-900 dark:text-white font-semibold text-sm outline-none focus:ring-2 focus:ring-[#047857]"
+                    className="w-full md:w-44 border border-gray-200 dark:border-[#1E3B2F] rounded-xl px-2.5 py-2.5 bg-[#F8FAFC] dark:bg-[#0D1A15] text-gray-900 dark:text-white font-semibold text-sm outline-none focus:ring-2 focus:ring-[#047857]"
                     value={crop}
-                    onChange={(e) => handleCropChange(e.target.value)}
+                    onChange={(e) => selectCrop(e.target.value)}
                     aria-label="Select commodity"
                     disabled={catalogLoading && baseCommodities.length === 0}
                   >
                     <option value="">{t('market_all_option', 'All Commodities')}</option>
-                    {filteredCommodities.map((c) => (
+                    {(compact ? baseCommodities : filteredCommodities).map((c) => (
                       <option key={c} value={c}>{getLocalizedCropDisplay(c, i18n.language)}</option>
                     ))}
                   </select>
@@ -958,7 +1005,7 @@ const CommodityPrices = () => {
                 <input
                   type="number"
                   min="0"
-                  placeholder="e.g. 150"
+                  aria-label={t("market_transport_cost", "Transport Cost / Qtl (₹)")} placeholder="e.g. 150"
                   value={transportCost}
                   onChange={(e) => setTransportCost(e.target.value)}
                   className="w-full border border-gray-200 dark:border-[#1E3B2F] rounded-xl px-3 py-2.5 bg-[#F8FAFC] dark:bg-[#0D1A15] text-gray-900 dark:text-white text-sm outline-none focus:ring-2 focus:ring-[#047857]"
@@ -968,7 +1015,7 @@ const CommodityPrices = () => {
               {/* Quick Filter / Sort */}
               <div>
                 <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                  {t('market_sort_highest', 'Sort')}
+                  {copy("Sort|ವಿಂಗಡಿಸಿ|क्रम")}
                 </label>
                 <select
                   className="w-full border border-gray-200 dark:border-[#1E3B2F] rounded-xl px-3 py-2.5 bg-[#F8FAFC] dark:bg-[#0D1A15] text-gray-900 dark:text-white font-semibold text-sm outline-none focus:ring-2 focus:ring-[#047857]"
@@ -976,15 +1023,15 @@ const CommodityPrices = () => {
                   onChange={(e) => setSortBy(e.target.value)}
                   aria-label="Sort markets"
                 >
-                  <option value="price_desc">{t('market_sort_highest', 'Highest Price First')}</option>
-                  <option value="price_asc">{t('market_sort_lowest', 'Lowest Price First')}</option>
-                  <option value="name_asc">{t('market_sort_name', 'Market Name (A-Z)')}</option>
+                  <option value="price_desc">{compact ? copy('High to low|ಗರಿಷ್ಠ ಮೊದಲು|अधिक से कम') : t('market_sort_highest', 'Highest Price First')}</option>
+                  <option value="price_asc">{compact ? copy('Low to high|ಕನಿಷ್ಠ ಮೊದಲು|कम से अधिक') : t('market_sort_lowest', 'Lowest Price First')}</option>
+                  <option value="name_asc">{compact ? copy('Mandi A–Z|ಮಂಡಿ A–Z|मंडी A–Z') : t('market_sort_name', 'Market Name (A-Z)')}</option>
                 </select>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="relative flex-1 min-w-[220px] max-w-md">
+              <div className="relative flex-1 min-w-0 max-w-md">
                 <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                 <input
                   type="text"
@@ -999,7 +1046,7 @@ const CommodityPrices = () => {
                 />
               </div>
 
-              {filteredCommodities.length > 0 && (
+              {!compact && filteredCommodities.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -1031,8 +1078,132 @@ const CommodityPrices = () => {
             </div>
           </div>
 
-          {/* Honest Farmer Data Provenance Banner (Zero Developer Key Warnings) */}
+  );
+  const tools = copy('Market tools|ಮಾರುಕಟ್ಟೆ ಆಯ್ಕೆಗಳು|मंडी विकल्प');
+  return (
+    <div className="w-full max-w-7xl mx-auto space-y-1 lg:space-y-5">
+      {compact && <>
+        <div className="flex items-center justify-between">
+          <h1 className="text-xl font-bold">{activeTab==='prices'?copy('Mandi prices|ಮಾರುಕಟ್ಟೆ ಬೆಲೆ|मंडी भाव'):activeTab==='alerts'?t('market_tab_alerts','Price Alerts'):t('price_predictor','Price Predictor')}</h1>
+          {activeTab!=='prices' && <button className="text-sm p-2 font-semibold" onClick={()=>setActiveTab('prices')}>{copy('Prices|ಬೆಲೆ|भाव')}</button>}
+          <button type="button" className="grid place-items-center size-11" aria-label={tools} aria-haspopup="dialog" onClick={()=>openSheet('tools')}><EllipsisVertical size={21}/></button>
+        </div>
+        {sheet && <dialog ref={dialogRef} aria-labelledby="price-sheet-title" onCancel={()=>setSheet('')}
+          onClick={e=>{if(e.target===dialogRef.current)setSheet('');}}
+          className="m-auto mb-0 w-full max-w-lg max-h-[90dvh] rounded-t-3xl bg-white dark:bg-gray-900 dark:text-white backdrop:bg-black/40 overflow-y-auto overscroll-contain [&_select]:min-h-11 [&_input]:min-h-11">
+          <div className="sticky top-0 z-10 bg-white dark:bg-gray-900 flex justify-between items-center px-4 py-2 border-b dark:border-gray-700">
+            <h2 id="price-sheet-title" className="text-lg font-bold">{sheet==='filters'?copy('Filters|ಫಿಲ್ಟರ್|फ़िल्टर'):tools}</h2>
+            <button type="button" aria-label={copy('Close|ಮುಚ್ಚಿ|बंद करें')} className="grid size-11 place-items-center" onClick={()=>setSheet('')}><X size={20}/></button>
+          </div>
+          {sheet==='filters'?<>
+            {filterPanel}
+            <div className="sticky bottom-0 bg-white dark:bg-gray-900 flex gap-3 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] font-semibold">
+              <button className="px-4 min-h-12 rounded-xl border" onClick={resetFilters}>{copy('Reset|ಮರುಹೊಂದಿಸಿ|रीसेट')}</button>
+              <button className="flex-1 min-h-12 rounded-xl bg-emerald-700 text-white" onClick={()=>setSheet('')}>{copy('Show results|ಫಲಿತಾಂಶ ನೋಡಿ|नतीजे देखें')}</button>
+            </div>
+          </>:<div className="grid gap-2 p-5 pb-10 [&_button]:min-h-12 [&_button]:flex [&_button]:items-center [&_button]:gap-3">
+            <button onClick={()=>{setSheet('');setActiveTab('prices');}}><MapPin size={18}/>{t('commodity_prices','Commodity Prices')}</button>
+            <button onClick={()=>{setSheet('');setActiveTab('predictor');}}><Brain size={18}/>{t('price_predictor','Price Predictor')}</button>
+            <button onClick={()=>{setSheet('');setActiveTab('alerts');}}><Bell size={18}/>{t('market_tab_alerts','Price Alerts')} ({alerts.length})</button>
+            {activeTab==='prices' && filteredRates.length>0 && <button onClick={handleExportCsv}><Download size={18}/>{t('market_export_csv','Export CSV')}</button>}
+            {lastSyncDisplay && <p className="text-sm">{t('market_last_synced','Last Synced')} · {lastSyncDisplay}</p>}
+          </div>}
+        </dialog>}
+      </>}
+      {!compact && <>
+      {/* Page Header */}
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+        <div>
+          <h1 className="text-[20px] sm:text-2xl font-bold text-gray-900 dark:text-white tracking-tight">
+            {t('market_title', 'Market Insights & Mandi Prices')}
+          </h1>
+          <p className="text-gray-600 dark:text-gray-300 font-medium text-sm mt-0.5">
+            {t('market_subtitle', 'Compare APMC mandi rates, transport-adjusted returns, price alerts, and ML price forecasts.')}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {catalog.counts?.commodities > 0 && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-[#F8FAFC] dark:bg-[#0D1A15] text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-[#1E3B2F]">
+              {catalog.counts.commodities} {t('market_crop_label', 'Commodities')} • {catalog.counts.markets || ratesSummary?.markets_count || 0} Mandis
+            </span>
+          )}
           {ratesSummary && (
+            <div
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold border ${
+                isLiveFeedActive
+                  ? 'bg-emerald-50 text-[#047857] border-emerald-200 dark:bg-emerald-950/40 dark:text-[#D3F881] dark:border-emerald-800'
+                  : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/30 dark:text-amber-200 dark:border-amber-800'
+              }`}
+            >
+              <Database size={13} />
+              <span>
+                {isLiveFeedActive
+                  ? t('market_status_live', 'Live Today')
+                  : `${t('market_status_recorded', 'Recorded')}${ratesSummary.latest_date ? ` • ${ratesSummary.latest_date}` : ''}`}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Internal Tabs */}
+      <PageTabBar
+        tabs={[
+          { id: 'prices', label: t('commodity_prices', 'Commodity Prices'), icon: MapPin },
+          { id: 'predictor', label: t('price_predictor', 'Price Predictor'), icon: Brain },
+          { id: 'alerts', label: t('market_tab_alerts', 'Price Alerts'), icon: Bell, count: alerts.length },
+        ]}
+        activeTab={activeTab}
+        onChange={setActiveTab}
+      />
+
+      </>}
+      {/* ─── TAB 1: MANDI RATES & COMPARISON ─── */}
+      {activeTab === 'prices' && (
+        <div className="space-y-1 lg:space-y-5">
+          {compact ? (
+            <>
+              <div className="sticky top-14 sm:top-16 z-20 space-y-2 py-2 bg-gray-50 dark:bg-gray-900">
+                <div className="flex gap-2">
+                  <div className="relative flex items-center min-w-0 flex-1">
+                    <Search size={17} className="absolute left-3 text-gray-500"/>
+                    <input type="search" aria-label="Search commodity" placeholder={copy('Search crops|ಬೆಳೆ ಹುಡುಕಿ|फसल खोजें')}
+                      value={commoditySearch} onChange={e=>searchCrop(e.target.value)} onKeyDown={handleCommoditySearchKeyDown}
+                      className="min-w-0 w-full h-12 pl-9 pr-11 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-base"/>
+                    {voice.hasSupport && <button type="button" aria-label={voice.isListening ? 'Stop voice search' : 'Voice search'} onClick={voice.toggleListening}
+                      className="absolute right-0 grid place-items-center size-11 text-emerald-700 dark:text-emerald-300">
+                      {voice.isListening ? <Square size={17}/> : <Mic size={19}/>}
+                    </button>}
+                  </div>
+                  <button type="button" aria-haspopup="dialog" onClick={()=>openSheet('filters')}
+                    className="inline-flex gap-1.5 items-center px-3 bg-emerald-700 rounded-xl text-white font-semibold text-sm">
+                    <SlidersHorizontal size={16}/>{copy('Filters|ಫಿಲ್ಟರ್|फ़िल्टर')}
+                  </button>
+                </div>
+                {(voice.error || voice.isListening) && <p role="status" className="text-sm">{voice.error || voice.interimTranscript || copy('Listening…|ಕೇಳುತ್ತಿದ್ದೇನೆ…|सुन रहा हूँ…')}</p>}
+                <div className="flex gap-2 overflow-x-auto whitespace-nowrap text-sm items-center">
+                  {chips.map(([key,value,remove])=>value && <button type="button" key={key} onClick={remove}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 text-emerald-900 dark:bg-emerald-900 dark:text-emerald-50 min-h-9 px-3">
+                    {value}<X size={14}/>
+                  </button>)}
+                  {filteredCommodities.filter(c=>c!==crop).slice(0,8).map(c=>
+                    <button type="button" key={c} className="min-h-9 px-3 rounded-full border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800" onClick={()=>selectCrop(c)}>
+                      {getLocalizedCropDisplay(c,i18n.language)}
+                    </button>)}
+                </div>
+                {commoditySearch && !filteredCommodities.length && <p role="status" className="text-sm">{copy('No matching crop. Try another name.|ಬೆಳೆ ಸಿಗಲಿಲ್ಲ.|फसल नहीं मिली।')}</p>}
+              </div>
+              {ratesSummary && <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+                <Clock size={15} className={isLiveFeedActive?'text-emerald-600':'text-amber-600'}/>
+                <span className="flex-1">{isLiveFeedActive?t('market_status_live','Live Today'):t('market_status_recorded','Recorded')} · {ratesSummary.latest_date || '—'}</span>
+                <button type="button" aria-label={t('refresh','Refresh')} className="grid place-items-center size-11" onClick={()=>loadMarketRates(Boolean(ratesSummary.live_api_configured))}><RefreshCw size={17} className={ratesLoading?'animate-spin':''}/></button>
+              </div>}
+            </>
+          ) : filterPanel}
+
+          {/* Honest Farmer Data Provenance Banner (Zero Developer Key Warnings) */}
+          {!compact && ratesSummary && (
             <div
               className={`px-4 py-3 rounded-2xl border text-xs sm:text-sm font-medium flex flex-wrap items-center justify-between gap-2 ${
                 isLiveFeedActive
@@ -1082,7 +1253,9 @@ const CommodityPrices = () => {
           )}
 
           {/* KPI Summary Cards */}
-          {ratesSummary && ratesSummary.markets_count > 0 && (
+          {comparableCrop && !ratesLoading && ratesSummary && ratesSummary.markets_count > 0 && (
+            <details open={!compact}>
+              <summary className="lg:hidden cursor-pointer py-2 font-semibold">{copy("Compare prices|ಬೆಲೆ ಹೋಲಿಸಿ|भाव तुलना")} · {getLocalizedCropDisplay(comparableCrop,i18n.language)}</summary>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div className="bg-white dark:bg-[#13261F] p-4 rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F]">
                 <p className="text-xs font-bold text-gray-500 dark:text-gray-400">{t('market_highest_kpi', 'Highest Price Mandi')}</p>
@@ -1099,7 +1272,7 @@ const CommodityPrices = () => {
               </div>
 
               <div className="bg-white dark:bg-[#13261F] p-4 rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F]">
-                <p className="text-xs font-bold text-gray-500 dark:text-gray-400">{t('market_average_kpi', 'State Average Rate')}</p>
+                <p className="text-xs font-bold text-gray-500 dark:text-gray-400">{copy("Average modal price|ಸರಾಸರಿ ಬೆಲೆ|औसत भाव")}</p>
                 <p className="text-2xl font-black text-gray-900 dark:text-white mt-1">
                   {ratesSummary.average_modal_price
                     ? priceUnit === 'kg'
@@ -1108,7 +1281,7 @@ const CommodityPrices = () => {
                     : '—'}
                 </p>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                  {crop || t('market_all_option', 'All Commodities')} • {state || 'India'} ({priceUnit === 'kg' ? 'per kg' : 'per Qtl'})
+                  {getLocalizedCropDisplay(comparableCrop,i18n.language)} • {state || 'India'} ({priceUnit === 'kg' ? 'per kg' : 'per Qtl'})
                 </p>
               </div>
 
@@ -1127,19 +1300,20 @@ const CommodityPrices = () => {
               </div>
 
               <div className="bg-white dark:bg-[#13261F] p-4 rounded-2xl border border-gray-200/80 dark:border-[#1E3B2F]">
-                <p className="text-xs font-bold text-gray-500 dark:text-gray-400">{t('market_count_kpi', 'Markets Reporting')}</p>
-                <p className="text-2xl font-black text-gray-900 dark:text-white mt-1">{ratesSummary.markets_count}</p>
+                <p className="text-xs font-bold text-gray-500 dark:text-gray-400">{copy("Price records|ಬೆಲೆ ದಾಖಲೆಗಳು|भाव रिकॉर्ड")}</p>
+                <p className="text-2xl font-black text-gray-900 dark:text-white mt-1">{totalRows}</p>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{ratesSummary.latest_date || 'Latest'}</p>
               </div>
             </div>
+            </details>
           )}
 
           {/* Error or Rates Grid + Pagination */}
-          <div className="bg-white dark:bg-[#13261F] p-5 rounded-2xl sm:rounded-3xl border border-gray-200/80 dark:border-[#1E3B2F] shadow-xs space-y-4">
+          <div className="bg-white dark:bg-[#13261F] p-3 md:p-5 rounded-2xl sm:rounded-3xl border border-gray-200/80 dark:border-[#1E3B2F] shadow-xs space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h2 className="font-bold text-gray-900 dark:text-white text-lg">
-                  {crop || t('market_all_option', 'All Commodities')} • {state || 'India'} ({ratesSummary?.markets_count ?? filteredRates.length})
+                  {crop || t('market_all_option', 'All Commodities')} • {state || 'India'} ({totalRows ?? filteredRates.length})
                 </h2>
                 {ratesLoading && rates.length > 0 && (
                   <span className="text-xs font-semibold text-[#047857] dark:text-[#D3F881] inline-flex items-center gap-1">
@@ -1167,7 +1341,7 @@ const CommodityPrices = () => {
                 <button
                   type="button"
                   onClick={() => setActiveTab('predictor')}
-                  className="px-3.5 py-2 rounded-xl bg-[#047857] text-white text-xs font-bold hover:bg-[#065f46] cursor-pointer"
+                  className="hidden lg:block px-3.5 py-2 rounded-xl bg-[#047857] text-white text-xs font-bold hover:bg-[#065f46] cursor-pointer"
                 >
                   {t('price_predictor', 'Price Predictor')}
                 </button>

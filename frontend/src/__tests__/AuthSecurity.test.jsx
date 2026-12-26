@@ -336,6 +336,15 @@ describe('Enterprise Authentication & Security Flows', () => {
     fireEvent.click(screen.getByRole('button', { name: /Skip step/i }));
     expect(screen.getByText('Step 5 of 5')).toBeTruthy();
 
+    mockApi.post.mockResolvedValueOnce({
+      data: { id: 'f1', name: 'Asha', role: 'FARMER', is_onboarded: true, location: 'Karnataka' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Open Farmer Dashboard/i }));
+    await waitFor(() => {
+      expect(screen.getByText('FARMER DASHBOARD')).toBeTruthy();
+    });
+    expect(mockApi.get).not.toHaveBeenCalledWith('/auth/me');
+
     // Admin needing MFA enrollment is redirected from RoleRoute
     const adminStore = makeStore({
       isAuthenticated: true,
@@ -538,5 +547,34 @@ describe('Enterprise Authentication & Security Flows', () => {
     } finally {
       Object.defineProperty(navigator, 'onLine', { configurable: true, value: origOnline });
     }
+  });
+
+  it('recovers Continue with Google and Email OTP when /auth/providers recovers via Try Again or reconnect', async () => {
+    mockApi.get
+      .mockRejectedValueOnce({ message: 'Network Error' })
+      .mockResolvedValue({ data: fullProviders });
+
+    render(
+      <Provider store={makeStore()}>
+        <MemoryRouter initialEntries={['/login']}>
+          <Login />
+        </MemoryRouter>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Our service is temporarily unavailable. Please try again later.')).toBeTruthy();
+    });
+    expect(screen.queryByText('Continue with Google')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Try Again/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Continue with Google')).toBeTruthy();
+    });
+    expect(screen.queryByText('Our service is temporarily unavailable. Please try again later.')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /More sign-in options/i }));
+    expect(screen.getByRole('button', { name: /Email OTP/i })).toBeTruthy();
   });
 });

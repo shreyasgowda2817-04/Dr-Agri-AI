@@ -18,8 +18,8 @@ import jwt
 from bson import ObjectId
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
-from pydantic import BaseModel, EmailStr, Field
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, Response, UploadFile, status
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from pymongo.errors import PyMongoError
 
 from app.api.dependencies import get_current_user, require_mongo_db, require_non_guest, serialize_user_response
@@ -230,7 +230,7 @@ async def _issue_session_tokens(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Our service is temporarily unavailable. Please try again later.",
         )
-    set_refresh_cookie(response, refresh_token, remember_me=bool(remember_me))
+    set_refresh_cookie(response, refresh_token, remember_me=bool(remember_me), request=request)
 
     user_response = _serialize_user_response(user_dict, user_id)
     return {
@@ -242,15 +242,32 @@ async def _issue_session_tokens(
     }
 
 
-def set_refresh_cookie(response: Response, refresh_token: str, *, remember_me: bool = True):
+def _resolve_cookie_policy(request: Optional[Request] = None) -> tuple[bool, str]:
+    """Use SameSite=None;Secure in production HTTPS, and Lax without Secure on local HTTP dev."""
+    if settings.ENVIRONMENT.lower() == "production":
+        return bool(settings.COOKIE_SECURE), str(settings.COOKIE_SAMESITE or "none")
+    scheme = (request.url.scheme if request and request.url else "").lower()
+    if scheme == "http" or "localhost" in str(settings.FRONTEND_URL).lower() or "127.0.0.1" in str(settings.FRONTEND_URL).lower():
+        return False, "lax"
+    return bool(settings.COOKIE_SECURE), str(settings.COOKIE_SAMESITE or "none")
+
+
+def set_refresh_cookie(
+    response: Response,
+    refresh_token: str,
+    *,
+    remember_me: bool = True,
+    request: Optional[Request] = None,
+):
     """Set secure HttpOnly cookie for refresh token (session-scoped when remember_me is False)."""
     cookie_domain = (getattr(settings, "COOKIE_DOMAIN", None) or "").strip() or None
+    secure_flag, samesite_val = _resolve_cookie_policy(request)
     cookie_kwargs: Dict[str, Any] = {
         "key": "refresh_token",
         "value": refresh_token,
         "httponly": True,
-        "secure": settings.COOKIE_SECURE,
-        "samesite": settings.COOKIE_SAMESITE,
+        "secure": secure_flag,
+        "samesite": samesite_val,
         "domain": cookie_domain,
         "path": "/",
     }
@@ -259,14 +276,15 @@ def set_refresh_cookie(response: Response, refresh_token: str, *, remember_me: b
     response.set_cookie(**cookie_kwargs)
 
 
-def clear_refresh_cookie(response: Response):
+def clear_refresh_cookie(response: Response, request: Optional[Request] = None):
     """Clear refresh token cookie on logout or invalid session."""
     cookie_domain = (getattr(settings, "COOKIE_DOMAIN", None) or "").strip() or None
+    secure_flag, samesite_val = _resolve_cookie_policy(request)
     response.delete_cookie(
         key="refresh_token",
         path="/",
-        secure=settings.COOKIE_SECURE,
-        samesite=settings.COOKIE_SAMESITE,
+        secure=secure_flag,
+        samesite=samesite_val,
         domain=cookie_domain,
     )
 
@@ -1967,7 +1985,7 @@ async def read_users_me(current_user: UserResponse = Depends(get_current_user)) 
 class OnboardingRequest(BaseModel):
     location: Optional[str] = ""
     crops: List[str] = []
-    farm_size: Optional[str] = "5"
+    farm_size: Optional[str] = None
     preferred_language: Optional[str] = None
     state: Optional[str] = None
     district: Optional[str] = None
@@ -1978,25 +1996,47 @@ class OnboardingRequest(BaseModel):
     alert_preferences: Optional[List[str]] = None
     onboarding_step: Optional[int] = None
     is_onboarded: Optional[bool] = True
+    onboarding_skipped: Optional[bool] = None
+    idempotency_key: Optional[str] = None
+
+    @field_validator("farm_size", mode="before")
+    @classmethod
+    def coerce_farm_size(cls, v):
+        if v is None or v == "":
+            return None
+        return str(v)
 
 
 @router.post("/onboarding", response_model=UserResponse)
 async def complete_onboarding(
     data: OnboardingRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     current_user: UserResponse = Depends(get_current_user),
     db=Depends(get_mongo_db),
 ) -> Any:
-    """Save partial or completed 5-step farmer onboarding profile."""
+    """Save partial or completed 5-step farmer onboarding profile idempotently."""
+    require_mongo_db(db)
     user_dict = await _find_user_by_identifier(db, current_user.id)
     if not user_dict:
         raise HTTPException(status_code=404, detail="User not found")
+
+    idem_raw = (x_idempotency_key or data.idempotency_key or "").strip()[:128]
+    scoped_idem = f"{current_user.id}:{idem_raw}" if idem_raw else None
+    if scoped_idem:
+        try:
+            prior = await db["onboarding_idempotency"].find_one({"idempotency_key": scoped_idem})
+            if prior:
+                return _serialize_user_response(
+                    user_dict,
+                    str(user_dict.get("id") or user_dict.get("_id") or current_user.id),
+                )
+        except Exception:
+            pass
 
     existing_farm = dict(user_dict.get("farm_details") or {})
     if data.crops:
         existing_farm["primary_crop"] = data.crops[0]
         existing_farm["crops"] = data.crops
-    elif "primary_crop" not in existing_farm:
-        existing_farm["primary_crop"] = "Mixed"
     if data.farm_size:
         existing_farm["total_acreage"] = data.farm_size
     if data.farm_type:
@@ -2010,9 +2050,12 @@ async def complete_onboarding(
 
     update_fields: Dict[str, Any] = {
         "farm_details": existing_farm,
+        "onboarding_updated_at": datetime.now(timezone.utc),
     }
     if data.is_onboarded is not None:
         update_fields["is_onboarded"] = bool(data.is_onboarded)
+    if data.onboarding_skipped is not None:
+        update_fields["onboarding_skipped"] = bool(data.onboarding_skipped)
     if data.onboarding_step is not None:
         update_fields["onboarding_step"] = int(data.onboarding_step)
     loc_val = (data.location or "").strip() or ", ".join(
@@ -2029,9 +2072,27 @@ async def complete_onboarding(
     if data.state:
         existing_farm["state"] = data.state
 
-    await _safe_user_update(db, user_dict, update_fields, fallback_id=current_user.id)
+    try:
+        await _maybe_await(db["users"].update_one(_user_db_filter(user_dict, current_user.id), {"$set": update_fields}))
+    except PyMongoError as exc:
+        logger.error("Onboarding DB update failure (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Our service is temporarily unavailable. Please try again later.")
 
-    updated_user = await _find_user_by_identifier(db, current_user.id) or user_dict
+    if scoped_idem:
+        try:
+            await _maybe_await(
+                db["onboarding_idempotency"].insert_one(
+                    {
+                        "idempotency_key": scoped_idem,
+                        "user_id": str(current_user.id),
+                        "completed_at": datetime.now(timezone.utc),
+                    }
+                )
+            )
+        except Exception:
+            pass
+
+    updated_user = await _find_user_by_identifier(db, current_user.id) or {**user_dict, **update_fields}
     return _serialize_user_response(updated_user, str(updated_user.get("id") or updated_user.get("_id") or current_user.id))
 
 

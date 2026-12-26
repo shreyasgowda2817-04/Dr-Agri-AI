@@ -1,3 +1,4 @@
+import useCheckoutReview from '../../hooks/useCheckoutReview';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -53,7 +54,8 @@ const emptyAddressForm = (user) => ({
 });
 
 const CheckoutPage = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const copy = (en,kn,hi) => ({kn,hi})[i18n?.language?.slice(0,2)] || en;
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const location = useLocation();
@@ -233,7 +235,15 @@ const CheckoutPage = () => {
     }
   };
 
+  const review = useCheckoutReview(user?.id, items, ref => {
+    if (!buyNowItem) dispatch(clearCart());
+    navigate('/order-success/' + encodeURIComponent(ref));
+  }, () => {
+    idempotencyKeyRef.current = 'co-' + crypto.randomUUID();
+    setPaymentFailureMsg(copy('Payment failed. Review your order before retrying.', 'ಪಾವತಿ ವಿಫಲವಾಗಿದೆ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸುವ ಮೊದಲು ಆರ್ಡರ್ ಪರಿಶೀಲಿಸಿ.', 'भुगतान विफल हुआ। फिर से प्रयास करने से पहले ऑर्डर जाँचें।'));
+  });
   const handlePlaceOrder = async () => {
+    if (placingOrder || review.reference) return;
     if (!selectedAddress) {
       toast.error('Please select or save a delivery address.');
       setStep(1);
@@ -290,6 +300,7 @@ const CheckoutPage = () => {
         return;
       }
 
+      let submitted = false;
       const rzp = new window.Razorpay({
         key: response.data.razorpay_key_id,
         amount: Math.round(Number(response.data.total || 0) * 100),
@@ -298,6 +309,9 @@ const CheckoutPage = () => {
         description: `Order ${response.data.order_ref}`,
         order_id: response.data.razorpay_order_id,
         handler: async (payResp) => {
+          if (submitted) return;
+          submitted = true;
+          review.remember(response.data.order_ref);
           try {
             await api.post('/payments/verify-payment', {
               razorpay_payment_id: payResp.razorpay_payment_id,
@@ -305,13 +319,14 @@ const CheckoutPage = () => {
               razorpay_signature: payResp.razorpay_signature,
               order_ref: response.data.order_ref,
             });
+            review.remember(null);
             sessionStorage.removeItem('dr_agri_active_coupon');
             if (!buyNowItem) dispatch(clearCart());
             toast.success('Payment verified and order confirmed!');
             navigate(`/order-success/${response.data.order_ref}`);
-          } catch (verErr) {
-            setPaymentFailureMsg(verErr?.response?.data?.detail || 'Payment verification failed. Contact support if charged.');
+          } catch {
             setPlacingOrder(false);
+            await review.check(response.data.order_ref);
           }
         },
         prefill: {
@@ -322,12 +337,14 @@ const CheckoutPage = () => {
         theme: { color: '#047857' },
         modal: {
           ondismiss: () => {
+            if (submitted) return;
             setPaymentFailureMsg('Payment window closed before completion. You can retry online payment or choose Cash on Delivery.');
             setPlacingOrder(false);
           },
         },
       });
       rzp.on('payment.failed', (resp) => {
+        if (submitted) return;
         setPaymentFailureMsg(resp?.error?.description || 'Payment declined by bank/UPI. Retry or choose COD.');
         setPlacingOrder(false);
       });
@@ -339,6 +356,22 @@ const CheckoutPage = () => {
       setPlacingOrder(false);
     }
   };
+
+  if (review.reference) return (
+    <section role="status" className="mx-auto max-w-lg space-y-4 rounded-2xl bg-white dark:bg-slate-900 p-5 text-base">
+      <h1 className="text-xl font-bold">{copy('Checking your payment','ಪಾವತಿ ಪರಿಶೀಲನೆ','भुगतान की जाँच')}</h1>
+      <p className="break-all">{review.reference}</p>
+      <p>{copy('Payment is not confirmed yet. Please do not pay again.', 'ಪಾವತಿ ಇನ್ನೂ ದೃಢಪಟ್ಟಿಲ್ಲ. ಮತ್ತೆ ಪಾವತಿಸಬೇಡಿ.', 'भुगतान की पुष्टि बाकी है। दोबारा भुगतान न करें।')}</p>
+      {review.unavailable && <p>{copy('Status unavailable. Contact support with your order number.','ಸ್ಥಿತಿ ಲಭ್ಯವಿಲ್ಲ. ಆರ್ಡರ್ ಸಂಖ್ಯೆಯೊಂದಿಗೆ ಸಹಾಯ ಪಡೆಯಿರಿ.','स्थिति उपलब्ध नहीं है। ऑर्डर नंबर के साथ सहायता लें।')}</p>}
+      <button type="button" className="w-full min-h-12 rounded-xl bg-emerald-700 text-white" disabled={placingOrder || review.checking} onClick={() => review.check()}>
+        {placingOrder || review.checking ? '…' : copy('Check payment status','ಪಾವತಿ ಸ್ಥಿತಿ ಪರಿಶೀಲಿಸಿ','भुगतान की स्थिति जाँचें')}
+      </button>
+      <div className="flex flex-wrap gap-5 text-emerald-700 dark:text-emerald-300 font-bold">
+        <Link to="/marketplace/orders">{copy('My orders','ನನ್ನ ಆರ್ಡರ್‌ಗಳು','मेरे ऑर्डर')}</Link>
+        <Link to="/support">{copy('Get help','ಸಹಾಯ ಪಡೆಯಿರಿ','सहायता लें')}</Link>
+      </div>
+    </section>
+  );
 
   if (items.length === 0) {
     return (

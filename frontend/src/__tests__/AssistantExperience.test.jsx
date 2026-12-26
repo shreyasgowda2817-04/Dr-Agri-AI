@@ -116,6 +116,7 @@ it('requires confirmation for finance entries', async () => {
     id: 'test',
     intent: 'finance',
     query: 'Add ₹500 fertilizer expense',
+    params: { entry_review:true },
   });
   expect(api.post).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('Confirm and record'));
@@ -140,4 +141,19 @@ it('keeps payment, order and scan navigation on the approved paths', () => {
   });
   expect(screen.queryByText('Do not guess')).toBeNull();
   expect(screen.getByRole('link').pathname).toBe('/reports/abc');
+});
+
+it('requires a separate amount for ambiguous voice drafts and a crop for income', async () => {
+  api.post.mockResolvedValue({data:{}});
+  cards({id:'income', intent:'finance', params:{entry_review:true},query:'Record income 2 bags ₹800'});
+  const amount = screen.getByLabelText('Amount in rupees');
+  expect(amount.value).toBe('');
+  const confirm = screen.getByText('Confirm and record');
+  fireEvent.change(amount,{target:{value:'800'}});
+  expect(confirm.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Crop'),{target:{value:'Ragi'}});
+  expect(api.post).not.toHaveBeenCalled();
+  fireEvent.click(confirm);
+  await screen.findByText('Entry saved');
+  expect(api.post).toHaveBeenCalledWith('/finance/revenues',expect.objectContaining({amount:800,crop_name:'Ragi'}));
 });
