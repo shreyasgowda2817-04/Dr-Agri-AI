@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from app.api.dependencies import get_current_admin, get_current_user, require_non_guest
 from app.core.database import get_mongo_db
 from app.core.rate_limit import limiter
-from app.services.assistant import records, SCOPED, identify, localized
+from app.services.assistant import records, SCOPED, identify, localized, market_crop
 from app.services import mitra_runtime as runtime
 from app.services import mitra_personal as personal
 from app.services import mitra_briefing as proactive
@@ -296,6 +296,8 @@ async def route_question(body, user, db, lang):
         return dict(intent="faq", reply=answer, actions=["support"], cache_hit=hit) if answer else None
     out = dict(intent=key, reply=localized(copy, lang), actions=actions)
     if key == "price_history":
+        if not market_crop(q):
+            return {**out, "reply": localized("Which crop's dated price history would you like?|ಯಾವ ಬೆಳೆಯ ದಿನಾಂಕದ ಬೆಲೆ ಇತಿಹಾಸ ಬೇಕು?|किस फसल का तारीख वाला भाव इतिहास चाहिए?", lang), "state": "empty"}
         try:
             out["rows"] = await asyncio.wait_for(records(db, None, key, q), 4)
         except Exception:
@@ -412,12 +414,11 @@ async def route_question(body, user, db, lang):
                 or (getattr(user, "location", None) if body.use_farm_context else None)
             }
         else:
-            crop = re.search(
-                r"tomato|onion|potato|wheat|rice|maize|chilli|ragi|ಟೊಮೇಟೊ|टमाटर", q
-            )
+            # Match whole crop names, not "rice" inside "price".
+            crop = market_crop(q)
             out["params"] = {"limit": 5}
             if crop:
-                out["params"]["crop"] = crop[0] if crop[0].isascii() else "tomato"
+                out["params"]["crop"] = crop
             if place:
                 out["params"]["search"] = place
     return out

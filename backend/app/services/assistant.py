@@ -3,6 +3,7 @@
 import re
 from datetime import datetime, timezone, timedelta
 from difflib import get_close_matches
+from app.services.agronomy_knowledge import detect_crops_in_text, dialogue_slots
 
 # First match wins. Actions are symbols, never URLs from an LLM.
 GUIDES = [
@@ -188,6 +189,13 @@ def localized(text, lang):
     return text.split("|")[LANGS.index(lang[:2]) if lang[:2] in LANGS else 0]
 
 
+def market_crop(query):
+    crops = detect_crops_in_text(query)
+    if re.search(r"\bragi\b|ರಾಗಿ|रागी", query, re.I):
+        crops.append("ragi")
+    return crops[0] if len(crops) == 1 else None
+
+
 def identify(message, history=()):
     q = message.casefold().strip(" ?!.।")
     topic = None
@@ -202,6 +210,10 @@ def identify(message, history=()):
     }
     if q in navigation:
         return "navigation", [navigation[q]], "Open the requested page.|ಅಗತ್ಯ ಪುಟ ತೆರೆಯಿರಿ.|चाहा गया पेज खोलें।", q
+    # A request for spray safety needs an advisory/clarification, not just a
+    # generic weather card. The agronomy engine cannot approve a spray window.
+    if dialogue_slots(q)["spray_weather"]:
+        return "agronomy", [], None, q
     if re.fullmatch(r"(?:and |what about )?(?:tomorrow|today|yesterday|ನಾಳೆ|ಇಂದು|ನಿನ್ನೆ|कल|आज|naale|ivattu|aaj|kal)", q):
         previous = next((x.content for x in reversed(history) if x.role == "user"), "")
         if previous:
@@ -321,10 +333,10 @@ async def records(db, uid, key, q):
                 "$not": {"$regex": "demo|seed|simulat|mock|sample", "$options": "i"}
             }
         }
-        crop = re.search(r"tomato|onion|chilli|potato|wheat|rice|maize|ragi", q)
+        crop = market_crop(q)
         if not crop:
             return []
-        match["commodity"] = {"$regex": "^" + crop[0] + "$", "$options": "i"}
+        match["commodity"] = {"$regex": "^" + re.escape(crop) + "$", "$options": "i"}
         location = re.search(r"\bin ([a-z ]{2,40})", q)
         if location:
             match["market"] = {"$regex": location[1].strip(), "$options": "i"}

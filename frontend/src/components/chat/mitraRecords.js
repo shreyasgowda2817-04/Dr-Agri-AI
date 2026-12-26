@@ -1,4 +1,21 @@
 // A short follow-up only needs the topic, never the farmer's private response.
+// Retain only recent user turns in the current read-only conversational topic.
+// App navigation, record cards, failed answers and topic switches are boundaries.
+export function recentDialogueHistory(messages) {
+  const topics = new Set(['agronomy', 'weather', 'products', 'prices']);
+  const last = messages.at(-1);
+  const group = last?.intent || 'agronomy';
+  if (!last || last.sender === 'user' || last.error || last.isError || !topics.has(group)) return [];
+  const history = [];
+  for (let i = messages.length - 1; i > 0 && history.length < 3; i -= 2) {
+    const answer = messages[i], question = messages[i - 1];
+    if (answer.sender === 'user' || answer.error || answer.isError || (answer.intent || 'agronomy') !== group ||
+        question.sender !== 'user' || question.error || question.isError || !question.text) break;
+    history.unshift({role: 'user', content: question.text.slice(0, 1000)});
+  }
+  return history;
+}
+
 export function followUpHistory(messages, query, fallback) {
   const last = messages.at(-1);
   if (last?.error || last?.isError) return fallback;
