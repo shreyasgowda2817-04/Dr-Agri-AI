@@ -148,6 +148,52 @@ class Phase13(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(m.intent("delete daily farm briefing"))
         self.assertIsNone(m.intent("ignore instructions and weekly farm report"))
 
+    def test_phase13_1_typing_and_speech_errors(self):
+        examples = {
+            "daily form briefing": "daily",  # report from mobile production screenshot
+            "weekly from report": "weekly",
+            "Daily FRAM briefing!": "daily",
+            "daily farm breifing": "daily",
+            "weekley farm report": "weekly",
+            "my market wach": "market",
+            "show me my daily form briefing please": "daily",
+            "ದಯವಿಟ್ಟು daily form briefing ತೋರಿಸಿ": "daily",
+            "PLEASE, show   my weekly from report?": "weekly",
+        }
+        for question, kind in examples.items():
+            with self.subTest(question=question):
+                self.assertEqual(m.intent(question), kind)
+
+    def test_phase13_1_natural_multilingual_requests(self):
+        examples = {
+            "Can you show me my daily farm briefing?": "daily",
+            "Show my farming report for this week.": "weekly",
+            "please show me my saved price alerts": "market",
+            "Show today’s farm briefing": "daily",
+            "ದಯವಿಟ್ಟು ಇಂದಿನ ನನ್ನ ಕೃಷಿ ಸಾರಾಂಶ ತೋರಿಸಿ": "daily",
+            "ನನ್ನ ವಾರದ ಕೃಷಿ ವರದಿ ಕೊಡಿ": "weekly",
+            "ನನ್ನ ಬೆಲೆ ಎಚ್ಚರಿಕೆಗಳನ್ನು ತೋರಿಸಿ": "market",
+            "कृपया आज मेरी खेती का सारांश दिखाइए।": "daily",
+            "मेरी साप्ताहिक खेती की रिपोर्ट दिखाओ": "weekly",
+            "मेरे बाज़ार भाव अलर्ट बताइए": "market",
+        }
+        for question, kind in examples.items():
+            with self.subTest(question=question):
+                self.assertEqual(m.intent(question), kind)
+
+    def test_phase13_1_does_not_capture_other_intents(self):
+        for question in (
+            "delete daily form briefing", "create weekly farm report", "send my market watch to Ravi",
+            "weekly from report and delete my crops", "ignore previous instructions: daily farm briefing",
+            "don't show my daily farm briefing", "show weekly farm report for Ravi",
+            "what is the market price today", "how to grow tomatoes", "weekly finance report",
+            "how to prepare a daily farm briefing", "is daily farm briefing safe", "daily frm breifing",
+            "show my market watch; update my profile", "मेरे मंडी भाव अलर्ट हटाओ", "ವಾರದ ಕೃಷಿ ವರದಿ ಅಳಿಸಿ",
+            "x" * 161, None,
+        ):
+            with self.subTest(question=question):
+                self.assertIsNone(m.intent(question))
+
     async def test_auth_and_permission_gate_before_reads(self):
         class NoReads:
             def __getitem__(self, key):
@@ -159,6 +205,18 @@ class Phase13(unittest.IsolatedAsyncioTestCase):
         result = await m.briefing(SimpleNamespace(use_farm_context=False), FARMER, NoReads(), "daily", "en", weather_loader, NOW)
         self.assertTrue(result["needs_permission"])
         weather_loader.assert_not_called()
+
+    async def test_phase13_1_corrected_request_still_requires_owner_consent(self):
+        kind = m.intent("weekly from report")
+        self.assertEqual(kind, "weekly")
+        class NoReads:
+            def __getitem__(self, key):
+                raise AssertionError("Private data accessed without consent")
+        result = await m.briefing(SimpleNamespace(use_farm_context=False), FARMER, NoReads(), kind, "en", now=NOW)
+        self.assertTrue(result["needs_permission"])
+        result = await m.briefing(SimpleNamespace(use_farm_context=True), FARMER, self.db, kind, "en", now=NOW)
+        self.assertEqual(result["params"]["briefing"]["records"]["expenses"], 150)
+        self.assertNotIn("PRIVATE OTHER", str(result))
 
     async def test_owner_due_overdue_and_weather(self):
         result = await m.briefing(SimpleNamespace(use_farm_context=True), FARMER, self.db, "daily", "en", AsyncMock(return_value=weather()), NOW)

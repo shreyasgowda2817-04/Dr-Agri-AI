@@ -6,6 +6,7 @@ import asyncio
 import math
 import os
 import re
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -13,19 +14,111 @@ from app.services.assistant import localized
 
 IST = ZoneInfo("Asia/Kolkata")
 COMMANDS = {
-    "daily": ("daily farm briefing", "my daily farm briefing", "today's farm briefing", "today farm briefing",
-              "ಇಂದಿನ ಕೃಷಿ ಸಾರಾಂಶ", "आज की खेती का सारांश"),
-    "weekly": ("weekly farm report", "my weekly farm report", "weekly farm summary",
-               "ವಾರದ ಕೃಷಿ ವರದಿ", "साप्ताहिक खेती की रिपोर्ट"),
-    "market": ("my market watch", "market watch", "my price alerts",
-               "ನನ್ನ ಮಾರುಕಟ್ಟೆ ಎಚ್ಚರಿಕೆಗಳು", "मेरे मंडी भाव अलर्ट"),
+    "daily": (
+        "daily farm briefing", "my daily farm briefing", "today's farm briefing", "today farm briefing",
+        "daily farm summary", "my daily farm summary", "daily farm report", "my daily farm report",
+        "today's farm summary", "today's farm report", "farm briefing today", "farm briefing for today",
+        "farm summary today", "farm report for today", "my farm report for today",
+        "farming report for today", "my farming report for today", "daily farming report", "my farm briefing",
+        "ಇಂದಿನ ಕೃಷಿ ಸಾರಾಂಶ", "ನನ್ನ ಇಂದಿನ ಕೃಷಿ ಸಾರಾಂಶ", "ಇಂದಿನ ನನ್ನ ಕೃಷಿ ಸಾರಾಂಶ",
+        "ಇಂದಿನ ಕೃಷಿ ವರದಿ", "ಇವತ್ತಿನ ಕೃಷಿ ಸಾರಾಂಶ", "ದೈನಂದಿನ ಕೃಷಿ ಸಾರಾಂಶ",
+        "आज की खेती का सारांश", "आज मेरी खेती का सारांश", "आज का कृषि सारांश",
+        "आज की खेती की रिपोर्ट", "मेरी आज की खेती की रिपोर्ट", "दैनिक खेती का सारांश", "दैनिक कृषि रिपोर्ट",
+    ),
+    "weekly": (
+        "weekly farm report", "my weekly farm report", "weekly farm summary", "my weekly farm summary",
+        "weekly farming report", "my weekly farming report", "weekly farming summary",
+        "farm report for this week", "my farm report for this week", "farming report for this week",
+        "my farming report for this week", "farm report for the past week", "my farm report for the past week",
+        "farm report for the last seven days", "my farm report for the last seven days",
+        "ವಾರದ ಕೃಷಿ ವರದಿ", "ನನ್ನ ವಾರದ ಕೃಷಿ ವರದಿ", "ಈ ವಾರದ ಕೃಷಿ ವರದಿ", "ಈ ವಾರದ ನನ್ನ ಕೃಷಿ ವರದಿ",
+        "ವಾರದ ಕೃಷಿ ಸಾರಾಂಶ", "ಸಾಪ್ತಾಹಿಕ ಕೃಷಿ ವರದಿ",
+        "साप्ताहिक खेती की रिपोर्ट", "मेरी साप्ताहिक खेती की रिपोर्ट", "साप्ताहिक कृषि रिपोर्ट",
+        "इस हफ्ते की खेती की रिपोर्ट", "मेरी इस हफ्ते की खेती की रिपोर्ट", "इस सप्ताह की कृषि रिपोर्ट",
+        "पिछले सात दिनों की खेती की रिपोर्ट",
+    ),
+    "market": (
+        "my market watch", "market watch", "my price alerts", "my market alerts", "my saved price alerts",
+        "my saved market watch", "saved market watch", "market watch list",
+        "ನನ್ನ ಮಾರುಕಟ್ಟೆ ಎಚ್ಚರಿಕೆಗಳು", "ನನ್ನ ಬೆಲೆ ಎಚ್ಚರಿಕೆಗಳು", "ನನ್ನ ಮಾರುಕಟ್ಟೆ ಬೆಲೆ ಎಚ್ಚರಿಕೆಗಳು",
+        "ನನ್ನ ಮಾರುಕಟ್ಟೆ ಎಚ್ಚರಿಕೆಗಳನ್ನು", "ನನ್ನ ಬೆಲೆ ಎಚ್ಚರಿಕೆಗಳನ್ನು", "ನನ್ನ ಬೆಲೆ ಎಚ್ಚರಿಕೆ",
+        "मेरे मंडी भाव अलर्ट", "मेरे बाजार भाव अलर्ट", "मेरे बाज़ार भाव अलर्ट", "मेरे मूल्य अलर्ट", "मेरे मंडी के भाव अलर्ट",
+    ),
 }
 COMMAND_MAP = {q: kind for kind, questions in COMMANDS.items() for q in questions}
+ENGLISH_COMMANDS = tuple((tuple(q.split()), kind) for q, kind in COMMAND_MAP.items() if q.isascii())
+REQUEST_PREFIXES = (
+    "could you please show me", "can you please show me", "could you show me", "can you show me",
+    "could you please show", "can you please show", "could you show", "can you show",
+    "please show me", "tell me about", "show me", "give me", "tell me", "what is", "what's", "show", "get", "open",
+)
+POLITE_WORDS = ("please", "ದಯವಿಟ್ಟು", "कृपया")
+REQUEST_SUFFIXES = ("ತೋರಿಸಿ", "ತೋರಿಸು", "ಕೊಡಿ", "ನೀಡಿ", "ಹೇಳಿ", "दिखाइए", "दिखाएं", "दिखाओ", "बताइए", "बताओ", "दीजिए", "दो")
+TYPO_WORDS = frozenset("daily weekly farm farming briefing summary report market watch price alerts saved today".split())
 OFFICIAL_SOURCE = "Agmarknet Official Live API"
 
 
+def _remove_prefix(text, phrases):
+    for phrase in phrases:
+        if text.startswith(phrase + " ") or text.startswith(phrase + ", "):
+            return text[len(phrase):].lstrip(" ,")
+    return text
+
+
+def _remove_suffix(text, phrases):
+    for phrase in phrases:
+        if text.endswith(" " + phrase):
+            return text[:-len(phrase)].rstrip(" ,")
+    return text
+
+
+def _one_typo(actual, expected):
+    """Single Latin-letter insertion, deletion, substitution or transposition only."""
+    if expected == "farm" and actual in {"form", "from"}:
+        # Common speech-to-text homophones/mishearings, only inside a full command.
+        return True
+    if expected not in TYPO_WORDS or not actual.isascii() or not actual.isalpha():
+        return False
+    if len(actual) == len(expected):
+        differs = [i for i, (a, b) in enumerate(zip(actual, expected)) if a != b]
+        return len(differs) == 1 or (len(differs) == 2 and differs[1] == differs[0] + 1
+                                    and actual[differs[0]] == expected[differs[1]]
+                                    and actual[differs[1]] == expected[differs[0]])
+    if abs(len(actual) - len(expected)) != 1:
+        return False
+    short, long = sorted((actual, expected), key=len)
+    return any(long[:i] + long[i + 1:] == short for i in range(len(long)))
+
+
 def intent(message):
-    return COMMAND_MAP.get(" ".join(str(message or "").casefold().strip(" ?!.।").split()))
+    """Recognize one bounded, read-only briefing request; never parse embedded commands.
+
+    Whole-phrase aliases support all three languages. Only short English commands
+    may tolerate one misspelled content word, with two other exact words. Role,
+    record-consent, sensitive-text and photo safeguards remain at the existing route.
+    """
+    if not isinstance(message, str) or len(message) > 160:
+        return None
+    q = unicodedata.normalize("NFKC", message).casefold().replace("’", "'")
+    q = q.replace("\u200c", "").replace("\u200d", "")
+    q = " ".join(q.split()).strip(" ?!.।,؟")
+    q = _remove_prefix(q, POLITE_WORDS)
+    q = _remove_suffix(q, POLITE_WORDS)
+    q = _remove_prefix(q, REQUEST_PREFIXES)
+    q = _remove_suffix(q, REQUEST_SUFFIXES)
+    if q in COMMAND_MAP:
+        return COMMAND_MAP[q]
+    words = tuple(q.split())
+    if not q.isascii() or not 3 <= len(words) <= 9:
+        return None
+    matches = set()
+    for expected, kind in ENGLISH_COMMANDS:
+        if len(words) != len(expected):
+            continue
+        differences = [(actual, target) for actual, target in zip(words, expected) if actual != target]
+        if len(differences) == 1 and _one_typo(*differences[0]):
+            matches.add(kind)
+    return next(iter(matches)) if len(matches) == 1 else None
 
 
 def farmer(user):
