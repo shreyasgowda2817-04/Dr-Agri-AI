@@ -15,7 +15,7 @@ Baseline: production Phase 13.1, main commit `844b8ed820a6a2e5293ba69df30b2605bb
 ## Verification
 - 76 isolated backend Mitra test methods passed (63 from earlier phases plus 13 new tests, including mocked handler/provider tests).
 - 12 frontend Node tests passed (9 existing + 3 new).
-- Full dependency-based pytest, Vitest, frontend lint/build, real-device login and authenticated farmer smoke test remain pending until CI/release approval. Mocked API load tests are not verified production capacity.
+- The initial full CI ran 283 passing backend tests and found 5 regressions; frontend lint, Vitest and production build passed. Follow-up fixes restore useful general nutrient context, suitability and crop-management answers without prescribing doses. Integration tests now require user-confirmed crop context and distinguish Auto language detection from explicit English selection. A fresh full CI run is required before release; real-device login and authenticated farmer smoke tests remain unverified. Mocked API load tests are not verified production capacity.
 
 ## Release and rollback
 No additional environment variables or database schema changes. Existing privacy, usage ceilings, roles, navigation and branding remain intact. Open a feature-branch PR and require existing full CI to pass; merge/deploy only with explicit user approval. Roll back by reverting the Phase 14 merge or redeploying the last known-good Phase 13.1 revision. No data migration is required.

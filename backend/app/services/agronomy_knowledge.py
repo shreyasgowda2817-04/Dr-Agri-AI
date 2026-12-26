@@ -862,10 +862,13 @@ def build_agronomy_expert_response(
     # Never treat today's measurements as tomorrow's forecast or approve spraying.
     if slots["spray_weather"] or topic in ("weather", "pesticide"):
         return _weather_caution(lang, weather_info, slots["tomorrow"])
-    if slots["tomorrow"] and crop:
-        return _weather_caution(lang, None, True)
+    if slots["tomorrow"]:
+        subject = f"**{name}**" if name else "the crop"
+        return _say(lang, f"I can’t assess whether tomorrow is suitable for {subject} without a dated local forecast and the planned activity. Are you planning planting, irrigation, or harvesting?",
+                    f"ನಾಳೆ {subject} ಬೆಳೆಗೆ ಸೂಕ್ತವೇ ಎಂದು ಹೇಳಲು ಸ್ಥಳೀಯ ಹವಾಮಾನ ಮುನ್ಸೂಚನೆ ಮತ್ತು ಮಾಡುವ ಕೆಲಸದ ಮಾಹಿತಿ ಬೇಕು. ಬಿತ್ತನೆ, ನೀರಾವರಿ ಅಥವಾ ಕೊಯ್ಲು ಮಾಡಲು ಯೋಜಿಸಿದ್ದೀರಾ?",
+                    f"कल {subject} के लिए उपयुक्त है या नहीं, यह जानने के लिए स्थानीय मौसम पूर्वानुमान और नियोजित काम चाहिए। बुवाई, सिंचाई या कटाई करनी है?")
 
-    if crop and _contains(q, _SUITABILITY) and topic is None:
+    if crop and (_contains(q, _SUITABILITY) or (_contains(q, ("why",)) and _contains(q, ("best",)))) and topic is None:
         return _say(lang, f"I can't determine whether **{name}** is the best crop without the season, soil type and available water. Which growing season are you planning for?",
                     f"ಋತು, ಮಣ್ಣಿನ ವಿಧ ಮತ್ತು ನೀರಿನ ಲಭ್ಯತೆ ತಿಳಿಯದೆ **{name}** ಸೂಕ್ತವೇ ಎಂದು ನಿರ್ಧರಿಸಲಾಗುವುದಿಲ್ಲ. ಯಾವ ಋತುವಿಗೆ ಯೋಜನೆ?",
                     f"मौसम, मिट्टी और पानी जाने बिना **{name}** को सबसे उपयुक्त नहीं कह सकता। किस मौसम में खेती की योजना है?")
@@ -910,7 +913,11 @@ def build_agronomy_expert_response(
                             f"आपकी दर्ज फसल में **{saved_name}** है। क्या उसी की बात है या किसी और फसल की?")
             return _ask_crop(lang)
         if not stage:
-            return _ask_stage(name, lang)
+            background = _say(lang,
+                "Fertilizer selection depends on growth stage and a soil test for nitrogen, phosphorus and potassium (NPK), not crop name alone.",
+                "ಗೊಬ್ಬರದ ಆಯ್ಕೆ ಬೆಳವಣಿಗೆಯ ಹಂತ ಮತ್ತು ಸಾರಜನಕ, ರಂಜಕ, ಪೊಟ್ಯಾಸಿಯಮ್ (NPK) ಮಣ್ಣಿನ ಪರೀಕ್ಷೆಯನ್ನು ಅವಲಂಬಿಸುತ್ತದೆ.",
+                "खाद का चयन विकास अवस्था और नाइट्रोजन, फास्फोरस, पोटैशियम (NPK) की मिट्टी जांच पर निर्भर करता है।")
+            return background + "\n\n" + _ask_stage(name, lang)
         if slots["q"] in {"no soil test", "no test yet", "not tested"}:
             return _say(lang, f"Without a soil test for **{name}**, avoid guessing a fertilizer dose. Open the soil tools or ask a local agronomist to help interpret a test before selecting a product.",
                         f"**{name}** ಬೆಳೆಗೆ ಮಣ್ಣು ಪರೀಕ್ಷೆ ಇಲ್ಲದೆ ಗೊಬ್ಬರದ ಪ್ರಮಾಣ ಊಹಿಸಬೇಡಿ. ಮಣ್ಣು ಪರೀಕ್ಷೆ ಸಾಧನ ಅಥವಾ ತಜ್ಞರ ಸಹಾಯ ಪಡೆಯಿರಿ.",
@@ -922,9 +929,14 @@ def build_agronomy_expert_response(
             # Existing curated field observations, without treatment recipes or doses.
             if action and not re.search(r"\d|\b(?:spray|drench|apply|fertigat\w*|chemical|pesticide|fertilizer|urea|dose|destroy)\b", action, re.I):
                 field_note = f"\n\nField observation: {action}"
+        if crops[0] == "tomato" and stage == "flowering":
+            field_note += "\n\n" + _say(lang,
+                "During flowering, pay attention to potassium and balanced nutrition; avoid excessive nitrogen. A soil test helps decide whether supplementation is needed.",
+                "ಹೂವಾಡುವ ಹಂತದಲ್ಲಿ ಪೊಟ್ಯಾಸಿಯಮ್ ಮತ್ತು ಸಮತೋಲಿತ ಪೋಷಣೆಗೆ ಗಮನ ಕೊಡಿ; ಅಧಿಕ ಸಾರಜನಕ ತಪ್ಪಿಸಿ. ಅಗತ್ಯವನ್ನು ಮಣ್ಣು ಪರೀಕ್ಷೆಯಿಂದ ನಿರ್ಧರಿಸಿ.",
+                "फूल आने पर पोटैशियम और संतुलित पोषण पर ध्यान दें; अतिरिक्त नाइट्रोजन से बचें। जरूरत तय करने के लिए मिट्टी की जांच करें।")
         return _say(lang, f"**{name} — {stage_name}.**{field_note}\n\nNutrient needs depend on soil conditions and previous applications. Use a soil test to guide fertilizer choice. Do you have a soil test result?",
-                    f"**{name} — {stage_name}.** ಪೋಷಕಾಂಶಗಳ ಅಗತ್ಯ ಮಣ್ಣು ಮತ್ತು ಹಿಂದಿನ ಗೊಬ್ಬರ ಬಳಕೆಯನ್ನು ಅವಲಂಬಿಸುತ್ತದೆ. ಮಣ್ಣಿನ ತೇವಾಂಶ ಹಾಗೂ ಲಕ್ಷಣಗಳನ್ನು ನೋಡಿ, ಮಣ್ಣು ಪರೀಕ್ಷೆಯ ಆಧಾರದಲ್ಲಿ ಗೊಬ್ಬರ ಆಯ್ಕೆಮಾಡಿ. ಮಣ್ಣಿನ ಪರೀಕ್ಷೆ ಮಾಡಿಸಿದ್ದೀರಾ?",
-                    f"**{name} — {stage_name}।** पोषण की जरूरत मिट्टी और पहले दिए गए उर्वरक पर निर्भर है। मिट्टी की नमी और लक्षण देखें, मिट्टी की जांच के आधार पर उर्वरक चुनें। क्या मिट्टी जांच की रिपोर्ट है?")
+                    f"**{name} — {stage_name}.**{field_note}\n\nಪೋಷಕಾಂಶಗಳ ಅಗತ್ಯ ಮಣ್ಣು ಮತ್ತು ಹಿಂದಿನ ಗೊಬ್ಬರ ಬಳಕೆಯನ್ನು ಅವಲಂಬಿಸುತ್ತದೆ. ಮಣ್ಣಿನ ತೇವಾಂಶ ಹಾಗೂ ಲಕ್ಷಣಗಳನ್ನು ನೋಡಿ, ಮಣ್ಣು ಪರೀಕ್ಷೆಯ ಆಧಾರದಲ್ಲಿ ಗೊಬ್ಬರ ಆಯ್ಕೆಮಾಡಿ. ಮಣ್ಣಿನ ಪರೀಕ್ಷೆ ಮಾಡಿಸಿದ್ದೀರಾ?",
+                    f"**{name} — {stage_name}।**{field_note}\n\nपोषण की जरूरत मिट्टी और पहले दिए गए उर्वरक पर निर्भर है। मिट्टी की नमी और लक्षण देखें, मिट्टी की जांच के आधार पर उर्वरक चुनें। क्या मिट्टी जांच की रिपोर्ट है?")
 
     if topic == "irrigation":
         label = f"**{name}.** " if name else ""
@@ -932,6 +944,10 @@ def build_agronomy_expert_response(
                             "ನೀರು ಕೊಡುವ ಮೊದಲು ಬೇರುಗಳ ಸುತ್ತಲಿನ ಮಣ್ಣಿನ ತೇವಾಂಶ ಪರಿಶೀಲಿಸಿ. ಈಗ ಮಣ್ಣು ಒಣಗಿದೆಯೇ, ತೇವವಾಗಿದೆಯೇ ಅಥವಾ ನೀರು ನಿಂತಿದೆಯೇ?",
                             "सिंचाई से पहले जड़ों के आसपास मिट्टी की नमी देखें। अभी मिट्टी सूखी, नम या पानी भरी है?")
 
+    if crop and slots["more"]:
+        return _say(lang, f"**{name} — crop management.** Check soil moisture around the roots, inspect leaves regularly for changes, and use a soil test to plan nutrition. Which area would you like to explore: nutrition, irrigation, or pest management?",
+                    f"**{name} — ಬೆಳೆ ನಿರ್ವಹಣೆ.** ಬೇರುಗಳ ಸುತ್ತ ಮಣ್ಣಿನ ತೇವಾಂಶ ಮತ್ತು ಎಲೆಗಳ ಬದಲಾವಣೆಗಳನ್ನು ಪರಿಶೀಲಿಸಿ. ಮಣ್ಣು ಪರೀಕ್ಷೆಯಿಂದ ಪೋಷಣೆ ಯೋಜಿಸಿ. ಪೋಷಣೆ, ನೀರಾವರಿ ಅಥವಾ ಕೀಟ ನಿರ್ವಹಣೆ ಬಗ್ಗೆ ಕೇಳಬೇಕೇ?",
+                    f"**{name} — फसल प्रबंधन।** जड़ों के पास मिट्टी की नमी और पत्तियों के बदलाव जांचें। मिट्टी जांच से पोषण की योजना बनाएं। पोषण, सिंचाई या कीट प्रबंधन पर जानकारी चाहिए?")
     if crop:
         stages = ", ".join(_STAGE_OPTIONS.get(lang, _STAGE_OPTIONS["en"])[("seedling", "vegetative", "flowering", "fruiting").index(k)]
                            for k in crop.get("stages", {}) if k in ("seedling", "vegetative", "flowering", "fruiting"))

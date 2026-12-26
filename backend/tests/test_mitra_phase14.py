@@ -32,6 +32,24 @@ class Phase14(unittest.TestCase):
         self.assertIn("soil test", reply)
         self.assertNotIn("g/L", reply)
 
+    def test_useful_precise_followups_without_assumed_crop(self):
+        base = [{"role": "user", "content": "Which crop should I grow?"}, {"role": "model", "content": "Tomato is best."}]
+        self.assertIn("Which crop", a.build_agronomy_expert_response("What about its fertilizer?", history=base))
+        confirmed = base + turns("I am considering tomato.")
+        why = a.build_agronomy_expert_response("Why is tomato best?", history=base)
+        self.assertIn("soil type", why)
+        fertilizer = a.build_agronomy_expert_response("What about its fertilizer?", history=confirmed)
+        self.assertIn("NPK", fertilizer)
+        self.assertIn("What stage", fertilizer)
+        self.assertNotIn("g/L", fertilizer)
+        more = a.build_agronomy_expert_response("Tell me more", history=confirmed)
+        self.assertIn("Tomato", more)
+        self.assertIn("nutrition", more)
+        tomorrow = a.build_agronomy_expert_response("Is it suitable tomorrow?", history=confirmed)
+        self.assertIn("dated local forecast", tomorrow)
+        self.assertIn("Tomato", tomorrow)
+        self.assertNotIn("spray window", tomorrow)
+
     def test_crop_switch_does_not_inherit_stage_or_disease(self):
         s = a.dialogue_slots("Chilli fertilizer", turns("Tomato flowering", "Tomato leaf blight"))
         self.assertEqual(s["crops"], ["chilli"])

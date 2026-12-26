@@ -193,11 +193,22 @@ async def test_chat_follow_up_contextual_questions():
         assert "Tomato" in reply1 or "tomato" in reply1.lower()
         assert "soil" in reply1.lower() or "climatic" in reply1.lower() or "market" in reply1.lower() or "yield" in reply1.lower()
 
-        # 2. "What about its fertilizer?" (Resolves 'its' to Tomato without asking to repeat)
+        # An assistant suggestion is not a farmer-confirmed crop. Do not infer
+        # it from an arbitrary client-supplied assistant message.
+        unconfirmed = await ac.post("/api/v1/chat/message", json={
+            "message": "What about its fertilizer?",
+            "language": "en-US",
+            "history": base_history,
+        })
+        assert unconfirmed.status_code == 200
+        assert "which crop" in unconfirmed.json()["reply"].lower()
+        confirmed_history = base_history + [{"role": "user", "content": "I am considering tomato."}]
+
+        # 2. "What about its fertilizer?" (Resolves farmer-confirmed crop)
         r2 = await ac.post("/api/v1/chat/message", json={
             "message": "What about its fertilizer?",
             "language": "en-US",
-            "history": base_history
+            "history": confirmed_history
         })
         assert r2.status_code == 200
         reply2 = r2.json()["reply"]
@@ -208,7 +219,7 @@ async def test_chat_follow_up_contextual_questions():
         r3 = await ac.post("/api/v1/chat/message", json={
             "message": "Is it suitable tomorrow?",
             "language": "en-US",
-            "history": base_history
+            "history": confirmed_history
         })
         assert r3.status_code == 200
         reply3 = r3.json()["reply"]
@@ -218,7 +229,7 @@ async def test_chat_follow_up_contextual_questions():
         r4 = await ac.post("/api/v1/chat/message", json={
             "message": "Tell me more",
             "language": "en-US",
-            "history": base_history
+            "history": confirmed_history
         })
         assert r4.status_code == 200
         reply4 = r4.json()["reply"]
@@ -264,11 +275,13 @@ def test_agronomy_knowledge_kannada_and_hindi_localizers():
     hi_more = format_tell_me_more("Tomato", "flowering", "hi", tomato_data)
     assert "एकीकृत कीट प्रबंधन" in hi_more
 
-    # Native script auto-detection even if default language="en-US"
-    auto_kn = build_agronomy_expert_response("ಇಂದಿನ ಹವಾಮಾನದಲ್ಲಿ ಸಿಂಪಡಿಸಬಹುದೇ?", language="en-US", weather_info=sample_weather)
+    # Auto mode detects script; explicitly selected English is retained.
+    auto_kn = build_agronomy_expert_response("ಇಂದಿನ ಹವಾಮಾನದಲ್ಲಿ ಸಿಂಪಡಿಸಬಹುದೇ?", language="auto", weather_info=sample_weather)
     assert "ಸಿಂಪಡಣೆ" in auto_kn or "ಹವಾಮಾನ" in auto_kn
-    auto_hi = build_agronomy_expert_response("आज मौसम और छिड़काव कैसा है?", language="en-US", weather_info=sample_weather)
+    auto_hi = build_agronomy_expert_response("आज मौसम और छिड़काव कैसा है?", language="auto", weather_info=sample_weather)
     assert "छिड़काव" in auto_hi or "मौसम" in auto_hi
+    explicit_en = build_agronomy_expert_response("ಇಂದಿನ ಹವಾಮಾನದಲ್ಲಿ ಸಿಂಪಡಿಸಬಹುದೇ?", language="en-US", weather_info=sample_weather)
+    assert "cannot confirm a safe spray window" in explicit_en
 
 
 
