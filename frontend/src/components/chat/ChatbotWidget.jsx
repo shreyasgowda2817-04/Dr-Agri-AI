@@ -1,3 +1,5 @@
+import { BriefingButtons } from './FarmBriefing';
+import MitraProactiveSettings from './MitraProactiveSettings';
 import MitraMemory from './MitraMemory';
 import CloudConsent from './CloudConsent';
 import MitraAnswerStatus from './MitraAnswerStatus';
@@ -251,7 +253,7 @@ function ChatMessage({
     </article>
   );
 }
-function Widget({ owner, hidden, preferred }) {
+function Widget({ owner, hidden, preferred, farmer }) {
   const key = 'dr-assistant:' + owner,
     member = owner !== 'guest';
   const [threads, save] = useState(() => readHistory(key, []));
@@ -962,6 +964,9 @@ function Widget({ owner, hidden, preferred }) {
                     }}
                   />
                 )}
+                {farmer && <MitraProactiveSettings language={base} />}
+                {farmer && <BriefingButtons language={base} disabled={busy || isListening || Boolean(photo || input.trim())}
+                  onAsk={q => { panel(''); send(q, false, false, false, true); }} />}
                 {member && <CloudConsent language={base} checked={cloud} onChange={allowCloud} />}
                 <button className={pill} onClick={() => panel('')}>
                   Done
@@ -981,6 +986,8 @@ function Widget({ owner, hidden, preferred }) {
                         'How can I help you today?|ಇಂದು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?|आज मैं आपकी कैसे मदद करूँ?',
                       )}
                     </h2>
+                    {farmer && <BriefingButtons language={base} disabled={busy || isListening || Boolean(photo || input.trim())}
+                      onAsk={q => send(q, false, false, false, true)} />}
                     <div className="grid grid-cols-2 gap-2">
                       {quick.map(([id, Icon, q, label]) => (
                         <button
@@ -1220,5 +1227,6 @@ function Entry() {
     { kn: 'kn-IN', hi: 'hi-IN', te: 'te-IN', ta: 'ta-IN' }[
       (i18n.language || user?.preferred_language || '').slice(0, 2)
     ] || 'en-US';
-  return <Widget key={owner} {...{ owner, hidden, preferred }} />;
+  const farmer = owner !== 'guest' && String(user?.role || '').toUpperCase() === 'FARMER';
+  return <Widget key={owner} {...{ owner, hidden, preferred, farmer }} />;
 }

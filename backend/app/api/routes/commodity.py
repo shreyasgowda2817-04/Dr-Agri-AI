@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 import re
 from typing import Literal, Optional
@@ -10,6 +11,7 @@ from app.api.dependencies import get_current_user
 from app.core.database import get_mongo_db
 from app.models.user import UserResponse
 from app.services.forecasting import _normalize_commodity, forecasting_service
+from app.services.mitra_briefing import official_quote, meets_target, bounded
 
 router = APIRouter()
 
@@ -175,29 +177,34 @@ async def list_price_alerts(
     alerts = await active_db["price_alerts"].find({"user_id": uid}).sort("created_at", -1).to_list(length=50)
 
     out = []
-    for alert in alerts:
+    # Bound concurrent lookups and total enrichment time; never hold the route
+    # open for 50 sequential timeouts. Missing verification yields no current quote.
+    semaphore = asyncio.Semaphore(5)
+    now = datetime.now(timezone.utc)
+
+    async def quote_for(alert):
+        async with semaphore:
+            return await bounded(official_quote(active_db, alert, now), 2)
+
+    results = [None] * len(alerts)
+
+    async def fill(i, alert):
+        results[i] = await quote_for(alert)
+
+    try:
+        await asyncio.wait_for(asyncio.gather(*(fill(i, alert) for i, alert in enumerate(alerts))), 5)
+    except asyncio.TimeoutError:
+        pass
+    for alert, quote in zip(alerts, results):
         item = dict(alert)
         item.pop("_id", None)
         if item.get("created_at") and hasattr(item["created_at"], "isoformat"):
             item["created_at"] = item["created_at"].isoformat()
 
-        # Enrich with latest modal_price if available
-        latest_doc = await active_db["market_prices"].find_one(
-            {
-                "state": re.compile(f"^{re.escape(item.get('state', ''))}$", re.I),
-                "district": re.compile(f"^{re.escape(item.get('district', ''))}$", re.I),
-                "market": re.compile(f"^{re.escape(item.get('market', ''))}$", re.I),
-                "commodity": re.compile(f"^{re.escape(item.get('crop', ''))}$", re.I),
-            },
-            sort=[("date", -1)],
-        )
-        curr_price = float(latest_doc.get("modal_price")) if isinstance(latest_doc, dict) and latest_doc.get("modal_price") else None
-        item["current_price"] = round(curr_price) if curr_price is not None else None
-        target = float(item.get("target_price") or 0)
-        cond = item.get("condition", "above")
-        item["triggered_now"] = bool(
-            curr_price is not None and ((cond == "above" and curr_price >= target) or (cond == "below" and curr_price <= target))
-        )
+        item["current_price"] = quote["price"] if quote else None
+        item["price_date"] = quote["date"] if quote else None
+        item["price_source"] = quote["source"] if quote else None
+        item["triggered_now"] = meets_target(item, quote)
         out.append(item)
 
     return {"alerts": out}
@@ -228,20 +235,9 @@ async def create_price_alert(
     }
     await active_db["price_alerts"].insert_one(dict(doc))
 
-    latest_doc = await active_db["market_prices"].find_one(
-        {
-            "state": re.compile(f"^{re.escape(doc['state'])}$", re.I),
-            "district": re.compile(f"^{re.escape(doc['district'])}$", re.I),
-            "market": re.compile(f"^{re.escape(doc['market'])}$", re.I),
-            "commodity": re.compile(f"^{re.escape(doc['crop'])}$", re.I),
-        },
-        sort=[("date", -1)],
-    )
-    curr_price = float(latest_doc.get("modal_price")) if isinstance(latest_doc, dict) and latest_doc.get("modal_price") else None
-    triggered = bool(
-        curr_price is not None
-        and ((doc["condition"] == "above" and curr_price >= doc["target_price"]) or (doc["condition"] == "below" and curr_price <= doc["target_price"]))
-    )
+    quote = await bounded(official_quote(active_db, doc, datetime.now(timezone.utc)), 3)
+    curr_price = quote["price"] if quote else None
+    triggered = meets_target(doc, quote)
 
     if triggered and curr_price is not None:
         try:
@@ -263,7 +259,7 @@ async def create_price_alert(
                 entity_id=doc["id"],
                 entity_type="price_alert",
                 action_url="/prices",
-                dedup_key=f"price_alert:{doc['id']}:{datetime.now(timezone.utc).strftime('%Y-%m-%d')}",
+                dedup_key=f"price_alert:{doc['id']}:{quote['date']}",
             )
         except Exception:
             pass
@@ -271,7 +267,9 @@ async def create_price_alert(
     return {
         **doc,
         "created_at": doc["created_at"].isoformat(),
-        "current_price": round(curr_price) if curr_price is not None else None,
+        "current_price": curr_price,
+        "price_date": quote["date"] if quote else None,
+        "price_source": quote["source"] if quote else None,
         "triggered_now": triggered,
     }
 

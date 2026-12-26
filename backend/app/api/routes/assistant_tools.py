@@ -16,6 +16,7 @@ from app.core.rate_limit import limiter
 from app.services.assistant import records, SCOPED, identify, localized
 from app.services import mitra_runtime as runtime
 from app.services import mitra_personal as personal
+from app.services import mitra_briefing as proactive
 from app.api.routes.support import TicketCreate, create_ticket
 
 router = APIRouter()
@@ -269,6 +270,13 @@ async def route_question(body, user, db, lang):
         )
     if body.image_base64:
         return None
+    briefing_kind = proactive.intent(body.message)
+    if briefing_kind:
+        try:
+            return await proactive.briefing(body, user, db, briefing_kind, lang)
+        except Exception:
+            return {"intent": "farm_briefing", "state": "unavailable",
+                    "reply": localized("Farm briefing is temporarily unavailable. Try again later.|ಕೃಷಿ ಸಾರಾಂಶ ಈಗ ಲಭ್ಯವಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.|खेती का सारांश अभी उपलब्ध नहीं है। बाद में कोशिश करें।", lang)}
     personal_intent = personal.intent(body.message, body.history or [])
     if personal_intent:
         if not user or getattr(user, "is_guest", False):

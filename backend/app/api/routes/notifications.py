@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.api.dependencies import RequireRole, get_current_user
 from app.api.routes.weather import get_weather_for_user_internal
@@ -21,6 +21,7 @@ from app.core.config import settings
 from app.core.database import get_mongo_db
 from app.models.mongo_models import UserRole
 from app.models.user import UserResponse
+from app.services.mitra_briefing import farmer, weather_snapshot, publish_weather_notices
 from app.services.notification_service import (
     DEFAULT_PREFERENCES,
     DEFAULT_TIMEZONE,
@@ -53,6 +54,7 @@ class UnifiedNotificationResponse(BaseModel):
 
 
 class NotificationPreferencesPayload(BaseModel):
+    mitra_proactive: Optional[StrictBool] = None
     in_app: Optional[bool] = None
     push: Optional[bool] = None
     email: Optional[bool] = None
@@ -158,46 +160,7 @@ async def _sync_live_weather_and_tasks_into_db(db, current_user: UserResponse):
     # 4. Real weather alerts only (when live weather service returns real measurements)
     try:
         weather = await get_weather_for_user_internal(current_user, db)
-        if weather:
-            if (weather.rain_probability or 0) > 60 or "Rain" in str(weather.weather_condition or ""):
-                await send_notification(
-                    db,
-                    uid,
-                    category="weather",
-                    title_key="weather.rain.title",
-                    body_key="weather.rain.body",
-                    params={"prob": int(weather.rain_probability or 0)},
-                    priority="high",
-                    action_url="/dashboard",
-                    dedup_key=f"wx_rain:{day_key}",
-                    legacy_type="ALERT_WEATHER",
-                )
-            elif (weather.rain_probability or 0) < 30 and (weather.temperature or 0) > 32:
-                await send_notification(
-                    db,
-                    uid,
-                    category="weather",
-                    title_key="weather.heat.title",
-                    body_key="weather.heat.body",
-                    params={"temp": round(float(weather.temperature), 1)},
-                    priority="normal",
-                    action_url="/crops?tab=plots",
-                    dedup_key=f"wx_heat:{day_key}",
-                    legacy_type="ALERT_IRRIGATION",
-                )
-            if (weather.humidity or 0) > 80:
-                await send_notification(
-                    db,
-                    uid,
-                    category="weather",
-                    title_key="weather.disease_risk.title",
-                    body_key="weather.disease_risk.body",
-                    params={"humidity": int(weather.humidity or 0)},
-                    priority="high",
-                    action_url="/scan",
-                    dedup_key=f"wx_fungal:{day_key}",
-                    legacy_type="ALERT_DISEASE",
-                )
+        await publish_weather_notices(db, uid, weather_snapshot(weather, now_dt), now_dt, send_notification)
     except Exception:
         pass
 
@@ -379,13 +342,19 @@ async def update_notification_preferences(
     uid = str(current_user.id)
     current = await get_effective_preferences(db, uid)
     updates = {k: v for k, v in payload.model_dump(exclude_none=True).items() if k in DEFAULT_PREFERENCES}
+    if "mitra_proactive" in updates and not farmer(current_user):
+        raise HTTPException(403, "A farmer account is required for Mitra proactive reminders.")
     merged = {**current, **updates}
     merged["user_id"] = uid
     merged["timezone"] = merged.get("timezone") or DEFAULT_TIMEZONE
     merged["updated_at"] = datetime.now(timezone.utc)
+    # Partial updates do not overwrite another tab's independent preference changes.
+    changed = {**updates, "updated_at": merged["updated_at"]}
+    if updates.get("mitra_proactive") is True and not current.get("mitra_proactive"):
+        changed["mitra_next_due_at"] = merged["updated_at"]
     await db["notification_preferences"].update_one(
         {"user_id": uid},
-        {"$set": merged},
+        {"$set": changed, "$setOnInsert": {"user_id": uid}},
         upsert=True,
     )
     # Keep legacy users.notifications flags synchronized
@@ -398,7 +367,8 @@ async def update_notification_preferences(
         "in_app_inventory": True,
         "ai_reports": bool(merged.get("crop_reminders", True)),
     }
-    await db["users"].update_one({"id": uid}, {"$set": {"notifications": legacy_sync}})
+    if set(updates) - {"mitra_proactive"}:
+        await db["users"].update_one({"id": uid}, {"$set": {"notifications": legacy_sync}})
     clean_out = {k: merged[k] for k in DEFAULT_PREFERENCES if k in merged}
     return {"preferences": clean_out, "message": "Notification preferences saved"}
 
