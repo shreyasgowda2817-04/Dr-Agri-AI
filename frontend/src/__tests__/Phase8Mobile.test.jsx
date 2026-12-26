@@ -1,16 +1,44 @@
 import { it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
-import useLauncherPosition, { launcherOffset } from '../hooks/useLauncherPosition';
+import useLauncherPosition from '../hooks/useLauncherPosition';
 import ListenButton from '../components/ui/ListenButton';
 import { speakText, stopSpeaking } from '../utils/languageUtils';
 vi.mock('../utils/languageUtils', () => ({speakText:vi.fn(), stopSpeaking:vi.fn()}));
 
-it('moves away from right controls and lifts above a full-width action', () => {
-  const control = {top:650,bottom:695,left:265,right:350};
-  expect(launcherOffset(348,704,56,360,[control])[0]).toBe(-280);
-  expect(launcherOffset(348,704,56,360,[{...control,left:10}])[1]).toBe(-60);
+it('keeps Mitra anchored above mobile navigation while controls scroll past', async () => {
+  function Harness() {
+    const ref = useRef(null);
+    useLauncherPosition(ref, true);
+    return (
+      <>
+        <main><button>Open report</button></main>
+        <nav aria-label="Mobile Bottom Navigation" />
+        <div><button ref={ref}>Mitra</button></div>
+      </>
+    );
+  }
+  const view = render(<Harness />);
+  try {
+    const bar = screen.getByRole('navigation');
+    bar.getBoundingClientRect = () => ({
+      width: 390, height: 72, top: window.innerHeight - 72, bottom: window.innerHeight,
+    });
+    const button = screen.getByText('Mitra');
+    const measure = vi.spyOn(screen.getByText('Open report'), 'getBoundingClientRect');
+    fireEvent.resize(window);
+    await waitFor(() => {
+      expect(button.parentElement.style.getPropertyValue('--mitra-bar-height')).toBe('72px');
+    });
+    fireEvent.scroll(window);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(measure).not.toHaveBeenCalled();
+    expect(button.style.translate || '').toBe('');
+  } finally {
+    view.unmount();
+  }
 });
+
 it('reads only when requested and stops on a language change', () => {
   const view = render(<ListenButton language="kn" text="ಸಲಹೆ"/>);
   expect(speakText).not.toHaveBeenCalled();
