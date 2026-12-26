@@ -1,5 +1,7 @@
 import MitraMemory from './MitraMemory';
 import CloudConsent from './CloudConsent';
+import MitraAnswerStatus from './MitraAnswerStatus';
+import { cloudConsentForMessage } from './mitraCloud';
 import { followUpHistory, voiceSummary } from './mitraRecords';
 import useLauncherPosition from '../../hooks/useLauncherPosition';
 import Mitra, { MitraStart } from './Mitra';
@@ -134,6 +136,7 @@ function ChatMessage({
   speak,
   speaking,
   busy,
+  openPrivacy,
 }) {
   const [rated, rate] = useState(null),
     [status, set] = useState('');
@@ -170,11 +173,7 @@ function ChatMessage({
         ) : (
           <>
             <ExpandableResponse content={msg.text} lang={lang} />
-            {msg.warning && (
-              <p role="status" className="text-sm mt-2 text-amber-700 dark:text-amber-300">
-                {msg.warning}
-              </p>
-            )}
+            <MitraAnswerStatus msg={msg} language={msg.language} openPrivacy={member ? openPrivacy : undefined} />
             <Cards
               {...{ msg, lang, close, member, transcript, active }}
               allow={() => send(msg.query, true, true)}
@@ -641,7 +640,7 @@ function Widget({ owner, hidden, preferred }) {
           answer_mode: mode,
           use_farm_context: context || once,
           use_memory: member && useMemory,
-          allow_cloud: member && cloud && !context && !once && !useMemory,
+          allow_cloud: cloudConsentForMessage({ member, consent: cloud, once }),
           thread,
           stream: typeof ReadableStream !== 'undefined',
         });
@@ -945,10 +944,7 @@ function Widget({ owner, hidden, preferred }) {
                   <MitraMemory
                     language={base}
                     enabledForChat={useMemory}
-                    onUse={(value) => {
-                      setUseMemory(value);
-                      if (value) allowCloud(false);
-                    }}
+                    onUse={setUseMemory}
                     onClear={() =>
                       save((old) =>
                         old.map((t) => ({
@@ -966,7 +962,7 @@ function Widget({ owner, hidden, preferred }) {
                     }}
                   />
                 )}
-                {member && <CloudConsent language={base} checked={cloud} onChange={allowCloud} disabled={context || useMemory} />}
+                {member && <CloudConsent language={base} checked={cloud} onChange={allowCloud} />}
                 <button className={pill} onClick={() => panel('')}>
                   Done
                 </button>
@@ -1006,6 +1002,7 @@ function Widget({ owner, hidden, preferred }) {
                   <ChatMessage
                     key={msg.id}
                     {...{ msg, member, send, speak, busy, close }}
+                    openPrivacy={() => panel('privacy')}
                     speaking={speaking === msg.id}
                     active={!busy && i === messages.length - 1}
                     transcript={messages

@@ -1,5 +1,7 @@
 import MitraMemory from '../components/chat/MitraMemory';
 import CloudConsent from '../components/chat/CloudConsent';
+import MitraAnswerStatus from '../components/chat/MitraAnswerStatus';
+import { cloudConsentForMessage } from '../components/chat/mitraCloud';
 import { followUpHistory, voiceSummary } from '../components/chat/mitraRecords';
 import Mitra, { MitraStart } from '../components/chat/Mitra';
 import ChatOptions from '../components/chat/ChatOptions';
@@ -360,7 +362,7 @@ const Agronomy = ({ embedded = false, owner }) => {
         answer_mode: answerMode,
         use_farm_context: useFarmContext || once,
         use_memory: owner !== "guest" && useMemory,
-        allow_cloud: owner !== "guest" && cloud && !useFarmContext && !once && !imageToSubmit && !useMemory,
+        allow_cloud: cloudConsentForMessage({ member: owner !== "guest", consent: cloud, once, photo: Boolean(imageToSubmit) }),
         ...(imageToSubmit ? { image_base64: imageToSubmit } : {}),
       });
 
@@ -581,12 +583,12 @@ const Agronomy = ({ embedded = false, owner }) => {
                 {label("Use farm records locally|ದಾಖಲೆಗಳನ್ನು ಸ್ಥಳೀಯವಾಗಿ ಬಳಸಿ|रिकॉर्ड स्थानीय रूप से उपयोग करें")}
               </label>
               {owner !== "guest" && <MitraMemory language={language} enabledForChat={useMemory}
-                onUse={value => { setUseMemory(value); if (value) allowCloud(false); }}
+                onUse={setUseMemory}
                 onClear={() => setSessions(old => old.map(s => ({...s, messages: s.messages.map(m => m.params?.personal ? {...m, params: undefined} : m)})))}
                 draftDisabled={loading || isListening || Boolean(attachedImage || input.trim())}
                 onDraft={query => { close(); setInput(query); }}
               />}
-              {owner !== "guest" && <CloudConsent language={language} checked={cloud} onChange={allowCloud} disabled={useFarmContext || useMemory} />}
+              {owner !== "guest" && <CloudConsent language={language} checked={cloud} onChange={allowCloud} />}
               <Link to={routes.expert[0]} onClick={close} className="gap-3 text-emerald-700 dark:text-emerald-300"><PhoneCall size={18}/>{label(routes.expert[1])}</Link>
               <details>
                 <summary className="py-3 cursor-pointer font-semibold">{label('Voice commands|ಧ್ವನಿ ಆಜ್ಞೆಗಳು|आवाज़ से निर्देश')}</summary>
@@ -702,7 +704,7 @@ const Agronomy = ({ embedded = false, owner }) => {
                       ) : (
                         <>
                           <MarkdownMessage content={msg.text} />
-                          {msg.warning && <p role="status" className="text-sm mt-2 text-amber-700 dark:text-amber-300">{msg.warning}</p>}
+                          <MitraAnswerStatus msg={msg} language={language} />
                           {msg.intent && msg.intent !== 'agronomy' && <Cards msg={msg} lang={translate(language)} member={owner !== 'guest'} active={!loading && msg === messages.at(-1) && Boolean(msg.query) && !attachedImage && !input.trim()}
                             allow={() => handleSend(msg.query, true)} />}
                         </>

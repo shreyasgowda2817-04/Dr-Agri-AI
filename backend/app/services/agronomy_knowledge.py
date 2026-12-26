@@ -717,9 +717,11 @@ def build_agronomy_expert_response(
         "ಸಿಂಪಡಿಸಬಹುದೇ", "ಸಿಂಪಡಣೆ", "ಹವಾಮಾನ", "छिड़काव", "मौसम", "बारिश"
     ])
 
-    # Effective intent & crop
-    effective_fertilizer = is_current_fertilizer_query or is_ongoing_fertilizer_dialogue
-    effective_disease = is_current_disease_query or is_ongoing_disease_dialogue
+    # Do not mistake unrelated new questions for earlier crop discussions.
+    continues_crop = bool(current_crop or current_stage or is_tell_more_query
+                          or uses_ambiguous_pronoun or is_tomorrow_query)
+    effective_fertilizer = is_current_fertilizer_query or (continues_crop and is_ongoing_fertilizer_dialogue)
+    effective_disease = is_current_disease_query or (continues_crop and is_ongoing_disease_dialogue)
     effective_crop = current_crop or history_crop
     effective_stage = current_stage or history_stage
 
@@ -733,7 +735,7 @@ def build_agronomy_expert_response(
         return format_tomorrow_suitability(crop_data["name"], lang_code, weather_info)
 
     # 2c. "Why is [crop] best?"
-    if is_why_best_query and effective_crop:
+    if is_why_best_query and effective_crop and (current_crop or uses_ambiguous_pronoun):
         crop_data = CROP_DATABASE[effective_crop]
         return format_crop_suitability_reasons(crop_data["name"], lang_code, weather_info)
 
@@ -779,9 +781,11 @@ def build_agronomy_expert_response(
             if d_key in q_low or any(w in q_low for w in d_name_words) or d_key in last_user_text:
                 return format_disease_response(crop_data["name"], d_info, lang_code, weather_info)
         
-        # If symptoms described without matching key
-        first_disease = list(crop_data.get("common_diseases", {}).values())[0]
-        return format_disease_response(crop_data["name"], first_disease, lang_code, weather_info)
+        # Symptoms alone are not a confirmed diagnosis; do not pick an arbitrary disease.
+        return {
+            "kn": "ಈ ಲಕ್ಷಣದಿಂದ ಮಾತ್ರ ರೋಗವನ್ನು ಖಚಿತಪಡಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ. ಯಾವ ಎಲೆಗಳಲ್ಲಿ ಸಮಸ್ಯೆ ಇದೆ? ಕಲೆ, ಸುರುಳಿ ಅಥವಾ ಹಳದಿ ಬಣ್ಣ ಇದೆಯೇ? ಬೆಳೆ ಸ್ಕ್ಯಾನ್ ಮಾಡಿ ಅಥವಾ ತಜ್ಞರನ್ನು ಕೇಳಿ.",
+            "hi": "केवल इस लक्षण से रोग की पुष्टि नहीं हो सकती। कौन-सी पत्तियाँ प्रभावित हैं? धब्बे, मुड़ना या पीलापन है? फसल स्कैन करें या विशेषज्ञ से पूछें।",
+        }.get(lang_code, "These symptoms alone are not enough to identify a disease. Which leaves are affected, and do you see spots, curling or yellowing? Use Crop Scan or consult an expert for confirmation.")
 
     # 8. Scenario: Crop is known and fertilizer is inquired with no stage specified
     if effective_crop and effective_fertilizer:
@@ -804,8 +808,16 @@ def build_agronomy_expert_response(
         ):
             return get_localized_general_topic(topic_key, lang_code)
 
-    # 11. Conversational Default Fallback
-    return format_conversational_intro(lang_code)
+    # 11. Genuine greetings only; clarify unrecognized input instead of looping.
+    q_clean = q_low.strip(" ?!.।")
+    if q_clean in {"hi", "hello", "hey", "namaste", "namaskara", "ನಮಸ್ಕಾರ", "ನಮಸ್ತೆ", "नमस्ते", "नमस्कार"}:
+        return format_conversational_intro(lang_code)
+    return {
+        "kn": "ನಿಮ್ಮ ಪ್ರಶ್ನೆ ನನಗೆ ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ. ಬೆಳೆ, ರೋಗ, ಗೊಬ್ಬರ, ನೀರಾವರಿ ಅಥವಾ ಅಪ್ಲಿಕೇಶನ್ ಬಳಕೆಯ ಬಗ್ಗೆ ಏನು ತಿಳಿಯಬೇಕು?",
+        "hi": "आपका सवाल स्पष्ट नहीं हुआ। फसल, रोग, खाद, सिंचाई या ऐप के उपयोग में किस तरह की मदद चाहिए?",
+        "te": "మీ ప్రశ్న స్పష్టంగా లేదు. పంట, వ్యాధి, ఎరువులు, నీటిపారుదల లేదా యాప్ గురించి ఏమి తెలుసుకోవాలనుకుంటున్నారు?",
+        "ta": "உங்கள் கேள்வி தெளிவாக இல்லை. பயிர், நோய், உரம், பாசனம் அல்லது செயலி பற்றி என்ன அறிய விரும்புகிறீர்கள்?",
+    }.get(lang_code, "I’m not sure what you mean yet. Do you need help with a crop, disease, fertilizer, irrigation, or using the app? Please clarify.")
 
 
 # ─── FORMATTERS & MULTILINGUAL LOCALIZERS ─────────────────────────

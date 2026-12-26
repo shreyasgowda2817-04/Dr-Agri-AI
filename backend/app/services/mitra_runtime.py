@@ -54,18 +54,21 @@ def limits():
 
 async def config(db):
     maximum = limits()
+    if not maximum["enabled"]:
+        return {**maximum, "disabled_reason": "server_disabled"}
     if db is None:
-        return {**maximum, "enabled": False}
+        return {**maximum, "enabled": False, "disabled_reason": "budget_unavailable"}
     try:
-        saved = await asyncio.wait_for(db["mitra_config"].find_one({"_id": "limits"}), 2)
+        saved = await asyncio.wait_for(db["mitra_config"].find_one({"_id": "limits"}), 2) or {}
+        enabled = saved.get("enabled", True) is True
+        return {
+            "enabled": enabled,
+            "disabled_reason": None if enabled else "admin_disabled",
+            **{key: min(maximum[key], max(1, int(saved.get(key, maximum[key]))))
+               for key in ("user_rpm", "global_rpm", "global_rpd")},
+        }
     except Exception:
-        return {**maximum, "enabled": False}
-    saved = saved or {}
-    return {
-        "enabled": maximum["enabled"] and saved.get("enabled", True) is True,
-        **{key: min(maximum[key], max(1, int(saved.get(key, maximum[key]))))
-           for key in ("user_rpm", "global_rpm", "global_rpd")},
-    }
+        return {**maximum, "enabled": False, "disabled_reason": "budget_unavailable"}
 
 
 def windows(now=None):
@@ -85,10 +88,12 @@ def bucket_keys(uid, now=None):
     )
 
 
-async def reserve(db, uid, cfg, now=None):
-    """Atomic, cross-worker reservations. Partial reservation is intentionally conservative."""
-    if not cfg["enabled"] or not uid:
-        return False
+async def reserve_reason(db, uid, cfg, now=None):
+    """Return a safe reason on denial; None means quota was atomically reserved."""
+    if not cfg["enabled"]:
+        return cfg.get("disabled_reason") or "server_disabled"
+    if not uid:
+        return "sign_in_required"
     try:
         for key, expiry, field in bucket_keys(uid, now):
             try:
@@ -98,11 +103,15 @@ async def reserve(db, uid, cfg, now=None):
                     upsert=True,
                 ), 2)
             except DuplicateKeyError:
-                return False
-        return True
+                return field + "_limit"
+        return None
     except Exception:
-        # No database = no cloud usage. A local response remains possible.
-        return False
+        return "budget_unavailable"
+
+
+async def reserve(db, uid, cfg, now=None):
+    """Atomic, cross-worker reservation. Partial reservation is conservative."""
+    return await reserve_reason(db, uid, cfg, now) is None
 
 
 async def snapshot(db):
@@ -199,21 +208,45 @@ class Runtime:
         task.add_done_callback(done)
         return await asyncio.shield(task)
 
+    async def cooldown_reason(self, db):
+        if time.monotonic() < self.blocked_until:
+            return "circuit_open"
+        try:
+            circuit = await asyncio.wait_for(db["mitra_config"].find_one({"_id": "circuit"}), 2)
+            if circuit and circuit.get("until", 0) > time.time():
+                return "provider_cooldown"
+        except Exception:
+            return "budget_unavailable"
+        return None
+
+    async def status_reason(self, db, uid, cfg):
+        """Read-only snapshot, not a provider health probe or a quota reservation."""
+        reason = await self.cooldown_reason(db)
+        if reason:
+            return reason
+        try:
+            for key, _, field in bucket_keys(uid):
+                row = await asyncio.wait_for(db["mitra_budget"].find_one({"_id": key}), 2)
+                if (row or {}).get("count", 0) >= cfg[field]:
+                    return field + "_limit"
+        except Exception:
+            return "budget_unavailable"
+        if self.active >= self.concurrent + self.queue:
+            return "queue_full"
+        return None
+
     async def generate(self, db, uid, cfg, key, provider, classify, usage):
         async def work():
-            if time.monotonic() < self.blocked_until:
-                raise Busy("circuit_open")
-            try:
-                circuit = await asyncio.wait_for(db["mitra_config"].find_one({"_id": "circuit"}), 2)
-                if circuit and circuit.get("until", 0) > time.time():
-                    raise Busy("provider_cooldown")
-            except Busy:
-                raise
-            except Exception as exc:
-                raise Busy("budget_unavailable") from exc
+            # Recheck runtime state on actual admission, not only during a status check.
+            if not cfg["enabled"]:
+                raise Busy(cfg.get("disabled_reason") or "server_disabled")
+            reason = await self.cooldown_reason(db)
+            if reason:
+                raise Busy(reason)
             for attempt in range(2):
-                if not await reserve(db, uid, cfg):
-                    raise Busy("quota")
+                reason = await reserve_reason(db, uid, cfg)
+                if reason:
+                    raise Busy(reason)
                 usage["requests"] = usage.get("requests", 0) + 1
                 try:
                     result = await asyncio.to_thread(provider)
@@ -233,7 +266,9 @@ class Runtime:
                                 {"_id": "circuit"}, {"$max": {"until": time.time() + seconds}}, upsert=True), 2)
                         except Exception:
                             pass
-                        raise Busy("provider_cooldown") from exc
+                        raise Busy("provider_quota" if code == 429 else "provider_cooldown") from exc
+                    if code in (401, 403):
+                        raise Busy("provider_auth") from exc
                     if not retryable or attempt == 1 or (retry_after and retry_after > 3):
                         raise Busy("provider_unavailable") from exc
                     await asyncio.sleep(max(retry_after or 0, 0.25 * 2**attempt) + random.uniform(0, .2))
