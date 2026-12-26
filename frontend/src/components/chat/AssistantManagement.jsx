@@ -1,3 +1,4 @@
+import MitraOperations from './MitraOperations';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../services/api';
@@ -30,6 +31,7 @@ export default function AssistantManagement() {
   }
   return (
     <section className="space-y-5 dark:text-slate-100">
+      <MitraOperations />
       <div className="flex flex-wrap gap-3 items-center">
         <p>
           Last 5,000 events within 30 days. Ratings and ticket totals cover all

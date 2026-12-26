@@ -1,16 +1,17 @@
+import MitraMemory from './MitraMemory';
+import CloudConsent from './CloudConsent';
 import { followUpHistory, voiceSummary } from './mitraRecords';
 import useLauncherPosition from '../../hooks/useLauncherPosition';
 import Mitra, { MitraStart } from './Mitra';
 import ChatOptions from './ChatOptions';
 import { commands, recognizeCommand } from './voiceCommands';
-import { Component, useEffect, useState, useRef } from 'react';
+import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import {
   Camera,
   ImagePlus,
-  MessageCircle,
   Mic,
   Square,
   Send,
@@ -39,6 +40,7 @@ import {
   Settings2,
 } from 'lucide-react';
 import api from '../../services/api';
+import { LogoIcon } from '../common/AppLogo';
 import { compressCropImage } from '../../utils/imageUtils';
 import { speakText, stopSpeaking } from '../../utils/languageUtils';
 import useSpeechRecognition from '../../hooks/useSpeechRecognition';
@@ -86,6 +88,31 @@ function write(key, value) {
   } catch {
     /* Storage may be disabled */
   }
+}
+function readHistory(key, fallback) {
+  try {
+    const localVal = localStorage.getItem(key);
+    if (localVal != null) return JSON.parse(localVal) ?? fallback;
+  } catch {
+    /* Storage may be disabled */
+  }
+  return read(key, fallback);
+}
+function writeHistory(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* Storage may be disabled */
+  }
+  write(key, value);
+}
+
+// Singleton registry ensures at most one active ChatbotWidget instance across routes
+let mountedWidgetIds = [];
+const widgetSubscribers = new Set();
+function notifyWidgetSubscribers() {
+  const primary = mountedWidgetIds[0] || null;
+  widgetSubscribers.forEach((fn) => fn(primary));
 }
 function TypingIndicator() {
   return (
@@ -143,6 +170,11 @@ function ChatMessage({
         ) : (
           <>
             <ExpandableResponse content={msg.text} lang={lang} />
+            {msg.warning && (
+              <p role="status" className="text-sm mt-2 text-amber-700 dark:text-amber-300">
+                {msg.warning}
+              </p>
+            )}
             <Cards
               {...{ msg, lang, close, member, transcript, active }}
               allow={() => send(msg.query, true, true)}
@@ -223,15 +255,21 @@ function ChatMessage({
 function Widget({ owner, hidden, preferred }) {
   const key = 'dr-assistant:' + owner,
     member = owner !== 'guest';
-  const [threads, save] = useState(() => read(key, []));
-  const [thread, select] = useState(() => threads[0]?.id || uid());
+  const [threads, save] = useState(() => readHistory(key, []));
+  const [thread, select] = useState(() => {
+    const savedActive = readHistory(key + ':activeThread', '');
+    if (savedActive && threads.some((x) => x.id === savedActive)) return savedActive;
+    return threads[0]?.id || uid();
+  });
   const messages = threads.find((x) => x.id === thread)?.messages || [];
   const [mitra, setMitra] = useState(false);
   const [open, show] = useState(false),
     [big, expand] = useState(false),
     [menu, panel] = useState('');
-  const [mode, modeSet] = useState(() => read(key + ':mode', 'short'));
-  const [language, choose] = useState(() => read(key + ':language', 'auto'));
+  const [mode, modeSet] = useState(() => readHistory(key + ':mode', 'short'));
+  const [language, choose] = useState(() => readHistory(key + ':language', 'auto'));
+  const [cloud, allowCloud] = useState(false);
+  const [useMemory, setUseMemory] = useState(false);
   const [context, permit] = useState(false),
     [hint, greet] = useState(false);
   const [input, type] = useState(''),
@@ -247,7 +285,9 @@ function Widget({ owner, hidden, preferred }) {
     picker = useRef(null),
     camera = useRef(null),
     launcher = useRef(null),
-    dialog = useRef(null);
+    dialog = useRef(null),
+    composerRef = useRef(null),
+    keyboardTimers = useRef([]);
   const navigate = useNavigate();
   const draftBeforeSpeech = useRef('');
   const base = language === 'auto' ? preferred : language;
@@ -279,7 +319,7 @@ function Widget({ owner, hidden, preferred }) {
     }
   }, []);
   useEffect(() => {
-    write(
+    writeHistory(
       key,
       threads.map((t) => ({
         ...t,
@@ -293,12 +333,16 @@ function Widget({ owner, hidden, preferred }) {
     );
   }, [threads, key]);
   useEffect(() => {
-    write(key + ':language', language);
-    write(key + ':mode', mode);
+    writeHistory(key + ':activeThread', thread);
+  }, [thread, key]);
+  useEffect(() => {
+    writeHistory(key + ':language', language);
+    writeHistory(key + ':mode', mode);
   }, [language, mode, key]);
   useEffect(
     () => () => {
       stopSpeaking();
+      keyboardTimers.current.forEach(clearTimeout);
     },
     [],
   );
@@ -306,30 +350,100 @@ function Widget({ owner, hidden, preferred }) {
     if (!photo) return;
     return () => URL.revokeObjectURL(photo.url);
   }, [photo]);
+  const syncViewport = useCallback(() => {
+    const el = dialog.current;
+    if (!el) return;
+    const vv = window.visualViewport;
+    const vh = Math.round(vv?.height || window.innerHeight);
+    const vTop = Math.max(0, Math.round(vv?.offsetTop || 0));
+    el.style.setProperty('--vh', `${vh}px`);
+    el.style.setProperty('--top', `${vTop}px`);
+  }, []);
   useEffect(() => {
     if (open && !hidden) {
       const el = dialog.current;
-      const resize = () => {
-        el.style.setProperty(
-          '--vh',
-          (window.visualViewport?.height || window.innerHeight) + 'px',
-        );
-        el.style.setProperty(
-          '--top',
-          (window.visualViewport?.offsetTop || 0) + 'px',
-        );
+      let prevBodyOverflow;
+      let prevHtmlOverflow;
+      let prevBodyPosition;
+      let prevBodyTop;
+      let prevBodyLeft;
+      let prevBodyRight;
+      let prevBodyWidth;
+      let prevBodyOverscroll;
+      let prevHtmlOverscroll;
+      let savedScrollY = 0;
+      let locked = false;
+
+      const lockScroll = () => {
+        if (locked) return;
+        savedScrollY =
+          window.scrollY ||
+          document.documentElement?.scrollTop ||
+          document.body?.scrollTop ||
+          0;
+        prevBodyOverflow = document.body.style.overflow;
+        prevHtmlOverflow = document.documentElement.style.overflow;
+        prevBodyPosition = document.body.style.position;
+        prevBodyTop = document.body.style.top;
+        prevBodyLeft = document.body.style.left;
+        prevBodyRight = document.body.style.right;
+        prevBodyWidth = document.body.style.width;
+        prevBodyOverscroll = document.body.style.overscrollBehaviorY;
+        prevHtmlOverscroll = document.documentElement.style.overscrollBehaviorY;
+
+        document.documentElement.style.overflow = 'hidden';
+        document.documentElement.style.overscrollBehaviorY = 'none';
+        document.body.style.overflow = 'hidden';
+        document.body.style.overscrollBehaviorY = 'none';
+        document.body.style.position = 'fixed';
+        document.body.style.top = `-${savedScrollY}px`;
+        document.body.style.left = '0';
+        document.body.style.right = '0';
+        document.body.style.width = '100%';
+        locked = true;
       };
-      resize();
-      el.focus();
-      window.visualViewport?.addEventListener('resize', resize);
-      const old = document.body.style.overflow;
-      if (innerWidth < 640) document.body.style.overflow = 'hidden';
+
+      const unlockScroll = () => {
+        if (!locked) return;
+        document.documentElement.style.overflow = prevHtmlOverflow ?? '';
+        document.documentElement.style.overscrollBehaviorY = prevHtmlOverscroll ?? '';
+        document.body.style.overflow = prevBodyOverflow ?? '';
+        document.body.style.overscrollBehaviorY = prevBodyOverscroll ?? '';
+        document.body.style.position = prevBodyPosition ?? '';
+        document.body.style.top = prevBodyTop ?? '';
+        document.body.style.left = prevBodyLeft ?? '';
+        document.body.style.right = prevBodyRight ?? '';
+        document.body.style.width = prevBodyWidth ?? '';
+        locked = false;
+        if (savedScrollY && typeof window.scrollTo === 'function') {
+          try {
+            window.scrollTo(0, savedScrollY);
+          } catch {
+            // jsdom compatibility
+          }
+        }
+      };
+
+      const applyViewportAndLock = () => {
+        syncViewport();
+        if (window.innerWidth < 768) lockScroll();
+        else unlockScroll();
+      };
+
+      applyViewportAndLock();
+      el?.focus();
+      window.visualViewport?.addEventListener('resize', applyViewportAndLock);
+      window.visualViewport?.addEventListener('scroll', applyViewportAndLock);
+      window.addEventListener('resize', applyViewportAndLock);
+
       return () => {
-        document.body.style.overflow = old;
-        window.visualViewport?.removeEventListener('resize', resize);
+        unlockScroll();
+        window.visualViewport?.removeEventListener('resize', applyViewportAndLock);
+        window.visualViewport?.removeEventListener('scroll', applyViewportAndLock);
+        window.removeEventListener('resize', applyViewportAndLock);
       };
     }
-  }, [open, hidden]);
+  }, [open, hidden, syncViewport]);
   function bottom() {
     if (area.current) area.current.scrollTop = area.current.scrollHeight;
     down(false);
@@ -364,6 +478,7 @@ function Widget({ owner, hidden, preferred }) {
     });
   }
   function switchTo(id) {
+    setUseMemory(false);
     select(id);
     panel('');
     type('');
@@ -434,6 +549,19 @@ function Widget({ owner, hidden, preferred }) {
     fixed = false,
   ) {
     const query = raw.trim();
+    // Exact route commands remain useful without the backend. The route itself enforces auth.
+    const direct = recognizeCommand(query);
+    if (!scan && !redo && !lock.current && !isListening && direct && routes[direct] && navigator.onLine === false) {
+      navigate(routes[direct][0]);
+      show(false);
+      return {
+        reviewInChat: false,
+        text: translate(base)(
+          'Opening page. Records may need internet.|ಪುಟ ತೆರೆಯುತ್ತಿದೆ. ದಾಖಲೆಗಳಿಗೆ ಇಂಟರ್ನೆಟ್ ಬೇಕಾಗಬಹುದು.|पेज खोल रहे हैं। रिकॉर्ड के लिए इंटरनेट चाहिए।',
+        ),
+        language: base,
+      };
+    }
     if (lock.current || (!query && !scan) || isListening || raw.length > 2400)
       return;
     if (
@@ -512,6 +640,8 @@ function Widget({ owner, hidden, preferred }) {
           history: followUpHistory(prev, query, history),
           answer_mode: mode,
           use_farm_context: context || once,
+          use_memory: member && useMemory,
+          allow_cloud: member && cloud && !context && !once && !useMemory,
           thread,
           stream: typeof ReadableStream !== 'undefined',
         });
@@ -531,7 +661,7 @@ function Widget({ owner, hidden, preferred }) {
           language: languageCode,
         },
       ]);
-      return { reviewInChat: result.needs_permission || result.params?.entry_review, text: voiceSummary(result, t), language: languageCode };
+      return { reviewInChat: result.needs_permission || result.params?.entry_review || Boolean(result.params?.plan), text: voiceSummary(result, t), language: languageCode };
     } catch (e) {
       if (scan) {
         update(prev);
@@ -550,7 +680,7 @@ function Widget({ owner, hidden, preferred }) {
             language: languageCode,
             text:
               e.response?.status === 429
-                ? 'Too many requests. Wait a minute and try again.'
+                ? t('Too many requests. Wait and try again.|ಸ್ವಲ್ಪ ಸಮಯದ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.|थोड़ी देर बाद फिर कोशिश करें।')
                 : t(
                     'I couldn’t connect. Check your connection and try again.|ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.|कनेक्शन जाँचें और फिर कोशिश करें।',
                   ),
@@ -563,21 +693,34 @@ function Widget({ owner, hidden, preferred }) {
       stream('');
     }
   }
-  useEffect(() => { if (hidden) setMitra(false); }, [hidden]);
+  useEffect(() => {
+    if (composerRef.current) {
+      composerRef.current.style.height = 'auto';
+      composerRef.current.style.height = `${Math.min(112, composerRef.current.scrollHeight)}px`;
+    }
+  }, [input]);
+  useEffect(() => {
+    if (hidden) {
+      setMitra(false);
+      show(false);
+    }
+  }, [hidden]);
   useLauncherPosition(launcher, !hidden && !open);
   if (hidden) return null;
   return (
     <div
       className={
-        'fixed bottom-20 mb-[calc(1rem+env(safe-area-inset-bottom))] md:mb-0 md:bottom-6 right-3 sm:right-6 ' +
-        (open ? 'z-[200]' : 'z-30')
+        open
+          ? 'fixed inset-0 z-[200] pointer-events-none md:inset-auto md:bottom-6 md:right-6'
+          : 'fixed bottom-20 mb-[calc(1rem+env(safe-area-inset-bottom,0px))] md:mb-0 md:bottom-6 right-3 sm:right-6 z-[45]'
       }
     >
       {!open ? (
         <>
           {hint && (
-            <div className="absolute right-0 bottom-16 shadow-lg bg-white dark:bg-slate-900 dark:text-white rounded-2xl hidden md:flex items-center pl-4 w-max max-w-[80vw]">
+            <div className="absolute right-0 bottom-14 shadow-lg bg-white dark:bg-slate-900 dark:text-white rounded-2xl border border-emerald-900/10 dark:border-emerald-700/40 hidden md:flex items-center pl-4 w-max max-w-[80vw]">
               <button
+                type="button"
                 onClick={() => {
                   dismiss();
                   show(true);
@@ -586,6 +729,7 @@ function Widget({ owner, hidden, preferred }) {
                 {lang('Need help?|ಸಹಾಯ ಬೇಕೇ?|सहायता चाहिए?')}
               </button>
               <button
+                type="button"
                 className={icon}
                 aria-label="Dismiss greeting"
                 onClick={dismiss}
@@ -596,25 +740,34 @@ function Widget({ owner, hidden, preferred }) {
           )}
           <button
             ref={launcher}
+            type="button"
             aria-label="Open AI Assistant"
-            className="size-14 rounded-full bg-emerald-700 text-white grid place-items-center shadow-lg ring-2 ring-white"
+            data-testid="mitra-launcher"
+            className="w-14 h-14 md:w-auto md:h-12 md:px-3.5 rounded-2xl md:rounded-full bg-gradient-to-br md:bg-gradient-to-r from-[#096B50] to-[#103D32] hover:from-[#075841] hover:to-[#0B2D24] text-white inline-flex flex-col md:flex-row items-center justify-center gap-0.5 md:gap-2 shadow-[0_8px_24px_rgba(9,107,80,0.34)] ring-2 ring-white/95 dark:ring-[#071A14] active:scale-95 transition-transform duration-150 touch-manipulation select-none cursor-pointer"
             onClick={() => {
               dismiss();
               show(true);
             }}
           >
-            <MessageCircle />
+            <LogoIcon size={24} variant="svg" className="!rounded-lg md:!rounded-full ring-1 ring-white/25" />
+            <span className="inline-flex items-center gap-1 leading-none">
+              <span className="font-bold text-[10px] md:text-sm tracking-tight leading-none">Mitra</span>
+              <span className="px-1 md:px-1.5 py-0.5 rounded-full bg-[#D3F881] text-[#103D32] text-[8px] md:text-[10px] font-extrabold leading-none tracking-wide uppercase">
+                AI
+              </span>
+            </span>
           </button>
         </>
       ) : (
         <section
           role="dialog"
+          aria-modal="true"
           ref={dialog}
           tabIndex={-1}
           aria-label="Dr Agri AI Assistant"
           onKeyDown={(e) => {
             if (e.key === 'Escape') close();
-            if (e.key === 'Tab' && window.innerWidth < 640) {
+            if (e.key === 'Tab' && window.innerWidth < 768) {
               const controls = [
                 ...dialog.current.querySelectorAll(
                   'button:not(:disabled),select,a[href],textarea:not(:disabled),input:not([hidden])',
@@ -636,18 +789,23 @@ function Widget({ owner, hidden, preferred }) {
             }
           }}
           className={
-            'fixed overflow-hidden flex flex-col bg-[#f4f8f6] dark:bg-slate-950 dark:text-slate-100 text-slate-900 inset-x-0 top-[var(--top)] h-[var(--vh)] shadow-2xl outline-none sm:top-auto sm:left-auto sm:right-6 sm:bottom-6 sm:rounded-3xl sm:max-h-[calc(var(--vh)-3rem)] ' +
+            'pointer-events-auto fixed overflow-hidden flex flex-col bg-[#f4f8f6] dark:bg-slate-950 dark:text-slate-100 text-slate-900 inset-x-0 top-[var(--top,0px)] h-[var(--vh,100dvh)] max-h-[var(--vh,100dvh)] overscroll-contain shadow-2xl outline-none md:top-auto md:left-auto md:right-6 md:bottom-6 md:rounded-3xl md:border md:border-emerald-900/15 dark:md:border-emerald-800/40 md:max-h-[calc(100dvh-3rem)] ' +
             (big
-              ? 'sm:w-[min(760px,94vw)] sm:h-[92dvh]'
-              : 'sm:h-[740px] sm:w-[460px]')
+              ? 'md:w-[min(740px,92vw)] md:h-[min(84dvh,780px)]'
+              : 'md:w-[420px] lg:w-[440px] md:h-[min(620px,calc(100dvh-5.5rem))]')
           }
         >
-          <header className="bg-emerald-800 text-white pt-[env(safe-area-inset-top)] shrink-0">
-            <div className="flex items-center py-2 px-2">
-              <Sprout className="mx-2 shrink-0" />
-              <strong className="flex-1 leading-tight">
-                Dr Agri AI Assistant
-              </strong>
+          <header className="bg-[#096B50] dark:bg-[#0D2E23] text-white pt-[env(safe-area-inset-top)] shrink-0 shadow-xs">
+            <div className="flex items-center py-2 px-2 sm:px-3 gap-1">
+              <LogoIcon size={30} variant="svg" className="mx-1 shrink-0 !rounded-xl ring-1 ring-white/25" />
+              <div className="flex-1 min-w-0 leading-tight px-1">
+                <strong className="block text-sm sm:text-base font-bold truncate">
+                  Mitra AI
+                </strong>
+                <span className="block text-[11px] text-emerald-100/85 truncate">
+                  Dr Agri AI Assistant
+                </span>
+              </div>
               {mitra && <Mitra language={base} onSend={send} onCommand={runCommand} onExit={() => setMitra(false)}/>}
               <ChatOptions title={lang('Chat options|ಚಾಟ್ ಆಯ್ಕೆಗಳು|चैट विकल्प')} closeLabel={lang('Close|ಮುಚ್ಚಿ|बंद करें')}>
                 {done => <div className="grid gap-2">
@@ -670,7 +828,7 @@ function Widget({ owner, hidden, preferred }) {
                 <History size={19} /> {lang(commands.historyPanel)}
               </button>
               <button
-                className="hidden sm:flex gap-2 items-center min-w-11 min-h-11"
+                className="hidden md:flex gap-2 items-center min-w-11 min-h-11"
                 aria-label="Resize"
                 onClick={() => { done(); expand(!big); }}
               >
@@ -742,7 +900,7 @@ function Widget({ owner, hidden, preferred }) {
           >
             {menu === 'history' ? (
               <>
-                <h3 className="font-bold mb-4">Recent chats in this tab</h3>
+                <h3 className="font-bold mb-4">Recent chats</h3>
                 {threads.map((t) => (
                   <div className="flex items-center" key={t.id}>
                     <button
@@ -770,7 +928,7 @@ function Widget({ owner, hidden, preferred }) {
             ) : menu === 'privacy' ? (
               <div className="space-y-4 leading-relaxed">
                 <p>
-                  Your chats stay in this tab for this account. Delete them in
+                  Your chats stay saved on this device for this account. Delete them in
                   History. Live cards are not stored.
                 </p>
                 {member && (
@@ -780,10 +938,35 @@ function Widget({ owner, hidden, preferred }) {
                       checked={context}
                       onChange={(e) => permit(e.target.checked)}
                     />{' '}
-                    Use my records for answers and include farm details and
-                    local weather in AI advice for this session.
+                    Use my records for local answers in this session.
                   </label>
                 )}
+                {member && (
+                  <MitraMemory
+                    language={base}
+                    enabledForChat={useMemory}
+                    onUse={(value) => {
+                      setUseMemory(value);
+                      if (value) allowCloud(false);
+                    }}
+                    onClear={() =>
+                      save((old) =>
+                        old.map((t) => ({
+                          ...t,
+                          messages: t.messages.map((m) =>
+                            m.params?.personal ? { ...m, params: undefined } : m
+                          ),
+                        }))
+                      )
+                    }
+                    draftDisabled={busy || isListening || Boolean(photo || input.trim())}
+                    onDraft={(query) => {
+                      panel('');
+                      type(query);
+                    }}
+                  />
+                )}
+                {member && <CloudConsent language={base} checked={cloud} onChange={allowCloud} disabled={context || useMemory} />}
                 <button className={pill} onClick={() => panel('')}>
                   Done
                 </button>
@@ -843,7 +1026,8 @@ function Widget({ owner, hidden, preferred }) {
           </div>
           {scrollDown && (
             <button
-              className="absolute right-6 bottom-24 p-3 rounded-full shadow-lg bg-emerald-700 text-white"
+              type="button"
+              className="absolute right-4 bottom-24 z-10 min-w-11 min-h-11 grid place-items-center rounded-full shadow-lg bg-[#096B50] text-white hover:bg-[#103D32]"
               aria-label="Latest messages"
               onClick={bottom}
             >
@@ -877,15 +1061,15 @@ function Widget({ owner, hidden, preferred }) {
                 </div>
               )}
               {command && <button className={pill} onClick={submitDraft}>{lang(commands[command])} →</button>}
-              <p role="status" className="px-2 text-sm">
-                {warning ||
-                  error ||
-                  (isListening
-                    ? interimTranscript || 'Listening…'
-                    : ready && !command
-                      ? 'Ready to send'
-                      : '')}
-              </p>
+              {(warning || error || isListening || (ready && !command)) && (
+                <p role="status" className="px-2 pb-1 text-sm text-emerald-900 dark:text-emerald-200">
+                  {warning ||
+                    error ||
+                    (isListening
+                      ? interimTranscript || 'Listening…'
+                      : 'Ready to send')}
+                </p>
+              )}
               <div className="flex items-center">
                 {[picker, camera].map((r, i) => (
                   <input
@@ -919,11 +1103,21 @@ function Widget({ owner, hidden, preferred }) {
                   </>
                 )}
                 <textarea
+                  ref={composerRef}
                   rows={1}
+                  enterKeyHint="send"
                   aria-label="Message"
                   maxLength={2400}
                   disabled={busy}
                   value={input}
+                  onFocus={() => {
+                    syncViewport();
+                    keyboardTimers.current.forEach(clearTimeout);
+                    keyboardTimers.current = [
+                      setTimeout(() => { syncViewport(); bottom(); }, 150),
+                      setTimeout(() => { syncViewport(); bottom(); }, 340),
+                    ];
+                  }}
                   onChange={(e) => {
                     type(e.target.value);
                     review(false);
@@ -931,7 +1125,7 @@ function Widget({ owner, hidden, preferred }) {
                   placeholder={lang(
                     'Type or speak…|ಬರೆಯಿರಿ ಅಥವಾ ಮಾತನಾಡಿ|लिखें या बोलें',
                   )}
-                  className="min-w-0 flex-1 resize-none py-3 px-3 rounded-2xl bg-slate-100 dark:bg-slate-800 leading-6 text-[16px]"
+                  className="min-w-0 flex-1 resize-none max-h-28 overflow-y-auto py-2.5 px-3 rounded-2xl bg-slate-100 dark:bg-slate-800 leading-6 text-[16px]"
                   onKeyDown={(e) => {
                     if (
                       e.key === 'Enter' &&
@@ -1003,6 +1197,23 @@ function Entry() {
   const { i18n } = useTranslation();
   const user = useSelector((s) => s.auth.user);
   const { pathname } = useLocation();
+  const [instanceId] = useState(() => Symbol('chatbot-widget'));
+  const [primaryId, setPrimaryId] = useState(() => mountedWidgetIds[0] || instanceId);
+
+  useLayoutEffect(() => {
+    mountedWidgetIds = [...mountedWidgetIds, instanceId];
+    const updatePrimary = (id) => setPrimaryId(id);
+    widgetSubscribers.add(updatePrimary);
+    notifyWidgetSubscribers();
+    return () => {
+      widgetSubscribers.delete(updatePrimary);
+      mountedWidgetIds = mountedWidgetIds.filter((id) => id !== instanceId);
+      notifyWidgetSubscribers();
+    };
+  }, [instanceId]);
+
+  if (primaryId !== instanceId) return null;
+
   const owner = user?.id && !user.is_guest ? user.id : 'guest';
   const hidden =
     /^\/(login|register|forgot-password|reset-password|agronomy|admin|deliveries|seller|onboarding|marketplace\/checkout)(\/|$)/.test(

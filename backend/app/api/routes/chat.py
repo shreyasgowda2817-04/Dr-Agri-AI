@@ -1,9 +1,11 @@
-import asyncio, json, re, time, io
+import asyncio, json, re, time, io, hashlib
+from app.services import mitra_runtime as runtime
 from fastapi import Request, HTTPException
 from fastapi.responses import StreamingResponse
 from PIL import Image
 from app.core.rate_limit import limiter
 from app.api.routes import assistant_tools as tools
+from app.api.routes import mitra_personal as personal_routes
 from app.services.assistant import localized
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -22,6 +24,7 @@ logger = logging.getLogger("dr_agri.chat")
 
 router = APIRouter()
 router.include_router(tools.router)
+router.include_router(personal_routes.router)
 
 
 class ChatMessage(BaseModel):
@@ -33,10 +36,12 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2400)
     thread: Optional[str] = Field(None, pattern="^[a-zA-Z0-9-]{1,64}$")
     stream: bool = False
+    allow_cloud: bool = False
     language: Optional[str] = "en-US"  # en-US, hi-IN, kn-IN
     history: Optional[List[ChatMessage]] = Field(default_factory=list, max_length=16)
     answer_mode: Optional[str] = "short"  # "short" | "detailed"
     use_farm_context: Optional[bool] = False
+    use_memory: bool = False
     image_base64: Optional[str] = Field(None, max_length=6000000)
 
 
@@ -178,6 +183,8 @@ async def submit_chat_feedback(
     db=Depends(get_mongo_db),
 ):
     """Store helpfulness feedback on AI assistant responses."""
+    if feedback.rating not in ("up", "down"):
+        raise HTTPException(422, "Invalid rating.")
     doc = {
         "user_id": str(current_user.id) if current_user else "guest",
         "message_id": feedback.message_id,
@@ -190,7 +197,7 @@ async def submit_chat_feedback(
     try:
         await db["ai_feedback"].insert_one(doc)
     except Exception:
-        pass
+        raise HTTPException(503, "Unable to save feedback right now.")
     return {"success": True, "message": "Thank you for rating Dr Agri AI response."}
 
 
@@ -294,7 +301,9 @@ async def chat_with_agri_bot(
     request = request.model_copy(
         update={
             "history": [
-                h for h in (request.history or []) if not tools.sensitive(h.content)
+                h.model_copy(update={"content": h.content[:1000]})
+                for h in (request.history or [])[-6:]
+                if h.role.lower() in ("user", "human", "model", "assistant", "ai") and not tools.sensitive(h.content)
             ]
         }
     )
@@ -309,16 +318,15 @@ async def chat_with_agri_bot(
         result = await tools.route_question(request, current_user, db, lang)
         if result:
             answer = ChatResponse(
-                **result, source="assistant", answer_mode=request.answer_mode
+                **{k: v for k, v in result.items() if k != "cache_hit"}, source="assistant", answer_mode=request.answer_mode
             )
+            usage["cache_hit"] = bool(result.get("cache_hit"))
         else:
             answer = await agronomy(request, current_user, db, lang, emit, usage)
             answer.reply = safe_advice(answer.reply, lang)
             answer.actions = ["scan", "expert"]
         return answer
     finally:
-        from app.core.config import settings
-
         await tools.event(
             db,
             current_user,
@@ -328,9 +336,13 @@ async def chat_with_agri_bot(
             answer.source if answer else "error",
             time.monotonic() - start,
             tokens=usage.get("tokens", 0),
-            failed=not answer
+            gemini_requests=usage.get("requests", 0),
+            provider_errors=usage.get("provider_errors", 0),
+            cloud_state=usage.get("cloud_state"),
+            cache_hit=usage.get("cache_hit", False),
+            failed=not answer or answer.state == "unavailable"
             or bool(
-                settings.GEMINI_API_KEY and answer.source == "agronomy_knowledge_engine"
+                usage.get("cloud_state") not in (None, "not_requested") and answer.source == "agronomy_knowledge_engine"
             ),
             unanswered=not answer or answer.state == "unavailable",
         )
@@ -358,10 +370,8 @@ async def agronomy(request, current_user, db, lang, emit, usage):
     if current_user and use_farm_context:
 
         try:
-            farms = (
-                await db["farm_plots"]
-                .find({"user_id": str(current_user.id)})
-                .to_list(100)
+            farms = await asyncio.wait_for(
+                db["farm_plots"].find({"user_id": str(current_user.id)}).to_list(10), 3
             )
             if farms:
                 context_str += "Farms Owned:\n"
@@ -371,8 +381,8 @@ async def agronomy(request, current_user, db, lang, emit, usage):
             pass
 
         try:
-            crops = (
-                await db["crops"].find({"user_id": str(current_user.id)}).to_list(100)
+            crops = await asyncio.wait_for(
+                db["crops"].find({"user_id": str(current_user.id)}).to_list(10), 3
             )
             if crops:
                 context_str += "Currently Growing Crops:\n"
@@ -382,7 +392,7 @@ async def agronomy(request, current_user, db, lang, emit, usage):
             pass
 
         try:
-            weather = await get_weather_for_user_internal(current_user, db)
+            weather = await asyncio.wait_for(get_weather_for_user_internal(current_user, db), 4)
             if weather:
                 weather_dict = {
                     "temperature": weather.temperature,
@@ -442,81 +452,47 @@ Do not fabricate records, prices, sources or weather. Use the selected language.
     follow_ups = _build_follow_ups(msg, lang)
     citations = ["Dr Agri AI · Agricultural guidance"]
 
-    # 2. Attempt Gemini via Multi-Model Fallback Service (supports text + optional image attachment)
-    if settings.GEMINI_API_KEY:
+    # Advanced AI accepts only an explicitly consented generic text question.
+    # Farm context, account records, photos and conversation history stay local.
+    usage["cloud_state"] = "not_requested"
+    if request.allow_cloud:
+        usage["cloud_state"] = "privacy_or_unavailable"
+    if (settings.GEMINI_API_KEY and current_user
+        and not getattr(current_user, "is_guest", False)
+        and not request.use_memory
+        and runtime.cloud_question_allowed(msg, request.allow_cloud, bool(photo), use_farm_context)):
         try:
-            from google.genai import types
+            from app.services.gemini_service import gemini_fallback_service, classify_gemini_error, model_health_tracker
 
-            contents = []
-            if request.history:
-                recent_history = request.history[-8:]
-                for h in recent_history:
-                    role = "user" if h.role.lower() in ("user", "human") else "model"
-                    if h.content and h.content.strip():
-                        contents.append(
-                            types.Content(
-                                role=role,
-                                parts=[types.Part.from_text(text=h.content.strip())],
-                            )
-                        )
+            models = settings.get_gemini_model_chain()
+            if not models or not model_health_tracker.is_model_eligible(models[0])[0]:
+                raise runtime.Busy("model_cooldown")
+            cfg = await runtime.config(db)
+            uid = str(current_user.id)
+            sys_prompt = AGRONOMIST_SYSTEM_INSTRUCTION.format(lang=lang) + "\n\n" + mode_instruction
+            key = (uid, hashlib.sha256(json.dumps([msg, lang, answer_mode]).encode()).hexdigest())
 
-            current_prompt = (
-                f"CONTEXT ABOUT THE USER & FARM:\n{context_str}\n\nUSER QUERY:\n{msg}"
-                if context_str
-                else msg
+            def classify(exc):
+                c = classify_gemini_error(exc)
+                return c.status_code, c.is_retryable_same_model, c.retry_after_seconds
+
+            reply_text, model_used = await runtime.runtime.generate(
+                db, uid, cfg, key,
+                lambda: gemini_fallback_service.generate_mitra_once(msg, sys_prompt, usage),
+                classify, usage,
             )
-            user_parts = [types.Part.from_text(text=current_prompt)]
-
-            if photo:
-                user_parts.append(
-                    types.Part.from_bytes(data=photo, mime_type="image/jpeg")
-                )
-
-            contents.append(types.Content(role="user", parts=user_parts))
-
-            from app.services.gemini_service import gemini_fallback_service
-
-            sys_prompt = (
-                AGRONOMIST_SYSTEM_INSTRUCTION.format(lang=lang)
-                + "\n\n"
-                + mode_instruction
-            )
-            buffer = ""
-
-            def on_chunk(chunk):
-                nonlocal buffer
-                if not chunk:
-                    buffer = ""
-                    emit({"delta": ""})
-                buffer += chunk
-                while "\n" in buffer:
-                    line, buffer = buffer.split("\n", 1)
-                    emit({"delta": safe_line(line, lang) + "\n"})
-
-            reply_text, model_used = await asyncio.to_thread(
-                gemini_fallback_service.generate_text,
-                stream_callback=on_chunk if emit else None,
-                usage=usage,
-                prompt=contents,
-                response_mime_type="text/plain",
-                feature_name="chat",
-                system_instruction=sys_prompt,
-            )
-            if reply_text and isinstance(reply_text, str) and reply_text.strip():
+            if isinstance(reply_text, str) and reply_text.strip():
+                usage["cloud_state"] = "success"
                 return ChatResponse(
-                    reply=reply_text.strip(),
-                    source="gemini",
-                    model_used=model_used,
-                    answer_mode=answer_mode,
-                    follow_up_suggestions=follow_ups,
-                    quick_actions=quick_actions,
-                    citations=citations,
+                    reply=reply_text.strip(), source="gemini", model_used=model_used,
+                    answer_mode=answer_mode, follow_up_suggestions=follow_ups,
+                    quick_actions=quick_actions, citations=citations,
                 )
-        except Exception as e:
-            logger.warning(
-                f"[ChatService] Gemini API call unavailable ({type(e).__name__}). "
-                f"Falling back to high-reliability Agronomy Knowledge Engine."
-            )
+        except runtime.Busy as exc:
+            usage["cloud_state"] = str(exc)
+        except Exception as exc:
+            usage["cloud_state"] = "provider_unavailable"
+            logger.warning("[Mitra] cloud unavailable (%s)", type(exc).__name__)
 
     # 3. Resilient Agronomy Knowledge Engine Fallback
     fallback_history = [
@@ -543,12 +519,9 @@ Do not fabricate records, prices, sources or weather. Use the selected language.
         lines = [ln for ln in fallback_reply.splitlines() if ln.strip()]
         fallback_reply = "\n".join(lines[:7])
 
-    fallback_warning = {
-        "kn": "ಸ್ಥಳೀಯ ಕೃಷಿ ಜ್ಞಾನ ವ್ಯವಸ್ಥೆಯಿಂದ ಸಲಹೆ ನೀಡಲಾಗಿದೆ.",
-        "hi": "स्थानीय कृषि ज्ञान प्रणाली से उत्तर दिया गया है।",
-    }.get(
-        lang_short,
-        "AI Cloud connection busy; delivered via verified local agronomic intelligence.",
+    fallback_warning = localized(
+        "Advanced AI was not used or is temporarily unavailable. This is local agricultural guidance; consult an expert for uncertain advice.|ಸುಧಾರಿತ AI ಬಳಸಲಾಗಿಲ್ಲ ಅಥವಾ ಈಗ ಲಭ್ಯವಿಲ್ಲ. ಇದು ಸ್ಥಳೀಯ ಕೃಷಿ ಸಲಹೆ; ಸಂದೇಹವಿದ್ದರೆ ತಜ್ಞರನ್ನು ಕೇಳಿ.|उन्नत AI का उपयोग नहीं हुआ या अभी उपलब्ध नहीं है। यह स्थानीय कृषि मार्गदर्शन है; संदेह होने पर विशेषज्ञ से पूछें।",
+        lang,
     )
 
     return ChatResponse(

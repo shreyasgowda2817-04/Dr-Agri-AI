@@ -110,6 +110,17 @@ async def test_phase7_crop_telemetry_photos_and_plot_isolated_tasks():
 
     # Register same crop on two plots & complete task on plot A -> plot B unchanged
     tasks_store = {}
+    crops_map = {
+        "tom-a": {"id": "tom-a", "user_id": farmer.id, "farm_id": "plot-a", "crop_name": "Tomato"},
+        "tom-b": {"id": "tom-b", "user_id": farmer.id, "farm_id": "plot-b", "crop_name": "Tomato"},
+    }
+
+    async def find_crop(filt):
+        cid = filt.get("id")
+        doc = crops_map.get(cid)
+        if doc and doc.get("user_id") == filt.get("user_id"):
+            return dict(doc)
+        return None
 
     async def insert_task(doc):
         tasks_store[doc["id"]] = dict(doc)
@@ -121,6 +132,7 @@ async def test_phase7_crop_telemetry_photos_and_plot_isolated_tasks():
             return SimpleNamespace(matched_count=1)
         return SimpleNamespace(matched_count=0)
 
+    db["crops"].find_one = AsyncMock(side_effect=find_crop)
     db["crop_tasks"].insert_one = AsyncMock(side_effect=insert_task)
     db["crop_tasks"].update_one = AsyncMock(side_effect=complete_only_matching)
 

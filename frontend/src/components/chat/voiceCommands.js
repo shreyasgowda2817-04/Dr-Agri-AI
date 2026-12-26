@@ -1,5 +1,11 @@
 // Exact phrases only. A transcript never supplies a URL or a server action.
 export const commands = {
+  dashboard: 'Open dashboard|ಡ್ಯಾಶ್‌ಬೋರ್ಡ್ ತೆರೆಯಿರಿ|डैशबोर्ड खोलो',
+  profile: 'Open profile|ಪ್ರೊಫೈಲ್ ತೆರೆಯಿರಿ|प्रोफ़ाइल खोलो|open my profile',
+  calendar: 'Open tasks|ಕ್ಯಾಲೆಂಡರ್ ತೆರೆಯಿರಿ|कैलेंडर खोलो|open calendar',
+  notifications: 'Open notifications|ಸೂಚನೆ ತೆರೆಯಿರಿ|सूचनाएँ खोलो',
+  settings: 'Open settings|ಸೆಟ್ಟಿಂಗ್‌ಗಳು ತೆರೆಯಿರಿ|सेटिंग्स खोलो',
+
   scan: 'Scan my crop|ಬೆಳೆ ಸ್ಕ್ಯಾನ್ ಮಾಡಿ|फसल स्कैन करो|open scan|bele scan madi',
   orders: 'Track my order|ನನ್ನ ಆರ್ಡರ್ ತೋರಿಸಿ|मेरा ऑर्डर दिखाओ|open my orders|nanna order torisi|mera order dikhao',
   shop: 'Open marketplace|ಮಾರುಕಟ್ಟೆ ತೆರೆಯಿರಿ|बाज़ार खोलो|open shop',

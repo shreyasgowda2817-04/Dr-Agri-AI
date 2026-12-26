@@ -105,6 +105,17 @@ async def connect_to_databases():
         await db_instance.db["assistant_events"].create_index("at", expireAfterSeconds=2592000)
         await db_instance.db["assistant_requests"].create_index("at", expireAfterSeconds=604800)
         await db_instance.db["assistant_faq"].create_index("lang")
+        await db_instance.db["mitra_budget"].create_index("expires_at", expireAfterSeconds=0)
+        await db_instance.db["mitra_plans"].create_index("expires_at", expireAfterSeconds=0)
+        await db_instance.db["mitra_plans"].create_index("user_id")
+        await db_instance.db["crop_tasks"].create_index([("user_id", 1), ("crop_id", 1), ("is_completed", 1), ("scheduled_date", 1)])
+        await db_instance.db["assistant_events"].create_index([("source", 1), ("at", -1)])
+        await db_instance.db["crops"].create_index([("user_id", 1), ("planting_date", -1)])
+        await db_instance.db["crop_tasks"].create_index([("user_id", 1), ("is_completed", 1), ("scheduled_date", 1)])
+        await db_instance.db["expenses"].create_index([("user_id", 1), ("date", -1)])
+        await db_instance.db["revenues"].create_index([("user_id", 1), ("date", -1)])
+        await db_instance.db["expenses"].create_index([("user_id", 1), ("idempotency_key", 1)])
+        await db_instance.db["revenues"].create_index([("user_id", 1), ("idempotency_key", 1)])
     except Exception as e:
         print(f"Error creating MongoDB indexes: {e}")
         

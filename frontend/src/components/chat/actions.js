@@ -1,5 +1,6 @@
 import api from '../../services/api';
 export const routes = {
+  dashboard: ["/dashboard", "Dashboard|ಡ್ಯಾಶ್‌ಬೋರ್ಡ್|डैशबोर्ड"],
   appointments: ['/consult?tab=appointments', 'Appointments|ಭೇಟಿಗಳು|अपॉइंटमेंट'],
   scan: ['/scan', 'Scan My Crop|ಬೆಳೆ ಸ್ಕ್ಯಾನ್|फसल स्कैन'],
   shop: ['/marketplace', 'Explore Marketplace|ಮಾರುಕಟ್ಟೆ|बाज़ार'],

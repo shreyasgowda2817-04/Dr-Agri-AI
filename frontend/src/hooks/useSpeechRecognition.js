@@ -76,6 +76,7 @@ const useSpeechRecognition = (language = 'en-IN', { continuous = true } = {}) =>
 
   const startListening = useCallback(() => {
     if (typeof window === 'undefined') return;
+    setError(null);
     const uiLang = normalizeLangCode(languageRef.current);
     const errDict = SPEECH_ERROR_TEXT[uiLang] || SPEECH_ERROR_TEXT.en;
 

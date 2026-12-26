@@ -1,3 +1,4 @@
+import PersonalPlan from './PersonalPlan';
 import { entryAmount } from './mitraRecords';
 import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
@@ -425,6 +426,7 @@ export function Cards({ msg, lang, close, member, transcript, active, allow }) {
           {lang('Use my records for this answer|ನನ್ನ ವಿವರ ಬಳಸಿ|मेरा रिकॉर्ड देखें')}
         </button>
       )}
+      {msg.params?.personal && <PersonalPlan key={msg.params.plan?.id || msg.id} personal={msg.params.personal} plan={msg.params.plan} active={active} lang={lang} member={member} close={close} />}
       {msg.rows?.map((r, i) => (
         <section className={box} key={i}>
           <Card

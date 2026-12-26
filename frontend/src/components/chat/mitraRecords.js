@@ -2,9 +2,11 @@
 export function followUpHistory(messages, query, fallback) {
   const last = messages.at(-1);
   if (last?.error || last?.isError) return fallback;
-  const topic = {tasks: 'tasks', history: 'my scans'}[last?.intent];
+  const topic = {tasks: 'tasks', history: 'my scans', personal_plan: 'my crop plan', personal_memory: 'my crop summary'}[last?.intent];
   if (topic && /^(?:and |what about )?(?:tomorrow|today|yesterday|ನಾಳೆ|ಇಂದು|ನಿನ್ನೆ|कल|आज|naale|ivattu|aaj|kal)[?!.।]*$/iu.test(query.trim()))
     return [{role:'user',content:topic}];
+  if (['personal_plan', 'personal_memory'].includes(last?.intent) && /^(?:what should i do next|what next|ಮುಂದೇನು|आगे क्या करूँ)[?!.।]*$/iu.test(query.trim()))
+    return [{role:'user', content:topic}];
   return fallback;
 }
 
@@ -18,6 +20,7 @@ export function entryAmount(query) {
 
 // Never append these summaries to stored message text or model history.
 export function voiceSummary(result, t) {
+  if (result.params?.plan) return t('Plan ready for review in chat. No tasks have been saved.|ಚಾಟ್‌ನಲ್ಲಿ ಯೋಜನೆ ಪರಿಶೀಲಿಸಿ. ಇನ್ನೂ ಕೆಲಸ ಉಳಿಸಿಲ್ಲ.|योजना चैट में जाँचें। अभी कोई काम सहेजा नहीं गया।');
   if (result.needs_permission) return t('Close voice mode and allow access for this answer in chat.|ಧ್ವನಿ ಮೋಡ್ ಮುಚ್ಚಿ ಚಾಟ್‌ನಲ್ಲಿ ಈ ಉತ್ತರಕ್ಕೆ ಅನುಮತಿ ನೀಡಿ.|वॉइस मोड बंद करके चैट में इस जवाब की अनुमति दें।');
   if (result.state === 'unavailable') return t('Records unavailable. Please retry.|ಮಾಹಿತಿ ಸಿಗುತ್ತಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.|जानकारी उपलब्ध नहीं है। फिर कोशिश करें।');
   if (result.state === 'empty') return t('No matching records.|ಹೊಂದುವ ವಿವರಗಳಿಲ್ಲ.|कोई रिकॉर्ड नहीं मिला।');

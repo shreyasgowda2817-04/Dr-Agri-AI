@@ -5,7 +5,8 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, require_non_guest
+from app.services import mitra_idempotency as idem_write
 from app.api.routes.weather import geocode_location, get_weather_code_status
 from app.core.config import settings
 from app.core.database import get_mongo_db
@@ -39,6 +40,7 @@ class CropTaskResponse(BaseModel):
 
 
 class CropTaskCreate(BaseModel):
+    idempotency_key: Optional[str] = None
     crop_id: str
     farm_id: Optional[str] = None
     task_type: str = "Inspection"
@@ -146,7 +148,17 @@ async def create_task(
     db=Depends(get_mongo_db),
 ):
     """Create a plot-isolated task (Water, Fertilize, Spray, Weed, Inspection, Harvest)."""
+    require_non_guest(current_user)
+    uid = str(current_user.id)
+    previous = await idem_write.previous(db, "crop_tasks", uid, payload.idempotency_key, payload)
+    if previous:
+        return previous
     crop = await db["crops"].find_one({"id": payload.crop_id, "user_id": current_user.id})
+    if payload.crop_id == "general":
+        if not payload.farm_id or not await db["farm_plots"].find_one({"id": payload.farm_id, "user_id": uid}):
+            raise HTTPException(404, "Farm not found.")
+    elif not crop or (payload.farm_id and payload.farm_id != crop.get("farm_id")):
+        raise HTTPException(404, "Crop or farm not found.")
     farm_id = payload.farm_id or (crop.get("farm_id") if isinstance(crop, dict) else None)
     priority = payload.priority if payload.priority in VALID_PRIORITIES else "normal"
     recurrence = payload.recurrence if payload.recurrence in VALID_RECURRENCES else "none"
@@ -165,7 +177,9 @@ async def create_task(
         recurrence=recurrence,
     )
     doc = new_task.model_dump()
-    await db["crop_tasks"].insert_one(doc)
+    doc, created = await idem_write.create(db, "crop_tasks", uid, payload.idempotency_key, payload, doc)
+    if not created:
+        return doc
     try:
         from app.services.notification_service import send_notification
         sched_str = doc["scheduled_date"].strftime("%d %b %Y") if hasattr(doc["scheduled_date"], "strftime") else str(doc["scheduled_date"])[:10]

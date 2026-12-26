@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import {
   CalendarDays,
   CloudRain,
@@ -54,6 +54,8 @@ const Calendar = ({ farmIdFilter = '', embedded = false, viewMode = 'calendar' }
   // Add / Edit Task Modal
   const [showTaskModal, setShowTaskModal] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState(null);
+  const taskCreateKey = useRef(null);
+  const taskSubmitLock = useRef(false);
   const [taskForm, setTaskForm] = useState({ ...EMPTY_TASK_FORM, farm_id: farmIdFilter || '' });
 
   useEffect(() => {
@@ -175,6 +177,7 @@ const Calendar = ({ farmIdFilter = '', embedded = false, viewMode = 'calendar' }
   };
 
   const openCreateModal = () => {
+    taskCreateKey.current = crypto.randomUUID();
     setEditingTaskId(null);
     setTaskForm({
       ...EMPTY_TASK_FORM,
@@ -201,7 +204,7 @@ const Calendar = ({ farmIdFilter = '', embedded = false, viewMode = 'calendar' }
 
   const handleTaskModalSubmit = async (e) => {
     e.preventDefault();
-    if (!taskForm.title.trim()) return;
+    if (!taskForm.title.trim() || taskSubmitLock.current) return;
     const chosenCrop = crops.find((c) => c.id === taskForm.crop_id);
     const farmIdToUse = taskForm.farm_id || chosenCrop?.farm_id || selectedFarmId || farms[0]?.id || 'default-farm';
     const payload = {
@@ -215,12 +218,13 @@ const Calendar = ({ farmIdFilter = '', embedded = false, viewMode = 'calendar' }
       recurrence: taskForm.recurrence,
     };
 
+    taskSubmitLock.current = true;
     try {
       if (editingTaskId) {
         await api.put(`/calendar/tasks/${editingTaskId}`, payload);
         toast.success('Task updated!');
       } else {
-        await api.post('/calendar/tasks', payload);
+        await api.post('/calendar/tasks', { ...payload, idempotency_key: taskCreateKey.current ||= crypto.randomUUID() });
         toast.success('Plot task scheduled!');
       }
       setShowTaskModal(false);
@@ -228,7 +232,9 @@ const Calendar = ({ farmIdFilter = '', embedded = false, viewMode = 'calendar' }
       setTaskForm({ ...EMPTY_TASK_FORM, farm_id: selectedFarmId || '' });
       fetchTasks();
     } catch {
-      toast.error(editingTaskId ? 'Failed to update task' : 'Failed to schedule task');
+      toast.error(editingTaskId ? 'Failed to update task' : 'Failed to schedule task. Check existing tasks before retrying.');
+    } finally {
+      taskSubmitLock.current = false;
     }
   };
 

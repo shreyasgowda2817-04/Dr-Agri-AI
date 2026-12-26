@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import ChatbotWidget from '../components/chat/ChatbotWidget';
 import Agronomy from '../pages/Agronomy';
 import api from '../services/api';
@@ -200,5 +200,117 @@ describe('Chatbot AI & Agronomy Assistant Multi-Turn Integration', () => {
         history: expect.any(Array)
       }));
     });
+  });
+
+  it('renders Mitra-branded launcher, locks background scroll on mobile open, syncs visualViewport keyboard, and restores on close', () => {
+    const origWidth = window.innerWidth;
+    const vvListeners = {};
+    const mockVv = {
+      height: 740,
+      offsetTop: 0,
+      addEventListener: (ev, fn) => { vvListeners[ev] = fn; },
+      removeEventListener: (ev) => { delete vvListeners[ev]; },
+    };
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: mockVv });
+
+    try {
+      const store = createMockStore();
+      render(
+        <Provider store={store}>
+          <MemoryRouter initialEntries={['/dashboard']}>
+            <ChatbotWidget />
+          </MemoryRouter>
+        </Provider>
+      );
+
+      const launcher = screen.getByTestId('mitra-launcher');
+      expect(launcher.getAttribute('aria-label')).toBe('Open AI Assistant');
+      expect(launcher.textContent).toContain('Mitra');
+      expect(launcher.textContent).toContain('AI');
+      expect(launcher.parentElement.className).toContain('z-[45]');
+      expect(launcher.parentElement.className).toContain('bottom-20');
+      expect(launcher.parentElement.className).toContain('env(safe-area-inset-bottom,0px)');
+
+      fireEvent.click(launcher);
+      const dialog = screen.getByRole('dialog', { name: 'Dr Agri AI Assistant' });
+      expect(dialog.className).toContain('top-[var(--top,0px)]');
+      expect(dialog.className).toContain('h-[var(--vh,100dvh)]');
+      expect(dialog.className).toContain('md:w-[420px]');
+      expect(document.body.style.overflow).toBe('hidden');
+      expect(document.documentElement.style.overflow).toBe('hidden');
+      expect(document.body.style.position).toBe('fixed');
+
+      // Simulate mobile virtual keyboard opening
+      mockVv.height = 420;
+      mockVv.offsetTop = 24;
+      vvListeners.resize?.();
+      vvListeners.scroll?.();
+      expect(dialog.style.getPropertyValue('--vh')).toBe('420px');
+      expect(dialog.style.getPropertyValue('--top')).toBe('24px');
+
+      const composer = screen.getByPlaceholderText(/Type or speak/i);
+      fireEvent.focus(composer);
+      expect(composer.getAttribute('enterkeyhint')).toBe('send');
+
+      // Minimize restores background scrolling
+      fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+      expect(document.body.style.overflow).toBe('');
+      expect(document.documentElement.style.overflow).toBe('');
+      expect(document.body.style.position).toBe('');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'visualViewport', { configurable: true, value: undefined });
+      document.body.style.overflow = '';
+      document.documentElement.style.overflow = '';
+      document.body.style.position = '';
+    }
+  });
+
+  it('prevents duplicate ChatbotWidget instances across routes and preserves history during navigation', async () => {
+    api.post.mockResolvedValueOnce({
+      data: { reply: 'Tomato leaves benefit from morning watering.', source: 'gemini' },
+    });
+
+    function RouteSwitcher() {
+      const navigate = useNavigate();
+      return (
+        <div>
+          <button type="button" onClick={() => navigate('/marketplace/checkout')}>Go Checkout</button>
+          <button type="button" onClick={() => navigate('/crops')}>Go Crops</button>
+        </div>
+      );
+    }
+
+    const store = createMockStore();
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <RouteSwitcher />
+          <ChatbotWidget />
+          <ChatbotWidget />
+        </MemoryRouter>
+      </Provider>
+    );
+
+    // Strictly one launcher rendered despite two ChatbotWidget mounts
+    expect(screen.getAllByTestId('mitra-launcher')).toHaveLength(1);
+
+    fireEvent.click(screen.getByTestId('mitra-launcher'));
+    const input = screen.getByPlaceholderText(/Type or speak/i);
+    fireEvent.change(input, { target: { value: 'Tomato care' } });
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Tomato leaves benefit/i)).toBeTruthy();
+    });
+
+    // Navigate to hidden route (/marketplace/checkout) then back to /crops
+    fireEvent.click(screen.getByRole('button', { name: 'Go Checkout' }));
+    expect(screen.queryByTestId('mitra-launcher')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go Crops' }));
+    fireEvent.click(screen.getByTestId('mitra-launcher'));
+    expect(screen.getByText(/Tomato leaves benefit/i)).toBeTruthy();
   });
 });

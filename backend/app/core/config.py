@@ -117,6 +117,15 @@ class Settings(BaseSettings):
     OTP_RESEND_COOLDOWN_SECONDS: int = 60
     OTP_MAX_ATTEMPTS: int = 5
 
+    # Mitra Cloud AI Runtime Ceilings
+    MITRA_CLOUD_ENABLED: bool = False
+    MITRA_USER_RPM: int = 2
+    MITRA_GLOBAL_RPM: int = 5
+    MITRA_GLOBAL_RPD: int = 30
+    MITRA_CONCURRENCY: int = 2
+    MITRA_QUEUE: int = 8
+    MITRA_FAQ_TTL: int = 30
+
     # SMS (Twilio)
     TWILIO_ACCOUNT_SID: str | None = None
     TWILIO_AUTH_TOKEN: str | None = None

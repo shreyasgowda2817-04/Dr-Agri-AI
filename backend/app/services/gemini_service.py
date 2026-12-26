@@ -647,6 +647,37 @@ class GeminiFallbackService:
             validate_json=(response_mime_type == "application/json")
         )
 
+    def generate_mitra_once(self, prompt, system_instruction, usage):
+        """Single provider attempt; Mitra runtime owns retries and quota accounting."""
+        model = settings.get_gemini_model_chain()[0]
+        # Explicitly disable SDK retry multiplication. If the installed SDK does not
+        # support these options, fail closed into the local assistant.
+        if self._mock_client is not None:
+            client = self._mock_client
+        else:
+            http_opts = types.HttpOptions(
+                timeout=12000, retry_options=types.HttpRetryOptions(attempts=1)
+            )
+            client = genai.Client(api_key=settings.GEMINI_API_KEY, http_options=http_opts)
+        config = types.GenerateContentConfig(
+            system_instruction=system_instruction, max_output_tokens=512
+        )
+        started = time.monotonic()
+        model_health_tracker.record_attempt(model)
+        try:
+            response = client.models.generate_content(model=model, contents=prompt, config=config)
+            model_health_tracker.record_success(model, (time.monotonic() - started) * 1000)
+            metadata = getattr(response, "usage_metadata", None)
+            if metadata:
+                usage["tokens"] = (usage.get("tokens", 0) + (metadata.total_token_count or 0))
+            return (getattr(response, "text", "") or "", model)
+        except Exception as exc:
+            model_health_tracker.record_failure(model, classify_gemini_error(exc), fallback_triggered=False)
+            raise
+        finally:
+            if self._mock_client is None:
+                client.close()
+
     def generate_text(
         self,
         prompt: Union[str, List[Any]],

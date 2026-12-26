@@ -1,3 +1,5 @@
+import MitraMemory from '../components/chat/MitraMemory';
+import CloudConsent from '../components/chat/CloudConsent';
 import { followUpHistory, voiceSummary } from '../components/chat/mitraRecords';
 import Mitra, { MitraStart } from '../components/chat/Mitra';
 import ChatOptions from '../components/chat/ChatOptions';
@@ -104,6 +106,10 @@ const Agronomy = ({ embedded = false, owner }) => {
   const [speakingMsgId, setSpeakingMsgId] = useState(null);
   const [answerMode, setAnswerMode] = useState('short');
   const [useFarmContext, setUseFarmContext] = useState(false);
+  const [cloud, allowCloud] = useState(false);
+  const [useMemory, setUseMemory] = useState(false);
+  useEffect(() => setUseMemory(false), [activeSessionId]);
+  const sendLock = useRef(false);
   const [attachedImage, setAttachedImage] = useState(null); // { dataUrl, name }
   const [feedbackByMsg, setFeedbackByMsg] = useState({});
   const [voiceDraftReady, setVoiceDraftReady] = useState(false);
@@ -309,9 +315,14 @@ const Agronomy = ({ embedded = false, owner }) => {
 
     const textToSend = typeof textOverride === 'string' ? textOverride : input;
     if ((!textToSend || !textToSend.trim()) && !attachedImage) return;
-    if (loading) return;
+    if (loading || sendLock.current) return;
 
     const trimmedText = (textToSend || 'Please inspect this crop leaf image.').trim();
+    const direct = recognizeCommand(trimmedText);
+    if (!attachedImage && direct && routes[direct] && navigator.onLine === false) {
+      navigate(routes[direct][0]);
+      return { reviewInChat: false, text: label('Opening page. Records may need internet.|ಪುಟ ತೆರೆಯುತ್ತಿದೆ. ದಾಖಲೆಗಳಿಗೆ ಇಂಟರ್ನೆಟ್ ಬೇಕಾಗಬಹುದು.|पेज खोल रहे हैं। रिकॉर्ड के लिए इंटरनेट चाहिए।'), language };
+    }
     const imageToSubmit = attachedImage?.dataUrl || null;
 
     // Prepare multi-turn history from current session messages
@@ -337,6 +348,7 @@ const Agronomy = ({ embedded = false, owner }) => {
     setAttachedImage(null);
     setVoiceDraftReady(false);
     if (typeof resetTranscript === 'function') resetTranscript();
+    sendLock.current = true;
     setLoading(true);
 
     try {
@@ -347,6 +359,8 @@ const Agronomy = ({ embedded = false, owner }) => {
         thread: activeSessionId,
         answer_mode: answerMode,
         use_farm_context: useFarmContext || once,
+        use_memory: owner !== "guest" && useMemory,
+        allow_cloud: owner !== "guest" && cloud && !useFarmContext && !once && !imageToSubmit && !useMemory,
         ...(imageToSubmit ? { image_base64: imageToSubmit } : {}),
       });
 
@@ -366,19 +380,20 @@ const Agronomy = ({ embedded = false, owner }) => {
         timestamp: Date.now()
       };
       updateActiveSession([...newMessages, aiMsg]);
-      return { reviewInChat: result.needs_permission || result.params?.entry_review, text: voiceSummary(result, label), language };
+      return { reviewInChat: result.needs_permission || result.params?.entry_review || Boolean(result.params?.plan), text: voiceSummary(result, label), language };
     } catch (error) {
       console.error("Agronomy chat error:", error);
       const errorMsg = {
         id: (Date.now() + 1).toString(),
         sender: 'ai',
-        text: "I'm sorry, I'm having trouble connecting to the agronomy intelligence engine right now. Please tap Retry to try again.",
+        text: label("Could not connect. Try again when your internet or server is available.|ಸಂಪರ್ಕ ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.|कनेक्शन नहीं हुआ। फिर कोशिश करें।"),
         isError: true,
         failedText: trimmedText,
         timestamp: Date.now()
       };
       updateActiveSession([...newMessages, errorMsg]);
     } finally {
+      sendLock.current = false;
       setLoading(false);
       if (!mitra) setTimeout(() => inputRef.current?.focus(), 100);
     }
@@ -563,8 +578,15 @@ const Agronomy = ({ embedded = false, owner }) => {
 
               <label className="flex items-center gap-3 min-h-11">
                 <input type="checkbox" checked={useFarmContext} onChange={e => setUseFarmContext(e.target.checked)} className="size-5 accent-emerald-700"/>
-                {t('farm_context','Farm Context')}
+                {label("Use farm records locally|ದಾಖಲೆಗಳನ್ನು ಸ್ಥಳೀಯವಾಗಿ ಬಳಸಿ|रिकॉर्ड स्थानीय रूप से उपयोग करें")}
               </label>
+              {owner !== "guest" && <MitraMemory language={language} enabledForChat={useMemory}
+                onUse={value => { setUseMemory(value); if (value) allowCloud(false); }}
+                onClear={() => setSessions(old => old.map(s => ({...s, messages: s.messages.map(m => m.params?.personal ? {...m, params: undefined} : m)})))}
+                draftDisabled={loading || isListening || Boolean(attachedImage || input.trim())}
+                onDraft={query => { close(); setInput(query); }}
+              />}
+              {owner !== "guest" && <CloudConsent language={language} checked={cloud} onChange={allowCloud} disabled={useFarmContext || useMemory} />}
               <Link to={routes.expert[0]} onClick={close} className="gap-3 text-emerald-700 dark:text-emerald-300"><PhoneCall size={18}/>{label(routes.expert[1])}</Link>
               <details>
                 <summary className="py-3 cursor-pointer font-semibold">{label('Voice commands|ಧ್ವನಿ ಆಜ್ಞೆಗಳು|आवाज़ से निर्देश')}</summary>
@@ -680,6 +702,7 @@ const Agronomy = ({ embedded = false, owner }) => {
                       ) : (
                         <>
                           <MarkdownMessage content={msg.text} />
+                          {msg.warning && <p role="status" className="text-sm mt-2 text-amber-700 dark:text-amber-300">{msg.warning}</p>}
                           {msg.intent && msg.intent !== 'agronomy' && <Cards msg={msg} lang={translate(language)} member={owner !== 'guest'} active={!loading && msg === messages.at(-1) && Boolean(msg.query) && !attachedImage && !input.trim()}
                             allow={() => handleSend(msg.query, true)} />}
                         </>
@@ -948,6 +971,7 @@ const Agronomy = ({ embedded = false, owner }) => {
 };
 
 export default function ScopedAgronomy(props) {
-  const owner = useSelector(state => state.auth?.user?.id) || 'guest';
+  const user = useSelector(state => state.auth?.user);
+  const owner = user?.id && !user.is_guest ? user.id : 'guest';
   return <Agronomy key={owner} {...props} owner={owner}/>;
 }

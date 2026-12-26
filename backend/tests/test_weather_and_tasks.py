@@ -149,7 +149,7 @@ async def test_tasks_edit_undo_and_recurring_auto_schedule():
             return SimpleNamespace(matched_count=1)
         return SimpleNamespace(matched_count=0)
 
-    db["crops"].find_one = AsyncMock(return_value=None)
+    db["crops"].find_one = AsyncMock(return_value={"id": "c1", "user_id": farmer.id, "farm_id": "p1", "crop_name": "Tomato"})
     db["crop_tasks"].insert_one = AsyncMock(side_effect=fake_insert)
     db["crop_tasks"].find_one = AsyncMock(side_effect=fake_find_one)
     db["crop_tasks"].update_one = AsyncMock(side_effect=fake_update)

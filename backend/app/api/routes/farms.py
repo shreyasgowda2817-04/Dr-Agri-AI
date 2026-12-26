@@ -8,7 +8,8 @@ import urllib.parse
 import uuid
 
 from app.core.database import get_mongo_db
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, require_non_guest
+from app.services import mitra_idempotency as idem_write
 from app.models.user import UserResponse
 from app.models.mongo_models import MongoFarmPlot, MongoCrop
 
@@ -97,6 +98,7 @@ class FarmUpdate(BaseModel):
     boundary_points: Optional[List[List[float]]] = None
 
 class CropCreate(BaseModel):
+    idempotency_key: Optional[str] = None
     farm_id: str
     crop_name: str
     variety: Optional[str] = None
@@ -455,6 +457,11 @@ async def create_crop(
     db = Depends(get_mongo_db)
 ):
     """Add a new crop to a farm with lifecycle date and plot acreage validation."""
+    require_non_guest(current_user)
+    uid = str(current_user.id)
+    existing = await idem_write.previous(db, "crops", uid, data.idempotency_key, data)
+    if existing:
+        return _serialize_crop(existing)
     crop_name_clean = (data.crop_name or "").strip()
     if not crop_name_clean:
         raise HTTPException(status_code=400, detail="Crop name is required.")
@@ -512,7 +519,9 @@ async def create_crop(
         created_at=datetime.now(timezone.utc)
     )
     crop_dict = crop.model_dump()
-    await db["crops"].insert_one(crop_dict)
+    crop_dict, created = await idem_write.create(db, "crops", uid, data.idempotency_key, data, crop_dict)
+    if not created:
+        return _serialize_crop(crop_dict)
     try:
         from app.services.notification_service import send_notification
         await send_notification(

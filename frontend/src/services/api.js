@@ -38,6 +38,21 @@ api.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
+    // Only retry reads; a failed POST may already have committed on the server.
+    if (
+      originalRequest &&
+      originalRequest.method?.toLowerCase() === 'get' &&
+      !originalRequest._networkRetry &&
+      !originalRequest.signal?.aborted &&
+      error.code !== 'ERR_CANCELED' &&
+      (!error.response || [502, 503, 504].includes(error.response.status)) &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false)
+    ) {
+      originalRequest._networkRetry = true;
+      await new Promise((resolve) => setTimeout(resolve, 600 + Math.random() * 250));
+      return api(originalRequest);
+    }
+
     // If no response or already retried, reject immediately
     if (!error.response || !originalRequest) {
       return Promise.reject(error);

@@ -191,6 +191,17 @@ def localized(text, lang):
 def identify(message, history=()):
     q = message.casefold().strip(" ?!.।")
     topic = None
+    navigation = {
+        "open dashboard": "dashboard", "ಡ್ಯಾಶ್‌ಬೋರ್ಡ್ ತೆರೆಯಿರಿ": "dashboard", "डैशबोर्ड खोलो": "dashboard",
+        "open profile": "profile", "open my profile": "profile", "ಪ್ರೊಫೈಲ್ ತೆರೆಯಿರಿ": "profile", "प्रोफ़ाइल खोलो": "profile",
+        "open finance": "finance", "ಹಣಕಾಸು ತೆರೆಯಿರಿ": "finance", "खाता खोलो": "finance",
+        "open calendar": "calendar", "open tasks": "calendar", "ಕ್ಯಾಲೆಂಡರ್ ತೆರೆಯಿರಿ": "calendar", "कैलेंडर खोलो": "calendar",
+        "open marketplace": "shop", "ಮಾರುಕಟ್ಟೆ ತೆರೆಯಿರಿ": "shop", "बाज़ार खोलो": "shop",
+        "open settings": "settings", "ಸೆಟ್ಟಿಂಗ್‌ಗಳು ತೆರೆಯಿರಿ": "settings", "सेटिंग्स खोलो": "settings",
+        "open notifications": "notifications", "ಸೂಚನೆ ತೆರೆಯಿರಿ": "notifications", "सूचनाएँ खोलो": "notifications",
+    }
+    if q in navigation:
+        return "navigation", [navigation[q]], "Open the requested page.|ಅಗತ್ಯ ಪುಟ ತೆರೆಯಿರಿ.|चाहा गया पेज खोलें।", q
     if re.fullmatch(r"(?:and |what about )?(?:tomorrow|today|yesterday|ನಾಳೆ|ಇಂದು|ನಿನ್ನೆ|कल|आज|naale|ivattu|aaj|kal)", q):
         previous = next((x.content for x in reversed(history) if x.role == "user"), "")
         if previous:

@@ -14,6 +14,8 @@ from app.api.dependencies import get_current_admin, get_current_user, require_no
 from app.core.database import get_mongo_db
 from app.core.rate_limit import limiter
 from app.services.assistant import records, SCOPED, identify, localized
+from app.services import mitra_runtime as runtime
+from app.services import mitra_personal as personal
 from app.api.routes.support import TicketCreate, create_ticket
 
 router = APIRouter()
@@ -26,24 +28,23 @@ class Question(BaseModel):
 
 
 async def lookup(db, lang, q):
-    if db is None:
-        return None
+    if db is None or re.search(r"today|tomorrow|forecast|weather|market price|latest|ಇಂದು|ನಾಳೆ|ಹವಾಮಾನ|ಬೆಲೆ|आज|कल|मौसम|भाव", q, re.I):
+        return None, False
+    key = runtime.cache_key(lang, q)
+    # Verify current editorial revision on every hit (works across processes).
     try:
-        # Only editorial content. No private data or history is indexed.
-        rows = await asyncio.wait_for(
-            db["assistant_faq"].find({"lang": lang}).to_list(200), 1
-        )
-        tokens = set(q.casefold().split())
-
-        def relevance(row):
-            words = set(row["question"].lower().split())
-            return len(words & tokens) / max(1, len(words | tokens))
-
-        best = max(rows, key=relevance, default=None)
-        if best and relevance(best) >= 0.72:
-            return best["answer"]
+        row = await asyncio.wait_for(db["assistant_faq"].find_one(
+            {"_id": hashlib.sha256((lang + q.strip().casefold()).encode()).hexdigest()}
+        ), 1)
+        if not row:
+            return None, False
+        cached = runtime.faq_get(key)
+        if cached and cached == row["answer"]:
+            return cached, True
+        runtime.faq_put(key, row["answer"])
+        return row["answer"], False
     except Exception:
-        return None
+        return None, False
 
 
 @router.put("/admin/faq")
@@ -56,6 +57,7 @@ async def save_faq(
         (body.lang + body.question.strip().casefold()).encode()
     ).hexdigest()
     await db["assistant_faq"].replace_one({"_id": key}, body.model_dump(), upsert=True)
+    runtime.invalidate_faq()
     return {"saved": True}
 
 
@@ -64,6 +66,7 @@ async def delete_faq(
     key: str, admin=Depends(get_current_admin), db=Depends(get_mongo_db)
 ):
     await db["assistant_faq"].delete_one({"_id": key})
+    runtime.invalidate_faq()
     return {"deleted": True}
 
 
@@ -74,7 +77,7 @@ async def event(db, user, thread, kind, lang, source, elapsed, **extra):
         await asyncio.wait_for(
             db["assistant_events"].insert_one(
                 dict(
-                    user_id=str(user.id) if user else None,
+                    user_id=str(user.id) if user and not getattr(user, "is_guest", False) else None,
                     thread=thread,
                     topic=kind,
                     lang=lang[:2],
@@ -89,6 +92,59 @@ async def event(db, user, thread, kind, lang, source, elapsed, **extra):
     except Exception:
         # Telemetry failures must never replay an action or block a reply.
         pass
+
+
+class RuntimeConfig(BaseModel):
+    enabled: bool
+    user_rpm: int = Field(ge=1, le=60)
+    global_rpm: int = Field(ge=1, le=500)
+    global_rpd: int = Field(ge=1, le=100000)
+
+
+@router.get("/admin/runtime")
+async def runtime_status(admin=Depends(get_current_admin), db=Depends(get_mongo_db)):
+    from datetime import timedelta
+    now = datetime.now(timezone.utc)
+    ist = timezone(timedelta(hours=5, minutes=30))
+    local = now.astimezone(ist)
+    day = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    month = day.replace(day=1)
+
+    async def aggregate(start):
+        rows = await db["assistant_events"].aggregate([
+            {"$match": {"at": {"$gte": start}, "source": {"$ne": "interaction"}}},
+            {"$group": {"_id": None, "commands": {"$sum": 1},
+                "local": {"$sum": {"$cond": [{"$in": ["$source", ["assistant", "agronomy_knowledge_engine"]]}, 1, 0]}},
+                "ai": {"$sum": {"$cond": [{"$eq": ["$source", "gemini"]}, 1, 0]}},
+                "failed": {"$sum": {"$cond": ["$failed", 1, 0]}},
+                "requests": {"$sum": {"$ifNull": ["$gemini_requests", 0]}},
+                "provider_errors": {"$sum": {"$ifNull": ["$provider_errors", 0]}},
+                "tokens": {"$sum": {"$ifNull": ["$tokens", 0]}},
+                "cache_hits": {"$sum": {"$cond": ["$cache_hit", 1, 0]}},
+                "faq_lookups": {"$sum": {"$cond": [{"$eq": ["$topic", "faq"]}, 1, 0]}},
+                "average_ms": {"$avg": "$ms"}}},
+        ]).to_list(1)
+        result = rows[0] if rows else {k: 0 for k in ("commands", "local", "ai", "failed", "requests", "provider_errors", "tokens", "cache_hits", "faq_lookups")}
+        result.pop("_id", None)
+        return result
+
+    users = await db["assistant_events"].aggregate([
+        {"$match": {"user_id": {"$ne": None}, "source": {"$ne": "interaction"}}},
+        {"$group": {"_id": "$user_id"}}, {"$count": "count"}
+    ]).to_list(1)
+    return {**await runtime.snapshot(db), "today": await aggregate(day), "month": await aggregate(month),
+            "retained_users": users[0]["count"] if users else 0,
+            "ratings": {k: await db["ai_feedback"].count_documents({"rating": k}) for k in ["up", "down"]}}
+
+
+@router.put("/admin/runtime")
+async def change_runtime(body: RuntimeConfig, admin=Depends(get_current_admin), db=Depends(get_mongo_db)):
+    maximum = runtime.limits()
+    values = body.model_dump()
+    if any(values[k] > maximum[k] for k in ("user_rpm", "global_rpm", "global_rpd")) or (body.enabled and not maximum["enabled"]):
+        raise HTTPException(400, "Settings exceed server ceilings.")
+    await db["mitra_config"].update_one({"_id": "limits"}, {"$set": values}, upsert=True)
+    return await runtime.snapshot(db)
 
 
 @router.get("/admin/overview")
@@ -202,7 +258,6 @@ def sensitive(text):
 
 
 async def route_question(body, user, db, lang):
-    key, actions, copy, q = identify(body.message, body.history or [])
     if sensitive(body.message):
         return dict(
             intent="privacy",
@@ -214,9 +269,23 @@ async def route_question(body, user, db, lang):
         )
     if body.image_base64:
         return None
+    personal_intent = personal.intent(body.message, body.history or [])
+    if personal_intent:
+        if not user or getattr(user, "is_guest", False):
+            return {"intent": "personal_memory", "reply": localized(
+                "Sign in to use your saved preferences.|ಉಳಿಸಿದ ಆಯ್ಕೆಗಳಿಗೆ ಲಾಗಿನ್ ಮಾಡಿ.|सहेजी पसंद के लिए साइन इन करें।", lang), "actions": ["login"]}
+        if not getattr(body, "use_memory", False):
+            return {"intent": "personal_memory", "reply": localized(
+                "Open Mitra settings and turn on saved preferences for this chat. Then ask again.|ಮಿತ್ರ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಈ ಚಾಟ್‌ಗೆ ಉಳಿಸಿದ ಆಯ್ಕೆ ಸಕ್ರಿಯಗೊಳಿಸಿ.|मित्रा सेटिंग में इस चैट के लिए सहेजी पसंद चालू करें।", lang)}
+        try:
+            return await asyncio.wait_for(personal.get_personal(db, str(user.id), personal_intent, lang), 6)
+        except Exception:
+            return {"intent": "personal_memory", "reply": localized(
+                "Saved preferences or crop records are temporarily unavailable.|ಉಳಿಸಿದ ಆಯ್ಕೆ ಅಥವಾ ಬೆಳೆ ದಾಖಲೆ ಲಭ್ಯವಿಲ್ಲ.|सहेजी पसंद या फसल रिकॉर्ड अभी उपलब्ध नहीं हैं।", lang), "state": "unavailable"}
+    key, actions, copy, q = identify(body.message, body.history or [])
     if not copy:
-        answer = await lookup(db, lang[:2], q)
-        return dict(intent="faq", reply=answer, actions=["support"]) if answer else None
+        answer, hit = await lookup(db, lang[:2], q)
+        return dict(intent="faq", reply=answer, actions=["support"], cache_hit=hit) if answer else None
     out = dict(intent=key, reply=localized(copy, lang), actions=actions)
     if key == "price_history":
         try:
@@ -366,13 +435,13 @@ async def cart_add(
     require_non_guest(user)
     if not body.confirmed:
         raise HTTPException(400, "Confirm before adding a product.")
-    key = f"cart:{user.id}:{body.key}:{body.product_id}"
+    key = f"cart:{user.id}:{body.key}"
     result = await db["assistant_requests"].update_one(
-        {"_id": key}, {"$setOnInsert": {"at": datetime.now(timezone.utc)}}, upsert=True
+        {"_id": key}, {"$setOnInsert": {"at": datetime.now(timezone.utc), "product_id": body.product_id}}, upsert=True
     )
     if not result.upserted_id:
         prior = await db["assistant_requests"].find_one({"_id": key})
-        if prior and prior.get("complete"):
+        if prior and prior.get("product_id") == body.product_id and prior.get("complete"):
             return await get_server_cart(user, db)
         raise HTTPException(409, "Check cart before retrying.")
     cart = await add_server_cart_item(

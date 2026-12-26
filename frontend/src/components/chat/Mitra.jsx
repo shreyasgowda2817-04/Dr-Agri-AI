@@ -169,7 +169,8 @@ export default function Mitra({ language, onExit, onSend, onCommand }) {
   useEffect(() => {
     alive.current = true;
     const node = dialog.current;
-    node.showModal?.();
+    if (node.showModal) node.showModal();
+    else node.open = true;
     const hide = () => {
       if (document.hidden) current.current.exit();
     };
@@ -181,7 +182,8 @@ export default function Mitra({ language, onExit, onSend, onCommand }) {
       alive.current = false;
       document.removeEventListener('visibilitychange', hide);
       window.removeEventListener('pagehide', initialExit);
-      node.close?.();
+      if (node.close) node.close();
+      else node.open = false;
     };
   }, []);
   useEffect(() => {
@@ -224,9 +226,12 @@ export default function Mitra({ language, onExit, onSend, onCommand }) {
           if (event.error === 'no-speech') return;
           rec.onend = null;
           pause();
+          const denied = event.error === 'not-allowed' || event.error === 'service-not-allowed';
           setHint(
             translate(language)(
-              'Check microphone permission and connection, or type in chat.|ಮೈಕ್ ಅನುಮತಿ ಮತ್ತು ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ.|माइक की अनुमति और कनेक्शन जाँचें।',
+              denied
+                ? 'Microphone permission was denied. Allow mic access in browser settings or type in chat.|ಮೈಕ್ರೊಫೋನ್ ಅನುಮತಿ ನಿರಾಕರಿಸಲಾಗಿದೆ. ಬ್ರೌಸರ್ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಅನುಮತಿ ನೀಡಿ.|माइक्रोफ़ोन की अनुमति नहीं मिली। ब्राउज़र सेटिंग्स में अनुमति दें।'
+                : 'Check microphone permission and connection, or type in chat.|ಮೈಕ್ ಅನುಮತಿ ಮತ್ತು ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ.|माइक की अनुमति और कनेक्शन जाँचें।',
             ),
           );
         };
@@ -290,7 +295,7 @@ export default function Mitra({ language, onExit, onSend, onCommand }) {
       aria-label="Hey Mitra"
       onCancel={exit}
       onKeyDown={(e) => e.stopPropagation()}
-      className="m-auto w-[92vw] max-w-sm max-h-[85dvh] overflow-auto rounded-3xl p-5 bg-white text-slate-900 dark:bg-slate-900 dark:text-white backdrop:bg-black/50"
+      className="m-auto w-[92vw] max-w-sm max-h-[85dvh] overflow-y-auto overscroll-contain rounded-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] bg-white text-slate-900 dark:bg-slate-900 dark:text-white backdrop:bg-black/50"
     >
       <div className="flex items-center justify-between">
         <strong className="text-lg">Mitra</strong>
@@ -298,7 +303,7 @@ export default function Mitra({ language, onExit, onSend, onCommand }) {
           type="button"
           onClick={exit}
           aria-label={lang('Exit Mitra|ಮುಚ್ಚಿ|बंद करें')}
-          className="p-3"
+          className="min-w-11 min-h-11 grid place-items-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
         >
           <X size={20} />
         </button>
@@ -363,7 +368,7 @@ export default function Mitra({ language, onExit, onSend, onCommand }) {
       <button
         type="button"
         onClick={exit}
-        className="flex items-center justify-center gap-2 w-full p-3"
+        className="flex items-center justify-center gap-2 w-full min-h-11 p-3"
       >
         <Square size={14} />
         {lang('Stop Mitra|ಮಿತ್ರ ನಿಲ್ಲಿಸಿ|मित्र बंद करें')}

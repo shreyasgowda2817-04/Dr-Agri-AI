@@ -114,4 +114,12 @@ describe('Hey Mitra', () => {
     await act(async () => finish({ text: 'test' }));
     expect(speakText).not.toHaveBeenCalled();
   });
+
+  it('shows clear localized microphone permission guidance when mic access is denied', async () => {
+    mount('en-IN');
+    await act(async () => {
+      mic.onerror({ error: 'not-allowed' });
+    });
+    expect(screen.getByRole('alert').textContent).toContain('Microphone permission was denied');
+  });
 });

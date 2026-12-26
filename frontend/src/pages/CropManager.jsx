@@ -1,6 +1,6 @@
 import RetryPanel from '../components/ui/RetryPanel';
 import { useTranslation } from "react-i18next";
-import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import ConfirmModal from '../components/ui/ConfirmModal';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -68,6 +68,8 @@ const CropManager = () => {
   const [editingCrop, setEditingCrop] = useState(null);
   const [form, setForm] = useState({ ...EMPTY_FORM, farm_id: farmIdFilter || '' });
   const [saving, setSaving] = useState(false);
+  const createKey = useRef(null);
+  const submitLock = useRef(false);
 
   // Custom Confirm Modal State
   const [confirmModal, setConfirmModal] = useState({ isOpen: false, id: null });
@@ -114,6 +116,7 @@ const CropManager = () => {
     
 
     setEditingCrop(null);
+    createKey.current = crypto.randomUUID();
     setForm({ ...EMPTY_FORM, farm_id: filterFarm || (farms[0]?.id || '') });
     setShowModal(true);
   };
@@ -158,6 +161,8 @@ const CropManager = () => {
         return;
       }
     }
+    if (submitLock.current) return;
+    submitLock.current = true;
     setSaving(true);
     try {
       const payload = {
@@ -170,7 +175,7 @@ const CropManager = () => {
         setCrops(prev => prev.map(c => c.id === editingCrop.id ? res.data : c));
         toast.success('Crop updated!');
       } else {
-        const res = await api.post('/crops', payload);
+        const res = await api.post('/crops', { ...payload, idempotency_key: createKey.current ||= crypto.randomUUID() });
         setCrops(prev => [...prev, res.data]);
         toast.success('Crop registered!');
       }
@@ -178,6 +183,7 @@ const CropManager = () => {
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Failed to save crop.');
     } finally {
+      submitLock.current = false;
       setSaving(false);
     }
   };

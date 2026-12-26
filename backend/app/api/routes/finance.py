@@ -1,7 +1,9 @@
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from typing import List, Dict, Any, Optional
 import re
-from app.api.dependencies import get_current_user
+import math
+from app.services import mitra_idempotency as idem_write
+from app.api.dependencies import get_current_user, require_non_guest
 from app.models.user import UserResponse
 from app.models.finance import ExpenseItem, RevenueItem, FarmPlot
 from app.models.mongo_models import MongoExpense, MongoRevenue, MongoFarmPlot, MongoCrop
@@ -13,13 +15,18 @@ router = APIRouter()
 
 @router.post("/expenses", response_model=ExpenseItem)
 async def create_expense(expense: ExpenseItem, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
-    if float(expense.amount or 0) <= 0:
+    require_non_guest(current_user)
+    if not math.isfinite(float(expense.amount or 0)) or float(expense.amount or 0) <= 0:
         raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
 
     uid = str(current_user.id)
+    if expense.farm_id and not await db["farm_plots"].find_one({"id": expense.farm_id, "user_id": uid}):
+        raise HTTPException(404, "Farm not found")
     idem = (expense.idempotency_key or "").strip() or None
     if idem:
-        existing = await db["expenses"].find_one({"user_id": uid, "idempotency_key": idem})
+        existing = await idem_write.previous(db, "expenses", uid, idem, expense)
+        if not existing:
+            existing = await db["expenses"].find_one({"user_id": uid, "idempotency_key": idem})
         if existing:
             return ExpenseItem.model_validate(existing)
 
@@ -37,18 +44,23 @@ async def create_expense(expense: ExpenseItem, current_user: UserResponse = Depe
     exp_dict = new_expense.model_dump()
     if idem:
         exp_dict["idempotency_key"] = idem
-    await db["expenses"].insert_one(exp_dict)
+    exp_dict, _ = await idem_write.create(db, "expenses", uid, idem, expense, exp_dict)
     return ExpenseItem.model_validate(exp_dict)
 
 @router.post("/revenues", response_model=RevenueItem)
 async def create_revenue(revenue: RevenueItem, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
-    if float(revenue.amount or 0) <= 0:
+    require_non_guest(current_user)
+    if not math.isfinite(float(revenue.amount or 0)) or float(revenue.amount or 0) <= 0:
         raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
 
     uid = str(current_user.id)
+    if revenue.farm_id and not await db["farm_plots"].find_one({"id": revenue.farm_id, "user_id": uid}):
+        raise HTTPException(404, "Farm not found")
     idem = (revenue.idempotency_key or "").strip() or None
     if idem:
-        existing = await db["revenues"].find_one({"user_id": uid, "idempotency_key": idem})
+        existing = await idem_write.previous(db, "revenues", uid, idem, revenue)
+        if not existing:
+            existing = await db["revenues"].find_one({"user_id": uid, "idempotency_key": idem})
         if existing:
             res_existing = RevenueItem.model_validate({**existing, "crop_name": existing.get("crop_name") or existing.get("source") or "Crop Sale"})
             return res_existing
@@ -66,7 +78,7 @@ async def create_revenue(revenue: RevenueItem, current_user: UserResponse = Depe
     rev_dict = new_revenue.model_dump()
     if idem:
         rev_dict["idempotency_key"] = idem
-    await db["revenues"].insert_one(rev_dict)
+    rev_dict, _ = await idem_write.create(db, "revenues", uid, idem, revenue, rev_dict)
 
     res = RevenueItem.model_validate(rev_dict)
     res.crop_name = rev_dict["source"]
