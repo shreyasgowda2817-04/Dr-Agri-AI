@@ -12,9 +12,78 @@ import useQueryTab from '../hooks/useQueryTab';
 import PageTabBar from '../components/ui/PageTabBar';
 import { PageContainer, PageHeader, CompactBanner } from '../components/ui/LayoutPrimitives';
 
+// Remount the farmer workspace when the signed-in identity or role changes so
+// consultations, consent and private records never carry over to another account.
 const Consultation = () => {
-  const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useQueryTab(['experts', 'appointments', 'history'], 'experts');
+  const user = useSelector(state => state.auth.user);
+  const role = String(user?.role || '').trim().toUpperCase();
+  const key = JSON.stringify([user?.id, role, Boolean(user?.is_guest), user?.is_active === false]);
+  return <ConsultationWorkspace key={key} user={user} role={role} />;
+};
+
+// Mirrors the backend consultation requester allowlist and existing Seller/Farmer workspace access.
+const REQUESTER_ROLES = new Set(['FARMER', 'SELLER', 'NURSERY_MANAGER']);
+
+const ACCESS_COPY = {
+  en: {
+    title: 'Farmer or seller account required to request a consultation',
+    guest: 'Sign in with a registered Farmer or seller account to request a consultation.',
+    expert: 'You are signed in as an expert. Receive and manage consultations in your Expert Dashboard. To request one yourself, use a separate Farmer account.',
+    admin: 'You are signed in as an administrator. Manage consultations in the admin area. To request one, sign out and use a Farmer account.',
+    other: 'Your current account cannot request a consultation. Sign in with a Farmer or seller account.',
+    session: 'Your server session does not allow consultations. Sign out and sign in again. Contact support if the problem continues.',
+    disabled: 'This account is inactive. Contact support before requesting a consultation.',
+    expertLink: 'Open Expert Dashboard', adminLink: 'Open Admin Dashboard', loginLink: 'Sign in',
+  },
+  kn: {
+    title: 'ಸಮಾಲೋಚನೆಗಾಗಿ ರೈತರ ಅಥವಾ ಮಾರಾಟಗಾರರ ಖಾತೆ ಅಗತ್ಯ',
+    guest: 'ಸಮಾಲೋಚನೆ ಪಡೆಯಲು ನೋಂದಾಯಿತ ರೈತರ ಅಥವಾ ಮಾರಾಟಗಾರರ ಖಾತೆಗೆ ಲಾಗಿನ್ ಮಾಡಿ.',
+    expert: 'ನೀವು ತಜ್ಞರಾಗಿ ಲಾಗಿನ್ ಆಗಿದ್ದೀರಿ. ಸಮಾಲೋಚನೆಗಳನ್ನು ನಿರ್ವಹಿಸಲು ತಜ್ಞರ ಡ್ಯಾಶ್‌ಬೋರ್ಡ್ ತೆರೆಯಿರಿ. ನಿಮಗಾಗಿ ಸಮಾಲೋಚನೆ ಪಡೆಯಲು ಪ್ರತ್ಯೇಕ ರೈತರ ಖಾತೆ ಬಳಸಿ.',
+    admin: 'ನೀವು ನಿರ್ವಾಹಕರಾಗಿ ಲಾಗಿನ್ ಆಗಿದ್ದೀರಿ. ಸಮಾಲೋಚನೆಗಳನ್ನು ನಿರ್ವಾಹಕರ ವಿಭಾಗದಲ್ಲಿ ನಿರ್ವಹಿಸಿ. ಸಲಹೆ ಪಡೆಯಲು ರೈತರ ಖಾತೆಗೆ ಲಾಗಿನ್ ಮಾಡಿ.',
+    other: 'ಈ ಖಾತೆಯಿಂದ ಸಮಾಲೋಚನೆ ಪಡೆಯಲು ಸಾಧ್ಯವಿಲ್ಲ. ರೈತರ ಅಥವಾ ಮಾರಾಟಗಾರರ ಖಾತೆಗೆ ಲಾಗಿನ್ ಮಾಡಿ.',
+    session: 'ಈ ಸೆಷನ್‌ನಲ್ಲಿ ಸಮಾಲೋಚನೆಗೆ ಅನುಮತಿ ಇಲ್ಲ. ಲಾಗ್ ಔಟ್ ಮಾಡಿ ಮತ್ತೆ ಲಾಗಿನ್ ಮಾಡಿ. ಸಮಸ್ಯೆ ಮುಂದುವರಿದರೆ ಸಹಾಯ ವಿಭಾಗವನ್ನು ಸಂಪರ್ಕಿಸಿ.',
+    disabled: 'ಈ ಖಾತೆ ಸಕ್ರಿಯವಾಗಿಲ್ಲ. ಸಮಾಲೋಚನೆಗೆ ಮೊದಲು ಸಹಾಯ ವಿಭಾಗವನ್ನು ಸಂಪರ್ಕಿಸಿ.',
+    expertLink: 'ತಜ್ಞರ ಡ್ಯಾಶ್‌ಬೋರ್ಡ್', adminLink: 'ನಿರ್ವಾಹಕರ ಡ್ಯಾಶ್‌ಬೋರ್ಡ್', loginLink: 'ಲಾಗಿನ್ ಮಾಡಿ',
+  },
+  hi: {
+    title: 'परामर्श के लिए किसान या विक्रेता खाता आवश्यक है',
+    guest: 'परामर्श लेने के लिए पंजीकृत किसान या विक्रेता खाते में साइन इन करें।',
+    expert: 'आप विशेषज्ञ के रूप में साइन इन हैं। परामर्श प्राप्त करने और प्रबंधित करने के लिए विशेषज्ञ डैशबोर्ड खोलें। स्वयं परामर्श लेने के लिए अलग किसान खाता इस्तेमाल करें।',
+    admin: 'आप व्यवस्थापक के रूप में साइन इन हैं। परामर्श का प्रबंधन व्यवस्थापक क्षेत्र में करें। सलाह लेने के लिए किसान खाते में साइन इन करें।',
+    other: 'इस खाते से परामर्श नहीं लिया जा सकता। किसान या विक्रेता खाते में साइन इन करें।',
+    session: 'इस सत्र में परामर्श की अनुमति नहीं है। साइन आउट करके दोबारा साइन इन करें। समस्या जारी रहने पर सहायता से संपर्क करें।',
+    disabled: 'यह खाता सक्रिय नहीं है। परामर्श से पहले सहायता से संपर्क करें।',
+    expertLink: 'विशेषज्ञ डैशबोर्ड', adminLink: 'व्यवस्थापक डैशबोर्ड', loginLink: 'साइन इन करें',
+  },
+};
+
+const ConsultationWorkspace = ({ user, role }) => {
+  const { t, i18n } = useTranslation();
+  const copy = ACCESS_COPY[i18n?.language?.split('-')[0]] || ACCESS_COPY.en;
+  const [serverDenied, setServerDenied] = useState(false);
+  const deniedRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const canConsult = Boolean(user && REQUESTER_ROLES.has(role) && !user.is_guest && user.is_active !== false && !serverDenied);
+  const [requestedTab, setActiveTab] = useQueryTab(['experts', 'appointments', 'history'], 'experts');
+  const activeTab = canConsult ? requestedTab : 'experts';
+  const accessReason = serverDenied ? 'session' : !user || user.is_guest ? 'guest' : user.is_active === false ? 'disabled'
+    : role === 'AGRONOMY_EXPERT' ? 'expert' : ['ADMIN', 'SUPER_ADMIN', 'WAREHOUSE_MANAGER'].includes(role) ? 'admin' : 'other';
+  const allowedNow = () => mountedRef.current && canConsult && !deniedRef.current;
+  const handleAccessDenied = (err) => {
+    const detail = err?.response?.data?.detail;
+    if (err?.response?.status !== 403 || typeof detail !== 'string' ||
+      (!['Farmer account required', 'Farmer or seller account required'].includes(detail) && !detail.startsWith('Guest demo accounts cannot '))) return false;
+    deniedRef.current = true;
+    if (mountedRef.current) setServerDenied(true);
+    return true;
+  };
+  const showActionError = (err, fallback) => {
+    if (!handleAccessDenied(err) && allowedNow()) toast.error(errorText(err, fallback));
+  };
 
   const [activeCall, setActiveCall] = useState(false);
   const [callType, setCallType] = useState('video');
@@ -57,7 +126,6 @@ const Consultation = () => {
   const [reviewComment, setReviewComment] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
 
-  const user = useSelector(state => state.auth.user);
   const dispatch = useDispatch();
 
   const fetchExperts = async () => {
@@ -74,35 +142,44 @@ const Consultation = () => {
   };
 
   const fetchPrescriptions = async () => {
-    try { const res = await api.get('/consultations/prescriptions'); setPrescriptions(res.data || []); } catch {}
+    if (!allowedNow()) return;
+    try { const res = await api.get('/consultations/prescriptions'); if (allowedNow()) setPrescriptions(res.data || []); } catch (err) { handleAccessDenied(err); }
   };
   const fetchHistory = async () => {
-    try { const res = await api.get('/consultations/my-history'); if (res.data?.calls) setConsultationHistory(res.data); } catch {}
+    if (!allowedNow()) return;
+    try { const res = await api.get('/consultations/my-history'); if (allowedNow() && res.data?.calls) setConsultationHistory(res.data); } catch (err) { handleAccessDenied(err); }
   };
   const checkActiveSession = async () => {
+    if (!allowedNow()) return;
     try {
       sessionStorage.removeItem('dragri_active_call');
       const res = await api.get('/consultations/my-active-call');
-      setResumableCall(res.data?.has_active_call ? res.data.call : null);
-    } catch { /* no unverified local session restoration */ }
+      if (allowedNow()) setResumableCall(res.data?.has_active_call ? res.data.call : null);
+    } catch (err) { handleAccessDenied(err); /* no unverified local session restoration */ }
   };
+  useEffect(() => { fetchExperts(); }, []);
   useEffect(() => {
-    fetchExperts();
-    if (user) {
+    if (allowedNow()) {
       fetchPrescriptions();
-      api.get('/marketplace/supplies').then(res => setSupplies(res.data || [])).catch(() => {});
+      api.get('/marketplace/supplies').then(res => { if (allowedNow()) setSupplies(res.data || []); }).catch(() => {});
       fetchHistory();
       checkActiveSession();
-    } else { setPrescriptions([]); setConsultationHistory({calls: [], appointments: []}); setResumableCall(null); }
-  }, [user]);
+    } else {
+      setPrescriptions([]); setSupplies([]);
+      setConsultationHistory({calls: [], appointments: []}); setResumableCall(null);
+      setActiveCall(false); setShowBookModal(false); setShowReviewModal(false);
+      setConsentShareReports(false);
+    }
+  }, [canConsult]);
   useEffect(() => {
-    if (!user || activeTab !== 'appointments') return;
+    if (!canConsult || activeTab !== 'appointments') return;
     fetchHistory();
     const timer = setInterval(fetchHistory, 30000);
     return () => clearInterval(timer);
-  }, [user, activeTab]);
+  }, [canConsult, activeTab]);
 
   const fulfillPrescription = (prescription) => {
+    if (!allowedNow()) return;
     let addedCount = 0;
     if (prescription.prescribed_products && prescription.prescribed_products.length > 0) {
       prescription.prescribed_products.forEach(prodId => {
@@ -125,10 +202,7 @@ const Consultation = () => {
   const [callingState, setCallingState] = useState({ expertId: null, type: null });
 
   const startCall = async (expertId, type = 'video', expertName = '') => {
-    if (!user) {
-      toast.error("Please log in to consult with an expert");
-      return;
-    }
+    if (!allowedNow()) return;
 
     if (busyRef.current) return;
     busyRef.current = true;
@@ -142,6 +216,7 @@ const Consultation = () => {
       const signature = JSON.stringify(payload);
       if (callRequest.current?.signature !== signature) callRequest.current = { signature, id: requestId() };
       const res = await api.post('/consultations/call', { ...payload, request_id: callRequest.current.id });
+      if (!allowedNow()) return;
       if (!res.data?.room_name || !res.data?.call_id) throw new Error('No consultation confirmed');
       setRoomName(res.data.room_name);
       setReviewCallId(res.data.call_id);
@@ -151,7 +226,7 @@ const Consultation = () => {
       callRequest.current = null;
       toast.info('Request sent. Waiting for a verified expert to accept.');
     } catch (err) {
-      toast.error(errorText(err, 'Could not confirm the request. Retry or check your active consultation.'));
+      showActionError(err, 'Could not confirm the request. Retry or check your active consultation.');
       checkActiveSession();
     } finally {
       busyRef.current = false;
@@ -160,20 +235,20 @@ const Consultation = () => {
   };
 
   const openBooking = async (expert, appointment = null) => {
-    if (!user) { toast.error('Please log in to book an appointment.'); return; }
+    if (!allowedNow()) return;
     setBookExpert(expert); setRescheduleId(appointment?.id || null);
     setBookForm({ scheduled_time: '', topic: appointment?.topic || topic || 'Crop advisory', notes: appointment?.notes || '', call_type: appointment?.call_type || 'video' });
     setSlots([]); setShowBookModal(true); setSlotLoading(true); bookRequest.current = null;
     try {
       const res = await api.get(`/consultations/experts/${expert.id}/slots`);
-      setSlots(res.data?.slots || []);
-    } catch (err) { toast.error(errorText(err, 'Could not load available slots. Close and retry.')); }
+      if (allowedNow()) setSlots(res.data?.slots || []);
+    } catch (err) { showActionError(err, 'Could not load available slots. Close and retry.'); }
     finally { setSlotLoading(false); }
   };
 
   const handleBookAppointment = async (e) => {
     e.preventDefault();
-    if (!bookExpert || !slots.includes(bookForm.scheduled_time) || busyRef.current) return;
+    if (!allowedNow() || !bookExpert || !slots.includes(bookForm.scheduled_time) || busyRef.current) return;
     busyRef.current = true; setBookingLoading(true);
     try {
       const payload = { expert_id: bookExpert.id, scheduled_time: bookForm.scheduled_time,
@@ -184,21 +259,22 @@ const Consultation = () => {
       const res = rescheduleId
         ? await api.patch(`/consultations/appointments/${rescheduleId}/reschedule`, {scheduled_time: payload.scheduled_time})
         : await api.post('/consultations/book', {...payload, request_id: bookRequest.current.id});
+      if (!allowedNow()) return;
       if (!res.data?.scheduled_time) throw new Error('Booking unconfirmed');
       toast.success(rescheduleId ? 'Appointment rescheduled.' : 'Appointment booked. No payment collected.');
       setShowBookModal(false); bookRequest.current = null; fetchHistory();
-    } catch (err) { toast.error(errorText(err, 'Booking not confirmed. Please retry.')); }
+    } catch (err) { showActionError(err, 'Booking not confirmed. Please retry.'); }
     finally { busyRef.current = false; setBookingLoading(false); }
   };
 
   const cancelAppointment = async (id) => {
-    if (!window.confirm('Cancel this appointment?')) return;
+    if (!allowedNow() || !window.confirm('Cancel this appointment?')) return;
     try { await api.post(`/consultations/call/${id}/cancel`); fetchHistory(); }
-    catch (err) { toast.error(errorText(err, 'Cancellation not confirmed.')); }
+    catch (err) { showActionError(err, 'Cancellation not confirmed.'); }
   };
 
   const resumeCall = () => {
-    if (!resumableCall) return;
+    if (!allowedNow() || !resumableCall) return;
     setRoomName(resumableCall.room_name);
     setCallType(resumableCall.call_type || 'video');
     setReviewCallId(resumableCall.id);
@@ -209,14 +285,15 @@ const Consultation = () => {
   };
 
   const dismissAndEndResumableCall = async () => {
-    if (!resumableCall?.id) return;
+    if (!allowedNow() || !resumableCall?.id) return;
     try {
       await api.post(`/consultations/call/${resumableCall.id}/cancel`);
       setResumableCall(null); fetchHistory();
-    } catch (err) { toast.error(errorText(err, 'Could not confirm that the session ended.')); }
+    } catch (err) { showActionError(err, 'Could not confirm that the session ended.'); }
   };
 
   const submitReview = async () => {
+    if (!allowedNow()) return;
     if (!reviewCallId) {
       setShowReviewModal(false);
       return;
@@ -227,30 +304,33 @@ const Consultation = () => {
         rating: reviewRating,
         comment: reviewComment
       });
+      if (!allowedNow()) return;
       toast.success("Thank you for your genuine feedback!");
       setShowReviewModal(false);
       setReviewComment('');
       setReviewRating(5);
       fetchExperts(); // Refresh ratings
       fetchPrescriptions(); // Refresh prescriptions
-    } catch {
-      toast.error("Failed to submit review");
+    } catch (err) {
+      showActionError(err, "Failed to submit review");
     } finally {
       setSubmittingReview(false);
     }
   };
 
   const handleEndCall = async (serverStatus) => {
+    if (!allowedNow()) return;
     try {
       const status = typeof serverStatus === 'string' ? serverStatus : (await api.post(`/consultations/call/${reviewCallId}/cancel`)).data?.status;
+      if (!allowedNow()) return;
       if (!['completed', 'cancelled', 'missed', 'declined', 'expired'].includes(status)) throw new Error('End not confirmed');
       setActiveCall(false);
       setShowReviewModal(status === 'completed');
       fetchPrescriptions(); fetchHistory(); fetchExperts();
-    } catch (err) { toast.error(errorText(err, 'End not confirmed. Retry when connected.')); }
+    } catch (err) { showActionError(err, 'End not confirmed. Retry when connected.'); }
   };
 
-  if (activeCall) {
+  if (canConsult && activeCall) {
     return (
       <div className="max-w-6xl mx-auto py-4 sm:py-6 px-3 sm:px-6 w-full">
         <WebRTCVideoCall
@@ -273,7 +353,7 @@ const Consultation = () => {
   return (
     <PageContainer maxWidth="max-w-6xl">
       {/* ─── Active Call Reconnection & Grace Period Banner ─── */}
-      {resumableCall && (
+      {canConsult && resumableCall && (
         <CompactBanner
           icon={PhoneCall}
           tone="emerald"
@@ -312,19 +392,29 @@ const Consultation = () => {
             <span className="inline-flex items-center gap-1 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 px-2.5 py-0.5 rounded-full text-xs font-semibold">
               <Clock size={12} /> {loading || loadFailed ? '—' : experts.filter(e => e.is_available).length} {t('online', 'Online')}
             </span>
-            <span className="inline-flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/50 text-[#047857] dark:text-[#D3F881] border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 rounded-full text-xs font-semibold">
+            {canConsult && <span className="inline-flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/50 text-[#047857] dark:text-[#D3F881] border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 rounded-full text-xs font-semibold">
               <Calendar size={12} /> {t("book_instantly")}
-            </span>
+            </span>}
           </div>
         }
       />
+
+      {!canConsult && (
+        <section role="status" className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-2xl p-4 mb-5 text-amber-950 dark:text-amber-100">
+          <h2 className="font-bold">{copy.title}</h2>
+          <p className="text-sm mt-1">{copy[accessReason]}</p>
+          {accessReason === 'expert' && <a href="/expert-dashboard" className="inline-block mt-3 px-4 py-2 min-h-[44px] rounded-xl font-semibold text-white bg-[#096B50]">{copy.expertLink}</a>}
+          {accessReason === 'admin' && <a href="/admin" className="inline-block mt-3 px-4 py-2 min-h-[44px] rounded-xl font-semibold text-white bg-[#096B50]">{copy.adminLink}</a>}
+          {!user && <a href="/login" className="inline-block mt-3 px-4 py-2 min-h-[44px] rounded-xl font-semibold text-white bg-[#096B50]">{copy.loginLink}</a>}
+        </section>
+      )}
 
       <PageTabBar
         tabs={[
           { id: 'experts', label: 'Available Experts', icon: Video, count: loading || loadFailed ? undefined : experts.length },
           { id: 'appointments', label: 'Appointments', icon: Calendar, count: consultationHistory.appointments?.length || 0 },
           { id: 'history', label: 'Consultation History', icon: Clock, count: consultationHistory.calls?.length || 0 },
-        ]}
+        ].filter(tab => canConsult || tab.id === 'experts')}
         activeTab={activeTab}
         onChange={setActiveTab}
       />
@@ -349,7 +439,7 @@ const Consultation = () => {
               <option value="telugu">Telugu</option>
             </select>
           </div>
-          <label className="inline-flex items-center gap-2 bg-[#F7F9F4] border border-[#096B50]/20 rounded-xl px-3 py-1.5 text-xs font-bold text-[#103D32] cursor-pointer">
+          {canConsult && <label className="inline-flex items-center gap-2 bg-[#F7F9F4] border border-[#096B50]/20 rounded-xl px-3 py-1.5 text-xs font-bold text-[#103D32] cursor-pointer">
             <input
               type="checkbox"
               checked={consentShareReports}
@@ -358,14 +448,14 @@ const Consultation = () => {
             />
             <ShieldCheck size={14} className="text-[#096B50]" />
             <span>Share recent crop reports with expert</span>
-          </label>
+          </label>}
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-2 mb-4">
+      {canConsult && <div className="flex flex-wrap gap-2 mb-4">
         <input aria-label="Crop or topic" value={topic} onChange={e => setTopic(e.target.value)} maxLength={500} placeholder="Crop or problem (e.g. Ragi)" className="border rounded-xl px-3 py-2 flex-1 min-w-0" />
         <button disabled={!!callingState.expertId} onClick={() => startCall('auto', 'text', 'Matched expert')} className="bg-[#096B50] text-white px-4 py-2 rounded-xl font-semibold">Find a free expert (chat)</button>
-      </div>
+      </div>}
       {!loading && !loadFailed && !experts.length && <p className="p-4 text-gray-600">No verified experts are listed yet.</p>}
       {loadFailed ? <RetryPanel retry={fetchExperts}/> : loading ? (
         <div className="flex justify-center p-10"><div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#096B50]"></div></div>
@@ -378,6 +468,7 @@ const Consultation = () => {
             const isAudioCalling = isThisCalling && callingState.type === 'audio';
             const isVideoCalling = isThisCalling && callingState.type === 'video';
             const isAnyCalling = Boolean(callingState.expertId);
+            const actionsDisabled = !canConsult || isAnyCalling || !expert.is_available;
 
             return (
               <motion.div
@@ -427,9 +518,9 @@ const Consultation = () => {
                 <div className="mt-auto space-y-2.5">
                   <div className="grid grid-cols-2 gap-3">
                     <button
-                      disabled={isAnyCalling || !expert.is_available}
+                      disabled={actionsDisabled}
                       onClick={() => startCall(expert.id, 'audio', expert.name)}
-                      className={`w-full py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition shadow-sm hover:shadow-md ${
+                      className={`disabled:opacity-50 disabled:cursor-not-allowed w-full py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition shadow-sm hover:shadow-md ${
                         isAudioCalling
                           ? 'bg-emerald-600 text-white animate-pulse'
                           : isAnyCalling
@@ -440,9 +531,9 @@ const Consultation = () => {
                       <PhoneCall size={18} /> {isAudioCalling ? 'Connecting...' : 'Voice'}
                     </button>
                     <button
-                      disabled={isAnyCalling || !expert.is_available}
+                      disabled={actionsDisabled}
                       onClick={() => startCall(expert.id, 'video', expert.name)}
-                      className={`w-full py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition shadow-md hover:shadow-lg ${
+                      className={`disabled:opacity-50 disabled:cursor-not-allowed w-full py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition shadow-md hover:shadow-lg ${
                         isVideoCalling
                           ? 'bg-blue-600 text-white animate-pulse'
                           : isAnyCalling
@@ -453,11 +544,12 @@ const Consultation = () => {
                       <Video size={18} /> {isVideoCalling ? 'Connecting...' : 'Video'}
                     </button>
                   </div>
-                  <button disabled={isAnyCalling || !expert.is_available} onClick={() => startCall(expert.id, 'text', expert.name)} className="w-full py-2 rounded-xl border font-semibold text-emerald-800">Text consultation</button>
+                  <button disabled={actionsDisabled} onClick={() => startCall(expert.id, 'text', expert.name)} className="disabled:opacity-50 disabled:cursor-not-allowed w-full py-2 rounded-xl border font-semibold text-emerald-800">Text consultation</button>
                   <button
                     type="button"
+                    disabled={!canConsult || isAnyCalling}
                     onClick={() => openBooking(expert)}
-                    className="w-full py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-600 hover:border-[#096B50] hover:text-[#096B50] transition flex items-center justify-center gap-1.5"
+                    className="disabled:opacity-50 disabled:cursor-not-allowed w-full py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-600 hover:border-[#096B50] hover:text-[#096B50] transition flex items-center justify-center gap-1.5"
                   >
                     <Calendar size={14} /> Schedule Appointment
                   </button>
@@ -469,7 +561,7 @@ const Consultation = () => {
       )}
 
       {/* ─── My Prescriptions Section ─── */}
-      {user && prescriptions.length > 0 && (
+      {canConsult && prescriptions.length > 0 && (
         <div className="mt-16">
           <div className="flex items-center gap-3 mb-6">
             <div className="w-12 h-12 bg-green-100 rounded-2xl flex items-center justify-center text-green-600 shadow-sm">
@@ -542,7 +634,7 @@ const Consultation = () => {
       )}
 
       {/* Appointments Tab */}
-      {activeTab === 'appointments' && (
+      {canConsult && activeTab === 'appointments' && (
         <div className="bg-white rounded-3xl p-6 border border-gray-100 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -574,7 +666,7 @@ const Consultation = () => {
                   <div className="text-gray-600">{appt.scheduled_time ? new Date(appt.scheduled_time).toLocaleString() : ''}</div>
                   {appt.notes && <div className="text-gray-500 line-clamp-2">{appt.notes}</div>}
                   <div className="flex flex-wrap gap-2">
-                    {appt.room_name && (appt.joinable || ['accepted','in_progress'].includes(appt.status)) && <button className="px-3 py-2 rounded-lg bg-emerald-700 text-white" onClick={() => {setRoomName(appt.room_name); setReviewCallId(appt.id); setCallType(appt.call_type || 'video'); setSelectedExpertName('Scheduled specialist'); setActiveCall(true);}}>Join</button>}
+                    {appt.room_name && (appt.joinable || ['accepted','in_progress'].includes(appt.status)) && <button className="px-3 py-2 rounded-lg bg-emerald-700 text-white" onClick={() => {if (!allowedNow()) return; setRoomName(appt.room_name); setReviewCallId(appt.id); setCallType(appt.call_type || 'video'); setSelectedExpertName('Scheduled specialist'); setActiveCall(true);}}>Join</button>}
                     {appt.status === 'scheduled' && !appt.legacy && <><button className="px-3 py-2 border rounded-lg" onClick={() => {const expert = experts.find(e => e.id === appt.expert_id); if (expert) openBooking(expert, appt); else toast.error('Expert no longer available.');}}>Reschedule</button><button className="px-3 py-2 border rounded-lg text-red-700" onClick={() => cancelAppointment(appt.id)}>Cancel</button></>}
                   </div>
                 </div>
@@ -585,7 +677,7 @@ const Consultation = () => {
       )}
 
       {/* Consultation History Tab */}
-      {activeTab === 'history' && (
+      {canConsult && activeTab === 'history' && (
         <div className="bg-white rounded-3xl p-6 border border-gray-100 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -620,7 +712,7 @@ const Consultation = () => {
       )}
 
       {/* Schedule Appointment Modal */}
-      {showBookModal && bookExpert && (
+      {canConsult && showBookModal && bookExpert && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
@@ -672,7 +764,7 @@ const Consultation = () => {
       )}
 
       {/* ─── Review Modal ─── */}
-      {showReviewModal && (
+      {canConsult && showReviewModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowReviewModal(false)} />
           <div className="relative bg-white rounded-3xl shadow-2xl w-full max-w-md p-8 text-center animate-in fade-in zoom-in duration-300">

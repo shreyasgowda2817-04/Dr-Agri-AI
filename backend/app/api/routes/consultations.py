@@ -58,8 +58,8 @@ def _role(user):
 
 def _farmer(user):
     require_non_guest(user, "request a consultation")
-    if _role(user) != "FARMER":
-        raise HTTPException(403, "Farmer account required")
+    if _role(user) not in policy.REQUESTER_ROLES:
+        raise HTTPException(403, "Farmer or seller account required")
 
 def _expert(user):
     require_non_guest(user, "provide consultations")
@@ -91,7 +91,7 @@ async def _participant(db, call, user):
         raise HTTPException(404, "Consultation not found")
     if is_expert:
         await _expert_doc(db, user.id)
-    elif _role(user) != "FARMER":
+    elif _role(user) not in policy.REQUESTER_ROLES:
         raise HTTPException(403, "Consultation participant required")
     return "expert" if is_expert else "farmer"
 
@@ -746,7 +746,7 @@ async def get_my_active_call(current_user: UserResponse = Depends(get_current_us
     is_expert = _role(current_user) in policy.EXPERT_ROLES
     if is_expert:
         await _expert_doc(db, uid)
-    elif _role(current_user) != "FARMER":
+    elif _role(current_user) not in policy.REQUESTER_ROLES:
         return {"has_active_call": False, "call": None}
     q = {"accepted_by" if is_expert else "farmer_id": {"$in": [uid, policy.identity(uid)]},
         "status": {"$in": ["accepted", "in_progress"] if is_expert else list(policy.ACTIVE)}}

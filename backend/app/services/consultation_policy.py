@@ -4,6 +4,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import re
 from uuid import UUID
 
+# Seller and nursery-manager accounts already have a Farmer Platform workspace.
+# Only these explicit non-staff roles may request their own consultations.
+REQUESTER_ROLES = frozenset({"FARMER", "SELLER", "NURSERY_MANAGER"})
 EXPERT_ROLES = {"AGRONOMY_EXPERT", "EXPERT", "AGRONOMIST", "SPECIALIST", "ADMIN", "SUPER_ADMIN"}
 ACTIVE = ("calling", "accepted", "in_progress")
 TERMINAL = ("completed", "cancelled", "declined", "missed")
