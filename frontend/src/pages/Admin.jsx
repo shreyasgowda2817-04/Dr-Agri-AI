@@ -167,6 +167,7 @@ const Admin = ({ defaultTab = 'overview' }) => {
 
   // Expert Create / Edit modal state
   const [showExpertModal, setShowExpertModal] = useState(false);
+  const [expertEmailError, setExpertEmailError] = useState('');
   const [editingExpert, setEditingExpert] = useState(null);
   const [expertForm, setExpertForm] = useState({
     name: '',
@@ -540,14 +541,17 @@ const Admin = ({ defaultTab = 'overview' }) => {
 
   const handleSaveExpert = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    setExpertEmailError('');
     setSaving(true);
     try {
       if (editingExpert) {
         const res = await api.put(`/admin/users/${editingExpert.id}`, {
           name: expertForm.name,
-          email: expertForm.email || undefined,
+          email: expertForm.email.trim() || undefined,
           languages: expertForm.languages,
         });
+        if (res.data?.id !== editingExpert.id) throw new Error('Update not confirmed');
         toast.success('Expert updated');
         setExperts((prev) => prev.map((x) => (x.id === editingExpert.id ? { ...x, ...(res.data || {}), lang: expertForm.languages } : x)));
       } else {
@@ -564,7 +568,12 @@ const Admin = ({ defaultTab = 'overview' }) => {
       }
       setShowExpertModal(false);
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to save expert');
+      const detail = err.response?.data?.detail;
+      if ([400,409].includes(err.response?.status) && typeof detail === 'string' && /email/i.test(detail)) {
+        setExpertEmailError('Another account already uses this email. Enter an unused address.');
+      } else {
+        toast.error(typeof detail === 'string' ? detail : 'Could not confirm the save. Check the profile before retrying.');
+      }
     } finally {
       setSaving(false);
     }
@@ -760,6 +769,7 @@ const Admin = ({ defaultTab = 'overview' }) => {
           onOpenCreateExpertModal={() => {
             setEditingExpert(null);
             setExpertForm({ name: '', email: '', password: '', languages: 'English, Hindi, Kannada', title: 'Senior Agronomy Specialist', fee_per_consultation: 199 });
+            setExpertEmailError('');
             setShowExpertModal(true);
           }}
           onOpenEditExpertModal={(exp) => {
@@ -768,10 +778,11 @@ const Admin = ({ defaultTab = 'overview' }) => {
               name: exp.name || '',
               email: exp.email || '',
               password: '',
-              languages: exp.lang || exp.languages || 'English',
+              languages: [exp.lang || exp.languages || 'English'].flat().join(', '),
               title: exp.title || 'Senior Agronomy Specialist',
               fee_per_consultation: exp.price || 0,
             });
+            setExpertEmailError('');
             setShowExpertModal(true);
           }}
           onToggleVerifyExpert={async (exp) => {
@@ -1264,8 +1275,20 @@ const Admin = ({ defaultTab = 'overview' }) => {
             <input required type="text" value={expertForm.name} onChange={(e) => setExpertForm({ ...expertForm, name: e.target.value })} className="w-full px-3.5 py-2.5 bg-[#F8FAFC] dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-700 rounded-lg text-sm" />
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1">Email Address</label>
-            <input required={!editingExpert} type="email" value={expertForm.email} onChange={(e) => setExpertForm({ ...expertForm, email: e.target.value })} className="w-full px-3.5 py-2.5 bg-[#F8FAFC] dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-700 rounded-lg text-sm" />
+            <label htmlFor="expert-email" className="block text-xs font-semibold mb-1">Email Address</label>
+            <input id="expert-email" type="email" required={!editingExpert || Boolean(editingExpert.email)}
+              aria-invalid={!!expertEmailError} aria-describedby={expertEmailError ? 'expert-email-error' : undefined}
+              value={expertForm.email} disabled={saving}
+              onChange={e => { setExpertEmailError(''); setExpertForm({ ...expertForm, email:e.target.value }); }}
+              className="w-full px-3.5 py-2.5 bg-[#F8FAFC] dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-700 aria-invalid:border-red-500 rounded-lg text-sm" />
+            {expertEmailError && <div className="mt-2 text-sm">
+              <p id="expert-email-error" role="alert" className="text-red-700 dark:text-red-300">{expertEmailError}</p>
+              {editingExpert?.email && expertForm.email !== editingExpert.email &&
+                <button type="button" className="min-h-11 underline font-semibold text-emerald-800 dark:text-emerald-300"
+                  onClick={() => { setExpertEmailError(''); setExpertForm(prev => ({...prev,email:editingExpert.email})); }}>
+                  Keep original email
+                </button>}
+            </div>}
           </div>
           <div>
             <label className="block text-xs font-semibold mb-1">Spoken Languages</label>

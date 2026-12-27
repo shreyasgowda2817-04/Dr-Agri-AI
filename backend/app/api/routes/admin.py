@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from bson import ObjectId
+from pymongo.errors import DuplicateKeyError
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, EmailStr, Field
 
@@ -342,13 +343,29 @@ async def update_user(
     if resolved_id == str(current_admin.id) and update_dict.get("is_active") is False:
         raise HTTPException(status_code=400, detail="Cannot suspend your own active admin account.")
 
-    if "email" in update_dict and update_dict["email"]:
-        update_dict["email"] = update_dict["email"].strip().lower()
+    email_conflict = "This email is already in use by another account."
+    if update_dict.get("email"):
+        email = update_dict["email"].strip().lower()
+        update_dict["email"] = email
+        owner = await db["users"].find_one({"email": email}, {"_id": 1, "id": 1})
+        if owner and str(owner.get("id") or owner.get("_id")) != resolved_id:
+            raise HTTPException(409, detail=email_conflict)
 
     if "is_verified" in update_dict:
         update_dict["expert_verified"] = bool(update_dict["is_verified"])
 
-    await db["users"].update_one(_build_id_filter(user_id), {"$set": update_dict})
+    # The unique index remains authoritative if two admins submit at once.
+    target = {"_id": existing["_id"]} if "_id" in existing else {"id": resolved_id}
+    try:
+        result = await db["users"].update_one(target, {"$set": update_dict})
+    except DuplicateKeyError as exc:
+        details = exc.details or {}
+        keys = details.get("keyPattern") or details.get("keyValue") or {}
+        if "email" in keys or "index: email_1 " in str(exc):
+            raise HTTPException(409, detail=email_conflict) from None
+        raise HTTPException(409, detail="Another account already uses one of these details.") from None
+    if result.matched_count == 0:
+        raise HTTPException(404, detail="User not found")
 
     if update_dict.get("is_active") is False:
         try:
