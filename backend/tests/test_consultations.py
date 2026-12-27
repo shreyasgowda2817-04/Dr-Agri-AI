@@ -108,8 +108,9 @@ def no_notifications(monkeypatch):
     monkeypatch.setattr(c, "_send_consult_notice", noop)
 
 @pytest.mark.asyncio
-async def test_consultation_lifecycle():
-    db = MockDB(); f = user(); e = await expert(db)
+@pytest.mark.parametrize("role", [UserRole.FARMER, UserRole.SELLER, UserRole.NURSERY_MANAGER])
+async def test_consultation_lifecycle(role):
+    db = MockDB(); f = user(role); e = await expert(db)
     req = c.CallRequest(expert_id=e.id, consent_share_reports=True, request_id=uuid4())
     call = await c.initiate_call(req, f, db)
     assert (await c.initiate_call(req,f,db))["call_id"] == call["call_id"]
@@ -169,8 +170,9 @@ async def test_queue_expiry_and_no_shared_default():
     with pytest.raises(HTTPException): await c.get_farmer_crops(f.id,cid,e,db)
 
 @pytest.mark.asyncio
-async def test_booking_conflicts_and_reschedule():
-    db=MockDB(); f=user(); other=user(); e=await expert(db)
+@pytest.mark.parametrize("role", [UserRole.FARMER, UserRole.SELLER, UserRole.NURSERY_MANAGER])
+async def test_booking_conflicts_and_reschedule(role):
+    db=MockDB(); f=user(role); other=user(); e=await expert(db)
     slot=(await c.get_expert_slots(e.id,f,db))["slots"][0]
     dt=datetime.fromisoformat(slot)
     req=c.AppointmentBookingRequest(expert_id=e.id,scheduled_time=dt,request_id=uuid4())
@@ -205,10 +207,11 @@ async def test_directory_uses_real_profiles_and_fee_bounds():
     assert result["invited_expert_id"]==good.id
 
 @pytest.mark.asyncio
-async def test_socket_requires_authentication_and_rejects_other_farmer(monkeypatch):
+@pytest.mark.parametrize("role", [UserRole.FARMER, UserRole.SELLER, UserRole.NURSERY_MANAGER])
+async def test_socket_requires_authentication_and_rejects_other_farmer(monkeypatch, role):
     import json
     from fastapi import WebSocketDisconnect
-    db=MockDB(); f=user(); e=await expert(db); stranger=user()
+    db=MockDB(); f=user(role); e=await expert(db); stranger=user(UserRole.SELLER)
     result=await c.initiate_call(c.CallRequest(expert_id=e.id),f,db)
     room=result["room_name"]
     class Socket:
@@ -253,3 +256,44 @@ def test_policy_language_crop_and_identity():
     assert not p.same_id("farmer-123","farmer123")
     assert p.same_id("ab53aa29-79b0-4c72-9de8-34bc52c45267","ab53aa2979b04c729de834bc52c45267")
     assert p.public_case_summary([])==("None",None)
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", [UserRole.SELLER, UserRole.NURSERY_MANAGER])
+async def test_dual_workspace_consultation_is_owned_by_requester(role):
+    db=MockDB(); requester=user(role); stranger=user(role); e=await expert(db)
+    result=await c.initiate_call(c.CallRequest(expert_id=e.id, dispatch_queue=False), requester, db)
+    cid=result["call_id"]
+    stored=await db["active_calls"].find_one({"_id":ObjectId(cid)})
+    assert stored["farmer_id"] == requester.id
+    assert (await c.get_my_active_call(requester,db))["call"]["id"] == cid
+    assert not (await c.get_my_active_call(stranger,db))["has_active_call"]
+    assert not (await c.get_farmer_consultation_history(stranger,db))["calls"]
+    assert not await c.get_prescriptions(stranger,db)
+    with pytest.raises(HTTPException) as denied:
+        await c.get_call_status(cid,stranger,db)
+    assert denied.value.status_code == 404
+    with pytest.raises(HTTPException):
+        await c.cancel_call(cid,stranger,db)
+    # Access as a requester must not confer expert permissions.
+    with pytest.raises(HTTPException):
+        await c.accept_call(cid,requester,db)
+    with pytest.raises(HTTPException):
+        await c.get_farmer_crops(stranger.id,cid,requester,db)
+    assert requester.role == role
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role,is_guest", [
+    (UserRole.ADMIN,False), (UserRole.SUPER_ADMIN,False), (UserRole.AGRONOMY_EXPERT,False),
+    (UserRole.DELIVERY_PARTNER,False), (UserRole.WAREHOUSE_MANAGER,False), (UserRole.ADVERTISER,False),
+    (UserRole.FARMER,True), (UserRole.SELLER,True), (UserRole.NURSERY_MANAGER,True),
+])
+async def test_uneligible_accounts_cannot_create_or_read_requester_consultations(role,is_guest):
+    db=MockDB(); account=user(role).model_copy(update={"is_guest":is_guest}); e=await expert(db)
+    with pytest.raises(HTTPException) as denied:
+        await c.initiate_call(c.CallRequest(expert_id=e.id), account, db)
+    assert denied.value.status_code == 403
+    for operation in [c.get_prescriptions(account,db), c.get_farmer_consultation_history(account,db), c.get_expert_slots(e.id,account,db)]:
+        with pytest.raises(HTTPException) as error:
+            await operation
+        assert error.value.status_code == 403
+    assert not db["active_calls"].docs
