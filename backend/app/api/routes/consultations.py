@@ -1378,6 +1378,8 @@ class ConversationRequest(BaseModel):
 
 
 class DirectMessage(BaseModel):
+    reply_to: Optional[str] = Field(default=None, max_length=60)
+    forwarded: bool = False
     id: UUID
     text: str = Field(min_length=1, max_length=1500)
 
@@ -1403,6 +1405,8 @@ async def _thread_collection(db):
 def _summary(row, role):
     other = "expert" if role == "farmer" else "farmer"
     return {"id": str(row["_id"]), "name": row[other + "_name"], "updated": policy.utc(row["updated"]),
+            "expert_id": row["expert_id"], "preview": row.get("preview", ""),
+            "unread_count": row.get(role + "_count", int(bool(row.get(role + "_unread")))),
             "version": row["version"], "unread": row.get(role + "_unread", False)}
 
 
@@ -1448,7 +1452,7 @@ async def inbox(response: Response, current_user=Depends(get_current_user), db=D
     else:
         _farmer(current_user)
     query = {role + "_id": str(current_user.id), "expires": {"$gt": datetime.now(timezone.utc)}, "version": {"$gt": 0}}
-    fields = {k: 1 for k in ("farmer_name", "expert_name", "version", "updated", role + "_unread")}
+    fields = {k: 1 for k in ("farmer_name", "expert_name", "expert_id", "preview", "version", "updated", role + "_unread", role + "_count")}
     rows = await db["consultation_threads"].find(query, fields).sort("updated", -1).limit(100).to_list(100)
     return [_summary(row, role) for row in rows]
 
@@ -1459,7 +1463,7 @@ async def _thread(db, thread_id, user, since=None):
     row = None
     if since is not None and since >= 0:
         row = await rows.find_one({**query, "version": since},
-                                  projection={"farmer_id": 1, "expert_id": 1, "version": 1, "expert_unread": 1, "farmer_unread": 1, "expert_read": 1, "farmer_read": 1, "expert_received": 1, "farmer_received": 1})
+                                  projection={"farmer_id": 1, "expert_id": 1, "version": 1, "expert_unread": 1, "farmer_unread": 1, "expert_read": 1, "farmer_read": 1, "expert_received": 1, "farmer_received": 1, "farmer_seen": 1, "expert_seen": 1, "expert_saved": 1, "farmer_saved": 1})
     if not row:
         row = await rows.find_one(query)
     if not row:
@@ -1477,6 +1481,8 @@ async def read_thread(thread_id: str, response: Response, since: int = -1,
     row, role = await _thread(db, thread_id, current_user, since)
     other = "expert" if role == "farmer" else "farmer"
     return {"version": row["version"], "messages": None if since == row["version"] else row["messages"],
+            "online": bool(_thread_clients.get((str(row["_id"]), other))),
+            "last_seen": policy.utc(row.get(other + "_seen")), "saved": row.get(role + "_saved", []),
             "read": row.get(other + "_read", 0), "received": row.get(other + "_received", 0)}
 
 
@@ -1492,7 +1498,7 @@ async def acknowledge(thread_id: str, req: Receipt, current_user=Depends(get_cur
         raise HTTPException(409, "Refresh messages first")
     fields = {role + "_received": req.version}
     if req.opened:
-        fields.update({role + "_read": req.version, role + "_unread": False})
+        fields.update({role + "_read": req.version, role + "_unread": False, role + "_count": 0})
     if any(row.get(k) != v for k, v in fields.items()):
         result = await db["consultation_threads"].update_one({"_id": row["_id"], "version": req.version},
                                                               {"$set": fields})
@@ -1507,26 +1513,37 @@ async def send_direct(thread_id: str, req: DirectMessage, current_user=Depends(g
     text = req.text.strip()
     if not text:
         raise HTTPException(422, "Message cannot be blank")
-    return await _append_message(thread_id, current_user, db, req.id, "text", text)
+    return await _append_message(thread_id, current_user, db, req.id, "text", text, req.reply_to, req.forwarded)
 
 
-async def _append_message(thread_id, current_user, db, message_id, kind, text):
+def _preview(message):
+    return message["text"][:90] if message.get("kind", "text") == "text" else message["kind"]
+
+
+async def _append_message(thread_id, current_user, db, message_id, kind, text, reply_to=None, forwarded=False):
     for _ in range(4):
         row, role = await _thread(db, thread_id, current_user)
         mid = role + ":" + str(message_id)
         for saved in row["messages"]:
             if saved["id"] == mid:
-                if saved["text"] != text or saved.get("kind", "text") != kind:
+                if (saved["text"] != text or saved.get("kind", "text") != kind
+                        or saved.get("reply_to") != reply_to or saved.get("forwarded", False) != forwarded):
                     raise HTTPException(409, "Message ID already used")
                 return saved
         now = datetime.now(timezone.utc)
+        if reply_to and not any(m["id"] == reply_to and m.get("kind") != "deleted" for m in row["messages"]):
+            raise HTTPException(409, "Original message unavailable")
         message = {"id": mid, "role": role, "text": text, "time": now.isoformat(),
+                   "reply_to": reply_to, "forwarded": forwarded,
                    "kind": kind, "seq": row["version"] + 1}
         other = "expert" if role == "farmer" else "farmer"
+        other_read = other + "_read"
+        unread = sum(m["role"] == role and m.get("seq", 0) > row.get(other_read, 0)
+                     and m.get("kind") != "deleted" for m in row["messages"][-199:])
         # Compare-and-swap keeps simultaneous replies and retries from overwriting each other.
-        result = await db["consultation_threads"].update_one({"_id": row["_id"], "version": row["version"]},
-            {"$set": {"version": row["version"] + 1, "updated": now, "expires": now + timedelta(days=30),
-                      other + "_unread": True, "messages": row["messages"][-199:] + [message]}})
+        result = await db["consultation_threads"].update_one({"_id": row["_id"], "version": row["version"],
+            other_read: row.get(other_read)}, {"$set": {"version": row["version"] + 1, "updated": now, "expires": now + timedelta(days=30),
+                      other + "_unread": True, other + "_count": unread + 1, "preview": _preview(message), "messages": row["messages"][-199:] + [message]}})
         if result.matched_count:
             await _notify_thread(str(row["_id"]), role, "changed")
             return message
@@ -1562,6 +1579,7 @@ async def message_events(websocket: WebSocket, thread_id: str, db=Depends(get_mo
             await websocket.close(code=4408)
             return
         clients.add(websocket)
+        await _notify_thread(tid, role, "changed")
         await websocket.send_json({"type": "ready"})
         last = -10
         clock = asyncio.get_running_loop().time
@@ -1600,10 +1618,13 @@ async def message_events(websocket: WebSocket, thread_id: str, db=Depends(get_mo
             _thread_clients[group].discard(websocket)
             if not _thread_clients[group]:
                 _thread_clients.pop(group)
+                await db["consultation_threads"].update_one({"_id": row["_id"]},
+                    {"$set": {role + "_seen": datetime.now(timezone.utc)}})
+                await _notify_thread(tid, role, "changed")
 
 
 @router.post("/conversations/{thread_id}/media/{kind}/{mid}")
-async def upload_direct(thread_id: str, kind: Literal["photo", "voice"], mid: UUID, request: Request,
+async def upload_direct(thread_id: str, kind: Literal["photo", "voice", "pdf"], mid: UUID, request: Request,
                         current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
     row, role = await _thread(db, thread_id, current_user)
     body = await media.read_media(request, kind)
@@ -1616,10 +1637,108 @@ async def download_direct(thread_id: str, sender: Literal["farmer", "expert"], m
                           current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
     row, _ = await _thread(db, thread_id, current_user)
     key = sender + ":" + str(mid)
-    if any(m["id"] == key and m.get("kind") in ("photo", "voice") for m in row["messages"]):
+    if any(m["id"] == key and m.get("kind") in ("photo", "voice", "pdf") for m in row["messages"]):
         item = await db["conversation_media"].find_one({"_id": str(row["_id"]) + ":" + key,
                                                         "expires": {"$gt": datetime.now(timezone.utc)}})
         if item:
+            if item["kind"] == "pdf":
+                return Response(item["body"], media_type="application/octet-stream", headers={
+                    "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+                    "Content-Disposition": 'attachment; filename="consultation.pdf"'})
             return Response(item["body"], media_type="image/jpeg" if item["kind"] == "photo" else "audio/wav",
                             headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
     raise HTTPException(404, "Attachment expired or unavailable")
+
+
+class MessageAction(BaseModel):
+    message_id: str = Field(min_length=1, max_length=60)
+    action: Literal["edit", "delete", "react", "save", "unsave"]
+    text: str = Field(default="", max_length=1500)
+    reaction: Literal["👍", "❤️", "🙏", "✅", ""] = ""
+
+
+@router.post("/conversations/{thread_id}/actions")
+async def change_message(thread_id: str, req: MessageAction, current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    for _ in range(4):
+        row, role = await _thread(db, thread_id, current_user)
+        messages = row["messages"]
+        msg = next((m for m in messages if m["id"] == req.message_id), None)
+        if not msg or msg.get("kind") == "deleted":
+            raise HTTPException(404, "Message unavailable")
+        query = {"_id": row["_id"], "version": row["version"]}
+        if req.action in ("save", "unsave"):
+            key = role + "_saved"
+            ids = set(row.get(key, []))
+            if req.action == "save":
+                ids.add(msg["id"])
+            else:
+                ids.discard(msg["id"])
+            saved = [m["id"] for m in messages if m["id"] in ids and m.get("kind") != "deleted"]
+            query[key + "_rev"] = row.get(key + "_rev")
+            result = await db["consultation_threads"].update_one(query, {"$set": {
+                key: saved, key + "_rev": row.get(key + "_rev", 0) + 1}})
+            if result.matched_count:
+                return {"saved": saved}
+            continue
+        if req.action == "react":
+            msg.setdefault("reactions", {})[role] = req.reaction
+        else:
+            if msg["role"] != role:
+                raise HTTPException(403, "Only the sender can change this message")
+            if req.action == "edit":
+                if msg.get("kind", "text") != "text" or not req.text.strip():
+                    raise HTTPException(422, "Only nonempty text can be edited")
+                msg.update(text=req.text.strip(), edited=True, seq=row["version"] + 1)
+            else:
+                msg.update(text="", kind="deleted", reactions={}, reply_to=None, forwarded=False, edited=False)
+        fields = {"version": row["version"] + 1, "messages": messages, "preview": _preview(messages[-1])}
+        if req.action in ("delete", "edit"):
+            other = "expert" if role == "farmer" else "farmer"
+            read = other + "_read"
+            query[read] = row.get(read)
+            count = sum(m["role"] == role and m.get("seq", 0) > row.get(read, 0)
+                        and m.get("kind") != "deleted" for m in messages)
+            fields.update({other + "_unread": bool(count), other + "_count": count})
+        result = await db["consultation_threads"].update_one(query, {"$set": fields})
+        if result.matched_count:
+            await _notify_thread(str(row["_id"]), role, "changed")
+            return {"message": msg}
+    raise HTTPException(409, "Please refresh this conversation")
+
+
+@router.get("/conversations/{thread_id}/details")
+async def contact_details(thread_id: str, response: Response, current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    row, role = await _thread(db, thread_id, current_user)
+    other = "expert" if role == "farmer" else "farmer"
+    uid = row[other + "_id"]
+    person = await db["users"].find_one({"$or": [{"id": uid}, _id(uid)]}) or {}
+    profile = person.get("expert_profile") or {} if other == "expert" else {}
+    avatar = str(person.get("avatar_url") or "")
+    return {"name": row[other + "_name"], "role": other, "title": profile.get("title"),
+            "languages": person.get("languages") or profile.get("languages") or [],
+            "avatar": avatar if avatar.startswith(("https://res.cloudinary.com/", "https://lh3.googleusercontent.com/")) else None}
+
+
+@router.get("/conversations/{thread_id}/share-options")
+async def share_options(thread_id: str, response: Response, current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    row, role = await _thread(db, thread_id, current_user)
+    options = []
+    if role == "farmer":
+        for collection, kind, fields in [
+            ("disease_reports", "scan", ("crop_name", "disease_name", "severity")),
+            ("crops", "stage", ("crop_name", "crop_stage", "growth_stage", "stage"))]:
+            docs = await db[collection].find({"user_id": row["farmer_id"]},
+                {key: 1 for key in (*fields, "created_at")}).sort("created_at", -1).limit(10).to_list(10)
+            for doc in docs:
+                values = [str(doc[k])[:180] for k in fields if doc.get(k)]
+                if values:
+                    options.append({"kind": kind, "text": " · ".join(values), "date": doc.get("created_at")})
+    prescriptions = await db["prescriptions"].find({"farmer_id": row["farmer_id"], "expert_id": row["expert_id"]},
+        {"diagnosis": 1, "notes": 1, "precautions": 1, "created_at": 1}).sort("created_at", -1).limit(10).to_list(10)
+    for doc in prescriptions:
+        content = "\n".join(str(doc[k]) for k in ("diagnosis", "notes", "precautions") if doc.get(k))
+        if content and len(content) <= 1350:
+            options.append({"kind": "prescription", "text": content, "date": doc.get("created_at")})
+    return options

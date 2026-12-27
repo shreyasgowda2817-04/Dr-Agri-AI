@@ -488,9 +488,74 @@ async def test_typing_is_scoped_and_cannot_inject_messages(monkeypatch):
     peer, sender = Socket(), Socket()
     monkeypatch.setattr(c, "_thread_clients", {(tid, "expert"): {peer}})
     await c.message_events(sender, tid, db)
-    assert sender.closed == [4400] and peer.sent == [{"type":"typing"}]
+    assert sender.closed == [4400] and peer.sent == [{"type":"changed"}, {"type":"typing"}, {"type":"changed"}]
     assert (tid, "farmer") not in c._thread_clients
     actor = user()
     denied = Socket()
     await c.message_events(denied, tid, db)
-    assert denied.closed == [4403] and len(peer.sent) == 1
+    assert denied.closed == [4403] and len(peer.sent) == 3
+
+
+@pytest.mark.asyncio
+async def test_advanced_chat_preserves_privacy_and_sender_ownership():
+    db, farmer = MockDB(), user()
+    specialist = await expert(db)
+    tid = (await c.open_conversation(c.ConversationRequest(expert_id=specialist.id), farmer, db))["id"]
+    msg = await c.send_direct(tid, c.DirectMessage(id=uuid4(), text="Ragi"), farmer, db)
+
+    async def act(actor, action, **params):
+        return await c.change_message(tid, c.MessageAction(message_id=msg["id"], action=action, **params), actor, db)
+
+    for actor, action in ((user(), "save"), (specialist, "edit"), (specialist, "delete")):
+        with pytest.raises(HTTPException):
+            await act(actor, action, text="No")
+    await act(specialist, "save")
+    await act(specialist, "react", reaction="👍")
+    assert (await c.read_thread(tid, c.Response(), -1, specialist, db))["saved"] == [msg["id"]]
+    assert not (await c.read_thread(tid, c.Response(), -1, farmer, db))["saved"]
+    await act(farmer, "edit", text="Finger millet")
+    info = (await c.inbox(c.Response(), specialist, db))[0]
+    assert info["preview"] == "Finger millet" and info["unread_count"] == 1
+    reply = await c.send_direct(tid, c.DirectMessage(id=uuid4(), text="Hello", reply_to=msg["id"]), specialist, db)
+    assert reply["reply_to"] == msg["id"]
+    await act(farmer, "delete")
+    data = await c.read_thread(tid, c.Response(), -1, specialist, db)
+    assert data["messages"][0]["kind"] == "deleted"
+    assert "Finger millet" not in str(data)
+    with pytest.raises(HTTPException):
+        await c.send_direct(tid, c.DirectMessage(id=uuid4(), text="Hello", reply_to=msg["id"]), specialist, db)
+
+
+@pytest.mark.asyncio
+async def test_record_picker_never_shares_by_opening_or_lists_another_farm():
+    db, farmer = MockDB(), user()
+    specialist = await expert(db)
+    tid = (await c.open_conversation(c.ConversationRequest(expert_id=specialist.id), farmer, db))["id"]
+    for uid, crop in [(farmer.id,"Ragi"),(user().id,"Private")]:
+        await db["disease_reports"].insert_one({"crop_name":crop,"user_id":uid,"image_url":"secret"})
+    await db["prescriptions"].insert_one({"farmer_id":farmer.id,"expert_id":"different","notes":"Private"})
+    options = await c.share_options(tid, c.Response(), farmer, db)
+    assert [item["text"] for item in options] == ["Ragi"]
+    assert not await c.share_options(tid, c.Response(), specialist, db)
+    assert not db["consultation_threads"].docs[0]["messages"]
+    with pytest.raises(HTTPException):
+        await c.share_options(tid, c.Response(), user(), db)
+
+
+@pytest.mark.asyncio
+async def test_pdf_is_download_only_and_removed_from_chat_on_delete():
+    db, farmer = MockDB(), user()
+    specialist = await expert(db)
+    tid = (await c.open_conversation(c.ConversationRequest(expert_id=specialist.id), farmer, db))["id"]
+    with pytest.raises(HTTPException):
+        c.media.clean_media("pdf", b"not a pdf")
+    class Upload:
+        async def stream(self):
+            yield b"%PDF-1.7\n%%EOF"
+    mid = uuid4()
+    msg = await c.upload_direct(tid,"pdf",mid,Upload(),farmer,db)
+    response = await c.download_direct(tid,"farmer",mid,specialist,db)
+    assert response.headers["content-disposition"].startswith("attachment;")
+    await c.change_message(tid,c.MessageAction(message_id=msg["id"],action="delete"),farmer,db)
+    with pytest.raises(HTTPException):
+        await c.download_direct(tid,"farmer",mid,specialist,db)

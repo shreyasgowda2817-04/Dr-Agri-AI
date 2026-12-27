@@ -205,7 +205,7 @@ const ConsultationWorkspace = ({ user, role }) => {
 
   const [callingState, setCallingState] = useState({ expertId: null, type: null });
 
-  const startCall = async (expertId, type = 'video', expertName = '') => {
+  const startCall = async (expertId, type = 'video', expertName = '', fromChat = false) => {
     if (!allowedNow()) return;
 
     if (busyRef.current) return;
@@ -213,10 +213,10 @@ const ConsultationWorkspace = ({ user, role }) => {
     setCallingState({ expertId, type });
     setSelectedExpertName(expertName || 'Matched specialist');
     try {
-      const payload = { expert_id: expertId, call_type: type, crop_issue: topic,
+      const payload = { expert_id: expertId, call_type: type, crop_issue: fromChat ? '' : topic,
         max_fee: expertId === 'auto' ? 0 : Number(experts.find(e => e.id === expertId)?.price || 0),
-        dispatch_queue: expertId === 'auto', consent_share_reports: consentShareReports };
-      if (langFilter !== 'all') payload.preferred_language = langFilter;
+        dispatch_queue: expertId === 'auto', consent_share_reports: !fromChat && consentShareReports };
+      if (!fromChat && langFilter !== 'all') payload.preferred_language = langFilter;
       if (type === 'text' && payload.max_fee === 0) {
         const { data } = await api.post('/consultations/conversations', {
           expert_id: expertId, preferred_language: payload.preferred_language, crop_issue: topic,
@@ -232,6 +232,7 @@ const ConsultationWorkspace = ({ user, role }) => {
       const res = await api.post('/consultations/call', { ...payload, request_id: callRequest.current.id });
       if (!allowedNow()) return;
       if (!res.data?.room_name || !res.data?.call_id) throw new Error('No consultation confirmed');
+      if (fromChat) inbox.open(null);
       setRoomName(res.data.room_name);
       setReviewCallId(res.data.call_id);
       setCallType(res.data.call_type || type);
@@ -442,7 +443,15 @@ const ConsultationWorkspace = ({ user, role }) => {
         onChange={setActiveTab}
       />
 
-      {canConsult && activeTab === 'messages' && <ExpertMessages inbox={inbox} role="farmer" />}
+      {canConsult && activeTab === 'messages' && <ExpertMessages inbox={inbox} role="farmer"
+        onCall={(thread,type) => {
+          const expert = experts.find(item => String(item.id) === thread.expert_id);
+          if (!expert?.is_available || Number(expert.price) !== 0) {
+            toast.info('Check current availability and fees in Available Experts.');
+            return;
+          }
+          return startCall(expert.id, type, expert.name, true);
+        }} />}
       {activeTab === 'experts' && (
       <>
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
