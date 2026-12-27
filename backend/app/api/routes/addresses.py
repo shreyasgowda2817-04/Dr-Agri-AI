@@ -2,23 +2,28 @@
 Customer Saved Delivery Address Book API (/api/v1/addresses).
 
 Strictly scoped to the authenticated user:
-- Stores structured rural/urban Indian addresses (street, village, taluk, district, PIN, landmark, instructions).
+- Stores structured rural/urban Indian addresses (house number, apartment, street, village, post office, taluk, district, state, PIN, landmark, instructions).
 - Validates optional GPS pin coordinates via validate_coords (never substitutes (0, 0) or defaults).
 - Maintains a single default address per user cleanly.
 """
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.api.dependencies import get_current_user
 from app.core.database import get_mongo_db
 from app.models.user import UserResponse
+from app.services.address_validation import (
+    extract_address_fields,
+    format_delivery_address,
+    validate_indian_pincode,
+)
 from app.services.delivery_engine import serialize_dt, validate_coords
 
 router = APIRouter()
@@ -29,12 +34,19 @@ class AddressPayload(BaseModel):
     address_type: Optional[str] = Field(default="Farm", max_length=30)
     recipient_name: Optional[str] = Field(default=None, max_length=80)
     phone: Optional[str] = Field(default=None, max_length=24)
-    street_address: str = Field(min_length=2, max_length=240)
+    recipient_phone: Optional[str] = Field(default=None, max_length=24)
+    house_number: Optional[str] = Field(default=None, max_length=60)
+    apartment_number: Optional[str] = Field(default=None, max_length=60)
+    street_name: Optional[str] = Field(default=None, max_length=160)
+    street_address: Optional[str] = Field(default=None, max_length=240)
+    shipping_address: Optional[str] = Field(default=None, max_length=240)
     village: Optional[str] = Field(default=None, max_length=80)
+    post_office: Optional[str] = Field(default=None, max_length=80)
     taluk: Optional[str] = Field(default=None, max_length=80)
     district: Optional[str] = Field(default=None, max_length=80)
     state: Optional[str] = Field(default="Karnataka", max_length=80)
-    pincode: Optional[str] = Field(default=None, max_length=12)
+    pincode: Optional[Any] = None
+    pin_code: Optional[Any] = None
     landmark: Optional[str] = Field(default=None, max_length=160)
     delivery_instructions: Optional[str] = Field(default=None, max_length=240)
     lat: Optional[float] = None
@@ -44,20 +56,32 @@ class AddressPayload(BaseModel):
 
 def _serialize_address(doc: Dict[str, Any]) -> Dict[str, Any]:
     lat, lng, has_coords = validate_coords(doc.get("lat"), doc.get("lng"))
+    norm = extract_address_fields(doc)
+    raw_pin = doc.get("pincode")
+    pin_str = str(raw_pin).strip() if raw_pin is not None else norm["pincode"]
+    norm["pincode"] = pin_str
+    formatted = format_delivery_address(norm)
+    phone_val = norm["phone"] or None
     return {
         "id": str(doc.get("id") or doc.get("_id")),
         "label": doc.get("label") or "Home",
         "address_type": doc.get("address_type") or "Farm",
-        "recipient_name": doc.get("recipient_name"),
-        "phone": doc.get("phone"),
-        "street_address": doc.get("street_address") or "",
-        "village": doc.get("village") or "",
-        "taluk": doc.get("taluk") or "",
-        "district": doc.get("district") or "",
-        "state": doc.get("state") or "Karnataka",
-        "pincode": doc.get("pincode") or "",
-        "landmark": doc.get("landmark") or "",
-        "delivery_instructions": doc.get("delivery_instructions") or "",
+        "recipient_name": norm["recipient_name"] or None,
+        "phone": phone_val,
+        "recipient_phone": phone_val,
+        "house_number": norm["house_number"],
+        "apartment_number": norm["apartment_number"],
+        "street_name": norm["street_name"],
+        "street_address": norm["street_address"] or formatted,
+        "formatted_address": formatted,
+        "village": norm["village"],
+        "post_office": norm["post_office"],
+        "taluk": norm["taluk"],
+        "district": norm["district"],
+        "state": norm["state"] or "Karnataka",
+        "pincode": pin_str,
+        "landmark": norm["landmark"],
+        "delivery_instructions": norm["delivery_instructions"],
         "lat": lat if has_coords else None,
         "lng": lng if has_coords else None,
         "has_coordinates": has_coords,
@@ -74,6 +98,40 @@ def _clean_coords(lat: Optional[float], lng: Optional[float]):
     if not ok:
         raise HTTPException(status_code=400, detail="Invalid GPS coordinates provided. Please re-pin your location.")
     return c_lat, c_lng
+
+
+def _validate_saved_address_payload(payload: AddressPayload, fallback_name: Optional[str], fallback_phone: Optional[str]):
+    fields = extract_address_fields(payload, fallback_name=fallback_name, fallback_phone=fallback_phone)
+    field_errors: Dict[str, str] = {}
+    missing_fields = []
+
+    pin_val, pin_err = validate_indian_pincode(fields.get("raw_pincode"), required=False)
+    if pin_err:
+        field_errors["pincode"] = pin_err
+        missing_fields.append("pincode")
+    fields["pincode"] = pin_val or ""
+
+    has_premise = bool(
+        (fields["street_address"] and len(fields["street_address"]) >= 2)
+        or (fields["house_number"] and (fields["village"] or fields["street_name"] or fields["district"]))
+        or (fields["village"] and len(fields["village"]) >= 2)
+        or (fields["street_name"] and len(fields["street_name"]) >= 2)
+    )
+    if not has_premise:
+        field_errors["village"] = "Enter your village/town, house number, or street address."
+        missing_fields.append("village")
+
+    if field_errors:
+        return None, JSONResponse(
+            status_code=400,
+            content={
+                "detail": next(iter(field_errors.values())),
+                "error_type": "address_validation",
+                "missing_fields": missing_fields,
+                "field_errors": field_errors,
+            },
+        )
+    return fields, None
 
 
 @router.get("")
@@ -101,9 +159,12 @@ async def create_saved_address(
         raise HTTPException(status_code=400, detail="Maximum of 15 saved addresses allowed per account.")
 
     c_lat, c_lng = _clean_coords(payload.lat, payload.lng)
-    pin_clean = (payload.pincode or "").strip()
-    if pin_clean and not re.match(r"^[1-9]\d{5}$", pin_clean):
-        raise HTTPException(status_code=400, detail="PIN code must be a valid 6-digit Indian postal code.")
+    fields, err_resp = _validate_saved_address_payload(
+        payload, current_user.name, getattr(current_user, "phone", None)
+    )
+    if err_resp is not None:
+        return err_resp
+
     make_default = bool(payload.is_default or existing_count == 0)
     now_dt = datetime.now(timezone.utc)
 
@@ -115,16 +176,20 @@ async def create_saved_address(
         "user_id": uid,
         "label": payload.label.strip(),
         "address_type": (payload.address_type or "Farm").strip(),
-        "recipient_name": (payload.recipient_name or current_user.name or "").strip() or None,
-        "phone": (payload.phone or getattr(current_user, "phone", None) or "").strip() or None,
-        "street_address": payload.street_address.strip(),
-        "village": (payload.village or "").strip(),
-        "taluk": (payload.taluk or "").strip(),
-        "district": (payload.district or "").strip(),
-        "state": (payload.state or "Karnataka").strip(),
-        "pincode": pin_clean,
-        "landmark": (payload.landmark or "").strip(),
-        "delivery_instructions": (payload.delivery_instructions or "").strip(),
+        "recipient_name": fields["recipient_name"] or None,
+        "phone": fields["phone"] or None,
+        "house_number": fields["house_number"],
+        "apartment_number": fields["apartment_number"],
+        "street_name": fields["street_name"],
+        "street_address": fields["street_address"],
+        "village": fields["village"],
+        "post_office": fields["post_office"],
+        "taluk": fields["taluk"],
+        "district": fields["district"],
+        "state": fields["state"] or "Karnataka",
+        "pincode": fields["pincode"],
+        "landmark": fields["landmark"],
+        "delivery_instructions": fields["delivery_instructions"],
         "lat": c_lat,
         "lng": c_lng,
         "is_default": make_default,
@@ -148,9 +213,12 @@ async def update_saved_address(
         raise HTTPException(status_code=404, detail="Saved address not found")
 
     c_lat, c_lng = _clean_coords(payload.lat, payload.lng)
-    pin_clean = (payload.pincode or "").strip()
-    if pin_clean and not re.match(r"^[1-9]\d{5}$", pin_clean):
-        raise HTTPException(status_code=400, detail="PIN code must be a valid 6-digit Indian postal code.")
+    fields, err_resp = _validate_saved_address_payload(
+        payload, existing.get("recipient_name"), existing.get("phone")
+    )
+    if err_resp is not None:
+        return err_resp
+
     now_dt = datetime.now(timezone.utc)
     if payload.is_default:
         await db["saved_addresses"].update_many({"user_id": uid, "is_default": True}, {"$set": {"is_default": False}})
@@ -158,16 +226,20 @@ async def update_saved_address(
     updates = {
         "label": payload.label.strip(),
         "address_type": (payload.address_type or existing.get("address_type") or "Farm").strip(),
-        "recipient_name": (payload.recipient_name or existing.get("recipient_name") or "").strip() or None,
-        "phone": (payload.phone or existing.get("phone") or "").strip() or None,
-        "street_address": payload.street_address.strip(),
-        "village": (payload.village or "").strip(),
-        "taluk": (payload.taluk or "").strip(),
-        "district": (payload.district or "").strip(),
-        "state": (payload.state or existing.get("state") or "Karnataka").strip(),
-        "pincode": pin_clean,
-        "landmark": (payload.landmark or "").strip(),
-        "delivery_instructions": (payload.delivery_instructions or "").strip(),
+        "recipient_name": fields["recipient_name"] or None,
+        "phone": fields["phone"] or None,
+        "house_number": fields["house_number"],
+        "apartment_number": fields["apartment_number"],
+        "street_name": fields["street_name"],
+        "street_address": fields["street_address"],
+        "village": fields["village"],
+        "post_office": fields["post_office"],
+        "taluk": fields["taluk"],
+        "district": fields["district"],
+        "state": fields["state"] or existing.get("state") or "Karnataka",
+        "pincode": fields["pincode"],
+        "landmark": fields["landmark"],
+        "delivery_instructions": fields["delivery_instructions"],
         "lat": c_lat,
         "lng": c_lng,
         "is_default": bool(payload.is_default or existing.get("is_default")),

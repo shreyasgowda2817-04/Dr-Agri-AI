@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 
 import razorpay
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.api.dependencies import get_current_user, require_non_guest
@@ -12,6 +13,7 @@ from app.core.config import settings
 from app.core.database import get_mongo_db
 from app.models.mongo_models import MongoInventoryLog, MongoOrder, MongoShipment
 from app.models.user import UserResponse
+from app.services.address_validation import validate_delivery_address, validate_indian_pincode
 from app.services.email import send_purchase_receipt
 from app.services.delivery_engine import (
     _ensure_utc,
@@ -57,17 +59,26 @@ class CheckoutRequest(BaseModel):
     payment_method: str = "card"  # card, upi, cod
     delivery_slot: str = "standard"  # standard, express
     shipping_address: str | None = None
+    street_address: Optional[str] = None
+    house_number: Optional[str] = None
+    apartment_number: Optional[str] = None
+    street_name: Optional[str] = None
     recipient_name: Optional[str] = None
     recipient_phone: Optional[str] = None
+    phone: Optional[str] = None
     village: Optional[str] = None
+    post_office: Optional[str] = None
     taluk: Optional[str] = None
     district: Optional[str] = None
     state: Optional[str] = None
-    pincode: Optional[str] = None
+    pincode: Optional[Any] = None
+    pin_code: Optional[Any] = None
     landmark: Optional[str] = None
     delivery_instructions: Optional[str] = None
     delivery_lat: Optional[float] = None
     delivery_lng: Optional[float] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
     idempotency_key: Optional[str] = None
 
 
@@ -374,19 +385,22 @@ async def get_checkout_quote(
         else:
             coupon_reason = ev["reason"]
 
-    v_lat, v_lng, has_coords = validate_coords(request.delivery_lat, request.delivery_lng)
+    raw_lat = request.delivery_lat if request.delivery_lat is not None else request.lat
+    raw_lng = request.delivery_lng if request.delivery_lng is not None else request.lng
+    v_lat, v_lng, has_coords = validate_coords(raw_lat, raw_lng)
     cfg = await get_delivery_settings(db)
     dist_km = haversine_km(cfg.get("pickup_lat"), cfg.get("pickup_lng"), v_lat, v_lng) if has_coords else None
     delivery_fee = calculate_delivery_charge(max(0.0, subtotal - discount_applied), dist_km, cfg)
     if request.delivery_slot == "express":
         delivery_fee = round(delivery_fee + 35.0, 2)
 
-    pin = str(request.pincode or "").strip()
+    raw_pin = request.pincode if request.pincode is not None else request.pin_code
+    pin_clean, pin_err = validate_indian_pincode(raw_pin, required=False)
     serviceability_warnings: List[str] = []
     has_nursery = any(str(it.get("category") or "").strip().lower() == "nursery" for it in verified_items)
-    if pin and (not pin.isdigit() or len(pin) != 6):
-        serviceability_warnings.append("PIN code must be a valid 6-digit postal code.")
-    elif pin and has_nursery and not pin.startswith(("5", "6")):
+    if pin_err:
+        serviceability_warnings.append(pin_err)
+    elif pin_clean and has_nursery and not pin_clean.startswith(("5", "6")):
         serviceability_warnings.append("Live nursery saplings ship only within South India hub PIN codes (5xxxxx–6xxxxx).")
 
     total_amount = round(max(0.0, subtotal - discount_applied + delivery_fee), 2)
@@ -451,9 +465,30 @@ async def create_checkout_session(
             discount_applied = ev["discount"]
             applied_coupon_doc = ev["coupon"]
 
-    v_lat, v_lng, has_coords = validate_coords(request.delivery_lat, request.delivery_lng)
-    if (request.delivery_lat is not None or request.delivery_lng is not None) and not has_coords:
+    raw_lat = request.delivery_lat if request.delivery_lat is not None else request.lat
+    raw_lng = request.delivery_lng if request.delivery_lng is not None else request.lng
+    v_lat, v_lng, has_coords = validate_coords(raw_lat, raw_lng)
+    if (raw_lat is not None or raw_lng is not None) and not has_coords:
         raise HTTPException(status_code=400, detail="Provided delivery GPS coordinates are invalid.")
+
+    addr_ok, norm_addr, field_errors, missing_fields, addr_err_msg = validate_delivery_address(
+        request,
+        require_pincode=True,
+        require_structured_rural_or_street=True,
+        fallback_location=None,
+        fallback_name=current_user.name,
+        fallback_phone=getattr(current_user, "phone", None),
+    )
+    if not addr_ok:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "detail": addr_err_msg,
+                "error_type": "address_validation",
+                "missing_fields": missing_fields,
+                "field_errors": field_errors,
+            },
+        )
 
     cfg = await get_delivery_settings(db)
     dist_km = haversine_km(cfg.get("pickup_lat"), cfg.get("pickup_lng"), v_lat, v_lng) if has_coords else None
@@ -464,13 +499,20 @@ async def create_checkout_session(
     order_ref = "ORD-" + str(uuid.uuid4())[:8].upper()
     is_cod = request.payment_method == "cod"
 
-    if request.pincode and request.pincode.strip():
-        pin_clean = request.pincode.strip()
-        if not pin_clean.isdigit() or len(pin_clean) != 6:
-            raise HTTPException(status_code=400, detail="Delivery PIN code must be a valid 6-digit postal code.")
-        has_nursery = any(str(it.get("category") or "").strip().lower() == "nursery" for it in verified_items)
-        if has_nursery and not pin_clean.startswith(("5", "6")):
-            raise HTTPException(status_code=400, detail="Live nursery saplings ship only within South India hub PIN codes (5xxxxx–6xxxxx).")
+    pin_clean = norm_addr["pincode"]
+    has_nursery = any(str(it.get("category") or "").strip().lower() == "nursery" for it in verified_items)
+    if has_nursery and not pin_clean.startswith(("5", "6")):
+        return JSONResponse(
+            status_code=400,
+            content={
+                "detail": "Live nursery saplings ship only within South India hub PIN codes (5xxxxx–6xxxxx).",
+                "error_type": "address_validation",
+                "missing_fields": ["pincode"],
+                "field_errors": {
+                    "pincode": "Live nursery saplings ship only within South India hub PIN codes (5xxxxx–6xxxxx)."
+                },
+            },
+        )
 
     rzp_order = None
     if not is_cod:
@@ -486,10 +528,7 @@ async def create_checkout_session(
         )
 
     now_dt = datetime.now(timezone.utc)
-    addr_parts = [p.strip() for p in [request.shipping_address, request.village, request.taluk, request.district, request.state, request.pincode] if p and p.strip()]
-    display_addr = request.shipping_address.strip() if request.shipping_address and request.shipping_address.strip() else (", ".join(addr_parts) or (current_user.location or ""))
-    if len(display_addr.strip()) < 5:
-        raise HTTPException(status_code=400, detail="Please enter a complete delivery street or village address and PIN code.")
+    display_addr = norm_addr["formatted_address"]
 
     new_order = MongoOrder(
         user_id=uid,
@@ -517,15 +556,19 @@ async def create_checkout_session(
         "gst_total": gst_total,
         "delivery_status": "Order Placed",
         "payment_status": "cod_pending" if is_cod else "pending",
-        "recipient_name": request.recipient_name or current_user.name,
-        "recipient_phone": request.recipient_phone or getattr(current_user, "phone", None),
-        "village": request.village,
-        "taluk": request.taluk,
-        "district": request.district,
-        "state": request.state,
-        "pincode": request.pincode,
-        "landmark": request.landmark,
-        "delivery_instructions": request.delivery_instructions,
+        "recipient_name": norm_addr["recipient_name"] or current_user.name,
+        "recipient_phone": norm_addr["recipient_phone"] or getattr(current_user, "phone", None),
+        "house_number": norm_addr["house_number"] or None,
+        "apartment_number": norm_addr["apartment_number"] or None,
+        "street_name": norm_addr["street_name"] or None,
+        "village": norm_addr["village"] or None,
+        "post_office": norm_addr["post_office"] or None,
+        "taluk": norm_addr["taluk"] or None,
+        "district": norm_addr["district"] or None,
+        "state": norm_addr["state"] or None,
+        "pincode": pin_clean,
+        "landmark": norm_addr["landmark"] or None,
+        "delivery_instructions": norm_addr["delivery_instructions"] or None,
         "delivery_lat": v_lat if has_coords else None,
         "delivery_lng": v_lng if has_coords else None,
         "expected_delivery": now_dt + timedelta(days=1 if request.delivery_slot == "express" else 3),

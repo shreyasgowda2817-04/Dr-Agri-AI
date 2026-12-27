@@ -1444,13 +1444,25 @@ class OrderItem(BaseModel):
 class OrderRequest(BaseModel):
     items: List[OrderItem]
     total_amount: float = 0.0
-    shipping_address: str
+    shipping_address: Optional[str] = None
+    street_address: Optional[str] = None
+    house_number: Optional[str] = None
+    apartment_number: Optional[str] = None
+    street_name: Optional[str] = None
+    recipient_name: Optional[str] = None
+    recipient_phone: Optional[str] = None
+    phone: Optional[str] = None
     lat: Optional[float] = None
     lng: Optional[float] = None
+    delivery_lat: Optional[float] = None
+    delivery_lng: Optional[float] = None
     village: Optional[str] = None
+    post_office: Optional[str] = None
     taluk: Optional[str] = None
     district: Optional[str] = None
-    pincode: Optional[str] = None
+    state: Optional[str] = None
+    pincode: Optional[Any] = None
+    pin_code: Optional[Any] = None
     landmark: Optional[str] = None
     delivery_instructions: Optional[str] = None
 
@@ -1458,14 +1470,36 @@ class OrderRequest(BaseModel):
 @router.post("/orders")
 async def create_order(order: OrderRequest, current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
     """Creates a new marketplace order with atomic stock deduction and strictly server-verified pricing."""
+    from fastapi.responses import JSONResponse
+    from app.services.address_validation import validate_delivery_address
+
     require_non_guest(current_user, "place marketplace orders")
     if not order.items:
         raise HTTPException(status_code=400, detail="Order must contain at least one item.")
-    if not order.shipping_address or len(order.shipping_address.strip()) < 5:
-        raise HTTPException(status_code=400, detail="Valid delivery street or village address is required.")
+
+    addr_ok, norm_addr, field_errors, missing_fields, err_msg = validate_delivery_address(
+        order,
+        require_pincode=False,
+        require_structured_rural_or_street=True,
+        fallback_location=None,
+        fallback_name=current_user.name,
+        fallback_phone=getattr(current_user, "phone", None),
+    )
+    if not addr_ok:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "detail": err_msg,
+                "error_type": "address_validation",
+                "missing_fields": missing_fields,
+                "field_errors": field_errors,
+            },
+        )
 
     ref_code = "ORD-" + "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
-    v_lat, v_lng, has_coords = validate_coords(order.lat, order.lng)
+    raw_lat = order.delivery_lat if order.delivery_lat is not None else order.lat
+    raw_lng = order.delivery_lng if order.delivery_lng is not None else order.lng
+    v_lat, v_lng, has_coords = validate_coords(raw_lat, raw_lng)
     now_dt = datetime.now(timezone.utc)
 
     verified_items = []
@@ -1536,7 +1570,7 @@ async def create_order(order: OrderRequest, current_user: UserResponse = Depends
         total_amount=final_total,
         payment_method="cod",
         status="completed",
-        shipping_address=order.shipping_address.strip(),
+        shipping_address=norm_addr["formatted_address"],
         invoice_number=f"INV-{ref_code}",
         created_at=now_dt,
     )
@@ -1546,14 +1580,21 @@ async def create_order(order: OrderRequest, current_user: UserResponse = Depends
         "stock_deducted": bool(deducted_records),
         "delivery_status": "Order Placed",
         "payment_status": "cod_pending",
+        "recipient_name": norm_addr["recipient_name"] or current_user.name,
+        "recipient_phone": norm_addr["recipient_phone"] or getattr(current_user, "phone", None),
+        "house_number": norm_addr["house_number"] or None,
+        "apartment_number": norm_addr["apartment_number"] or None,
+        "street_name": norm_addr["street_name"] or None,
         "delivery_lat": v_lat if has_coords else None,
         "delivery_lng": v_lng if has_coords else None,
-        "village": order.village,
-        "taluk": order.taluk,
-        "district": order.district,
-        "pincode": order.pincode,
-        "landmark": order.landmark,
-        "delivery_instructions": order.delivery_instructions,
+        "village": norm_addr["village"] or None,
+        "post_office": norm_addr["post_office"] or None,
+        "taluk": norm_addr["taluk"] or None,
+        "district": norm_addr["district"] or None,
+        "state": norm_addr["state"] or None,
+        "pincode": norm_addr["pincode"] or None,
+        "landmark": norm_addr["landmark"] or None,
+        "delivery_instructions": norm_addr["delivery_instructions"] or None,
         "updated_at": now_dt,
     })
     await db["orders"].insert_one(order_dict)

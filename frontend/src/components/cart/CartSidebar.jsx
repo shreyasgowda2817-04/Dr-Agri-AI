@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Trash2, Plus, Minus, ShoppingCart, CreditCard, Banknote, QrCode, Tag, MapPin, ChevronDown, ChevronUp, BookmarkPlus, ArrowRight } from 'lucide-react';
@@ -9,10 +9,19 @@ import api from '../../services/api';
 import { toast } from 'react-toastify';
 import { useNavigate } from 'react-router-dom';
 import AddressPinPickerModal from './AddressPinPickerModal';
+import {
+  buildAddressPayload,
+  classifyCheckoutError,
+  formatDeliveryAddress,
+  getLangCode,
+  isValidIndianPin,
+  msgFor,
+  normalizePinInput,
+} from '../../pages/marketplace/addressUtils';
 
 const CartSidebar = () => {
-  const { t } = useTranslation();
-  
+  const { t, i18n } = useTranslation();
+  const lang = getLangCode(i18n?.language);
 
   const { items, totalAmount, isOpen } = useSelector((state) => state.cart);
   const dispatch = useDispatch();
@@ -27,9 +36,11 @@ const CartSidebar = () => {
     () => localStorage.getItem('dr_agri_delivery_address') || user?.location || ''
   );
   const [village, setVillage] = useState(user?.village || '');
+  const [postOffice, setPostOffice] = useState('');
   const [taluk, setTaluk] = useState('');
   const [district, setDistrict] = useState(user?.district || '');
-  const [pincode, setPincode] = useState('');
+  const [stateName, setStateName] = useState('Karnataka');
+  const [pincode, setPincode] = useState(() => localStorage.getItem('dr_agri_delivery_pincode') || '');
   const [landmark, setLandmark] = useState('');
   const [deliveryInstructions, setDeliveryInstructions] = useState('');
   const [showAddressDetails, setShowAddressDetails] = useState(false);
@@ -40,14 +51,17 @@ const CartSidebar = () => {
   const [showSaveLabel, setShowSaveLabel] = useState(false);
   const [addressLabel, setAddressLabel] = useState('Home');
   const [savingAddress, setSavingAddress] = useState(false);
+  const idempotencyKeyRef = useRef(`cs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
   const applySavedAddress = useCallback((addr) => {
     setSelectedAddressId(addr.id);
     setShippingAddress(addr.street_address || '');
     setVillage(addr.village || '');
+    setPostOffice(addr.post_office || '');
     setTaluk(addr.taluk || '');
     setDistrict(addr.district || '');
-    setPincode(addr.pincode || '');
+    setStateName(addr.state || 'Karnataka');
+    setPincode(normalizePinInput(addr.pincode || ''));
     setLandmark(addr.landmark || '');
     setDeliveryInstructions(addr.delivery_instructions || '');
     setConfirmedPin(addr.has_coordinates ? { lat: addr.lat, lng: addr.lng } : null);
@@ -75,25 +89,50 @@ const CartSidebar = () => {
   }, [isOpen, token, fetchSavedAddresses]);
 
   const handleSaveCurrentAddress = async () => {
-    const cleanStreet = shippingAddress.trim() || [village, taluk, district].filter((v) => v && v.trim()).join(', ');
+    const cleanStreet =
+      shippingAddress.trim() || formatDeliveryAddress({ village, post_office: postOffice, taluk, district });
     if (!cleanStreet || cleanStreet.length < 2) {
-      toast.error('Enter a street or village address before saving.');
+      toast.error(msgFor(lang, 'missing_location'));
+      return;
+    }
+    if (pincode.trim() && !isValidIndianPin(pincode.trim())) {
+      toast.error(msgFor(lang, 'invalid_pin'));
       return;
     }
     setSavingAddress(true);
     try {
+      const payload = buildAddressPayload(
+        {
+          label: addressLabel.trim() || 'Home',
+          street_address: cleanStreet,
+          village: village.trim(),
+          post_office: postOffice.trim(),
+          taluk: taluk.trim(),
+          district: district.trim(),
+          state: stateName.trim() || 'Karnataka',
+          pincode: pincode.trim(),
+          landmark: landmark.trim(),
+          delivery_instructions: deliveryInstructions.trim(),
+          lat: confirmedPin?.lat ?? null,
+          lng: confirmedPin?.lng ?? null,
+          is_default: savedAddresses.length === 0,
+        },
+        user
+      );
       const res = await api.post('/addresses', {
-        label: addressLabel.trim() || 'Home',
-        street_address: cleanStreet,
-        village: village.trim() || undefined,
-        taluk: taluk.trim() || undefined,
-        district: district.trim() || undefined,
-        pincode: pincode.trim() || undefined,
-        landmark: landmark.trim() || undefined,
-        delivery_instructions: deliveryInstructions.trim() || undefined,
-        lat: confirmedPin?.lat ?? undefined,
-        lng: confirmedPin?.lng ?? undefined,
-        is_default: savedAddresses.length === 0,
+        label: payload.label,
+        street_address: payload.street_address,
+        village: payload.village,
+        post_office: payload.post_office,
+        taluk: payload.taluk,
+        district: payload.district,
+        state: payload.state,
+        pincode: payload.pincode,
+        landmark: payload.landmark,
+        delivery_instructions: payload.delivery_instructions,
+        lat: payload.lat,
+        lng: payload.lng,
+        is_default: payload.is_default,
       });
       const created = res.data;
       setSavedAddresses((prev) => [created, ...prev.filter((a) => a.id !== created.id)]);
@@ -101,7 +140,7 @@ const CartSidebar = () => {
       setShowSaveLabel(false);
       toast.success(`Saved "${created.label}" to your address book`);
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Could not save address.');
+      toast.error(classifyCheckoutError(err, paymentMethod, lang).message);
     } finally {
       setSavingAddress(false);
     }
@@ -119,14 +158,26 @@ const CartSidebar = () => {
   };
 
   const handleCheckout = async () => {
-    if (items.length === 0) return;
-    const cleanAddress = shippingAddress.trim() || [village, taluk, district, pincode].filter((v) => v && v.trim()).join(', ');
-    if (cleanAddress.trim().length < 5) {
-      toast.error('Please provide a complete delivery street or village address.');
+    if (items.length === 0 || loading) return;
+    const formattedLine = formatDeliveryAddress({
+      street_address: shippingAddress,
+      village,
+      post_office: postOffice,
+      taluk,
+      district,
+      state: stateName,
+      pincode,
+    });
+    const cleanAddress = shippingAddress.trim() || formattedLine;
+    if (cleanAddress.replace(/[\s,;-]+/g, '').length < 5) {
+      toast.error(msgFor(lang, 'missing_location'));
+      setShowAddressDetails(true);
       return;
     }
-    if (pincode.trim() && !/^\d{6}$/.test(pincode.trim())) {
-      toast.error('Please enter a valid 6-digit PIN code.');
+    const trimmedPin = pincode.trim();
+    if (!trimmedPin || !isValidIndianPin(trimmedPin)) {
+      toast.error(msgFor(lang, 'invalid_pin'));
+      setShowAddressDetails(true);
       return;
     }
 
@@ -136,15 +187,19 @@ const CartSidebar = () => {
           items,
           payment_method: paymentMethod,
           coupon_code: couponCode,
-          shipping_address: addressPayload,
+          shipping_address: formattedLine || addressPayload,
+          street_address: shippingAddress.trim() || undefined,
           village: village.trim() || undefined,
+          post_office: postOffice.trim() || undefined,
           taluk: taluk.trim() || undefined,
           district: district.trim() || undefined,
-          pincode: pincode.trim() || undefined,
+          state: stateName.trim() || 'Karnataka',
+          pincode: trimmedPin,
           landmark: landmark.trim() || undefined,
           delivery_instructions: deliveryInstructions.trim() || undefined,
           delivery_lat: coords?.lat ?? undefined,
           delivery_lng: coords?.lng ?? undefined,
+          idempotency_key: idempotencyKeyRef.current,
         });
         
         if (response.data.payment_type === 'cod') {
@@ -205,6 +260,7 @@ const CartSidebar = () => {
 
         const rzp = new window.Razorpay(options);
         rzp.on('payment.failed', function (resp) {
+          idempotencyKeyRef.current = `cs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
           toast.error(resp.error.description);
           setLoading(false);
         });
@@ -212,15 +268,16 @@ const CartSidebar = () => {
 
       } catch (error) {
         console.error(error);
-        toast.error(error.response?.data?.detail || "Checkout failed. Please try again.");
+        toast.error(classifyCheckoutError(error, paymentMethod, lang).message);
         setLoading(false);
       }
     };
 
     if (cleanAddress) {
-      localStorage.setItem('dr_agri_delivery_address', cleanAddress);
+      localStorage.setItem('dr_agri_delivery_address', formattedLine || cleanAddress);
+      localStorage.setItem('dr_agri_delivery_pincode', trimmedPin);
       setLoading(true);
-      await processPayment(cleanAddress, confirmedPin);
+      await processPayment(formattedLine || cleanAddress, confirmedPin);
       return;
     }
 
@@ -438,10 +495,12 @@ const CartSidebar = () => {
                   {showAddressDetails && (
                     <div className="grid grid-cols-2 gap-2">
                       <input type="text" placeholder="Village" value={village} onChange={(e) => setVillage(e.target.value)} className="px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
+                      <input type="text" placeholder="Post Office (Optional)" value={postOffice} onChange={(e) => setPostOffice(e.target.value)} className="px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
                       <input type="text" placeholder="Taluk" value={taluk} onChange={(e) => setTaluk(e.target.value)} className="px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
                       <input type="text" placeholder="District" value={district} onChange={(e) => setDistrict(e.target.value)} className="px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
-                      <input type="text" placeholder="PIN Code" value={pincode} onChange={(e) => setPincode(e.target.value)} className="px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
-                      <input type="text" placeholder="Landmark" value={landmark} onChange={(e) => setLandmark(e.target.value)} className="col-span-2 px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
+                      <input type="text" inputMode="numeric" maxLength={6} placeholder="PIN Code *" value={pincode} onChange={(e) => setPincode(normalizePinInput(e.target.value))} className="px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
+                      <input type="text" placeholder="State" value={stateName} onChange={(e) => setStateName(e.target.value)} className="px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
+                      <input type="text" placeholder="Landmark (Optional)" value={landmark} onChange={(e) => setLandmark(e.target.value)} className="col-span-2 px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
                       <input type="text" placeholder="Delivery instructions (e.g. call on arrival)" value={deliveryInstructions} onChange={(e) => setDeliveryInstructions(e.target.value)} className="col-span-2 px-2.5 py-1.5 bg-white text-gray-900 border border-gray-200 rounded-lg text-xs" />
                     </div>
                   )}

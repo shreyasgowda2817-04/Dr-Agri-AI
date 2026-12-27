@@ -207,6 +207,7 @@ export const logoutUser = createAsyncThunk(
       removeStoredItem('refreshToken');
       removeStoredItem('user');
       removeStoredItem('dr_agri_delivery_address');
+      removeStoredItem('dr_agri_delivery_pincode');
       removeStoredItem('agrivision_cart');
       removeStoredItem('notificationsClearedAt');
       removeStoredItem('dr_agri_onboarding_draft');
@@ -214,6 +215,11 @@ export const logoutUser = createAsyncThunk(
       try {
         if (typeof window !== 'undefined' && window.sessionStorage) {
           window.sessionStorage.removeItem('post_auth_redirect');
+          Object.keys(window.sessionStorage).forEach((k) => {
+            if (k.startsWith('dr_agri_checkout_state:')) {
+              window.sessionStorage.removeItem(k);
+            }
+          });
         }
       } catch {}
       dispatch(authSlice.actions.logout());
@@ -288,6 +294,7 @@ const authSlice = createSlice({
       clearFetchCache();
       clearAuthStorage();
       removeStoredItem('dr_agri_delivery_address');
+      removeStoredItem('dr_agri_delivery_pincode');
       removeStoredItem('agrivision_cart');
       removeStoredItem('notificationsClearedAt');
       removeStoredItem('dr_agri_onboarding_draft');
@@ -295,6 +302,11 @@ const authSlice = createSlice({
       try {
         if (typeof window !== 'undefined' && window.sessionStorage) {
           window.sessionStorage.removeItem('post_auth_redirect');
+          Object.keys(window.sessionStorage).forEach((k) => {
+            if (k.startsWith('dr_agri_checkout_state:')) {
+              window.sessionStorage.removeItem(k);
+            }
+          });
         }
       } catch {}
       state.user = null;
