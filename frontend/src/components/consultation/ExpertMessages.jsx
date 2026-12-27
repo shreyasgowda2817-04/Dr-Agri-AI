@@ -1,3 +1,5 @@
+import { ChatAttachments, Media } from './MessageMedia';
+import { messageEvents } from './messageEvents';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, MessageCircle, Send } from 'lucide-react';
@@ -63,33 +65,91 @@ function Conversation({ thread, role, close }) {
   const log = useRef(null);
   const version = useRef(-1);
   const posted = useRef(0);
+  const channel = useRef(null);
+  const [typing, setTyping] = useState(false);
+  const [receipt, setReceipt] = useState({});
+  const [loaded, setLoaded] = useState(0);
+  const [focused, setFocused] = useState(!document.hidden && document.hasFocus());
+  const [atEnd, setAtEnd] = useState(true);
+  const follow = useRef(true);
+  const [refresh, bump] = useState(0);
   useEffect(() => {
-    let stopped = false, timer, delay = 2000;
-    async function sync() {
-      if (!document.hidden) {
-        try {
-          const before = posted.current;
-          const { data } = await api.get(url, { params: { since: version.current }, timeout: 10000 });
-          if (stopped) return;
-          if (!Number.isInteger(data.version)) throw new Error();
-          if (before === posted.current && data.version > version.current && Array.isArray(data.messages)) {
-            version.current = data.version;
-            setRows(data.messages);
-          }
-          setOffline(false);
-          delay = 2000;
-        } catch {
-          if (stopped) return;
-          setOffline(true);
-          delay = Math.min(delay * 2, 30000);
-        }
-      }
-      if (!stopped) timer = setTimeout(sync, delay);
+    let stopped = false, timer, silence, busy = false, again = false, delay = 2000;
+    function visibility() {
+      setFocused(!document.hidden && document.hasFocus());
+      if (!document.hidden) sync();
     }
+    async function sync() {
+      if (stopped) return;
+      if (busy) { again = true; return; }
+      busy = true;
+      clearTimeout(timer);
+      try {
+        const before = posted.current;
+        const { data } = await api.get(url, { params: { since: version.current }, timeout: 10000 });
+        if (stopped) return;
+        if (!Number.isInteger(data.version)) throw new Error();
+        if (before === posted.current && data.version > version.current && Array.isArray(data.messages)) {
+          version.current = data.version;
+          setRows(data.messages);
+          setLoaded(data.version);
+          setTyping(false);
+        }
+        setReceipt({read:data.read || 0, received:data.received || 0});
+        setOffline(false);
+        delay = channel.current?.ready ? 15000 : 2500;
+      } catch {
+        if (stopped) return;
+        setOffline(true);
+        delay = Math.min(delay * 2, 30000);
+      }
+      busy = false;
+      if (!stopped) timer = setTimeout(sync, again ? 0 : delay);
+      again = false;
+    }
+    channel.current = messageEvents(thread.id, sync, () => {
+      setTyping(true);
+      clearTimeout(silence);
+      silence = setTimeout(() => setTyping(false), 3200);
+    });
+    window.addEventListener('focus', visibility);
+    window.addEventListener('blur', visibility);
+    window.addEventListener('online', sync);
+    document.addEventListener('visibilitychange', visibility);
     sync();
+    return () => {
+      stopped = true;
+      channel.current.stop();
+      clearTimeout(timer);
+      clearTimeout(silence);
+      window.removeEventListener('focus', visibility);
+      window.removeEventListener('blur', visibility);
+      window.removeEventListener('online', sync);
+      document.removeEventListener('visibilitychange', visibility);
+    };
+  }, [url, thread.id, refresh]);
+  useEffect(() => {
+    if (follow.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [rows]);
+  useEffect(() => {
+    if (!loaded) return;
+    let stopped = false, timer;
+    async function acknowledge() {
+      try {
+        await api.post(url + '/receipt', {version:loaded, opened:focused && atEnd});
+      } catch (error) {
+        if (!stopped && (!error.response || error.response.status >= 500))
+          timer = setTimeout(acknowledge, 10000);
+      }
+    }
+    acknowledge();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [url]);
-  useEffect(() => { log.current.scrollTop = log.current.scrollHeight; }, [rows.at(-1)?.id]);
+  }, [loaded, focused, atEnd, url]);
+  function append(data) {
+    posted.current += 1;
+    follow.current = true;
+    setRows(old => old.some(row => row.id === data.id) ? old : [...old.slice(-199), data]);
+  }
 
   async function send(event) {
     event.preventDefault();
@@ -100,8 +160,7 @@ function Conversation({ thread, role, close }) {
       if (pending.current?.text !== text) pending.current = { id: crypto.randomUUID(), text };
       const { data } = await api.post(url, pending.current, { timeout: 12000 });
       if (data?.id !== role + ':' + pending.current.id) throw new Error();
-      posted.current += 1;
-      setRows(old => old.some(row => row.id === data.id) ? old : [...old, data]);
+      append(data);
       pending.current = null;
       setDraft('');
       setFailed(false);
@@ -114,20 +173,31 @@ function Conversation({ thread, role, close }) {
       <header className="bg-emerald-800 text-white flex items-center gap-3 px-4 pb-3 pt-[max(12px,env(safe-area-inset-top))]">
         <button onClick={close} aria-label="Back to messages" className="p-2"><ArrowLeft/></button>
         <div className="min-w-0"><h2 className="truncate font-bold text-lg">{thread.name}</h2>
-          <small>{offline ? 'Cannot refresh • Retrying…' : 'Dr Agri AI · Direct messages'}</small></div>
+          <small>{offline ? 'Cannot refresh • Retrying…' : typing ? 'Typing…' : 'Dr Agri AI · Direct messages'}</small></div>
       </header>
-      <div ref={log} role="log" className="flex-1 overflow-y-auto overscroll-contain p-4">
-        <p className="text-center text-xs text-slate-600 mb-5">No call or crop reports shared. Latest 200 messages kept until 30 days of inactivity.</p>
+      <div ref={log} role="log" onScroll={({currentTarget: el}) => {
+        follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 45;
+        setAtEnd(follow.current);
+      }} className="flex-1 overflow-y-auto overscroll-contain p-4">
+        <p className="text-center text-xs text-slate-600 mb-5">Latest 200 messages · Cleared after 30 days of inactivity · Attachments expire after 30 days</p>
         {rows.map(row => <div key={row.id} className={'w-fit max-w-[85%] mb-3 px-4 py-2 shadow-sm rounded-2xl ' +
           (row.role === role ? 'ml-auto bg-emerald-800 text-white rounded-br-sm' : 'bg-white rounded-bl-sm')}>
-          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]" dir="auto">{row.text}</p>
-          <small className="block text-right text-xs mt-1 opacity-80">{new Date(row.time).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit',minute:'2-digit'})}</small>
+          {['photo','voice'].includes(row.kind) ? <Media callId={thread.id} message={row}/> :
+          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]" dir="auto">{row.text}</p>}
+          <small className="block text-right text-xs mt-1 opacity-80">{new Date(row.time).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit',minute:'2-digit'})}
+            {row.role === role && (row.seq <= receipt.read ? ' · ✓✓ Read' : row.seq <= receipt.received ? ' · ✓✓ Delivered' : ' · ✓ Sent')}
+          </small>
         </div>)}
       </div>
+      {!atEnd && <button className="bg-white text-emerald-800 p-2" onClick={() => {
+        log.current.scrollTop = log.current.scrollHeight; follow.current = true; setAtEnd(true);
+      }}>Latest messages ↓</button>}
+      {offline && <button onClick={() => bump(n => n + 1)}>Retry connection</button>}
+      <ChatAttachments callId={thread.id} ready={!sending} onSent={append}/>
       {failed && <p role="alert" className="px-4 text-red-800">Send unconfirmed. Retry with the same message.</p>}
       <form onSubmit={send} className="flex gap-2 bg-white p-3 pb-[max(12px,env(safe-area-inset-bottom))]">
         <input aria-label="Message" placeholder="Type a message…" maxLength={1500} value={draft} readOnly={sending}
-          onChange={e => setDraft(e.target.value)} className="min-w-0 flex-1 rounded-full bg-slate-100 px-4 text-base"/>
+          onChange={e => { setDraft(e.target.value); if (e.target.value.trim()) channel.current?.notify(); }} className="min-w-0 flex-1 rounded-full bg-slate-100 px-4 text-base"/>
         <button disabled={!draft.trim() || sending} aria-label="Send message" className="rounded-full bg-emerald-700 disabled:opacity-50 text-white p-3"><Send size={21}/></button>
       </form>
     </section>

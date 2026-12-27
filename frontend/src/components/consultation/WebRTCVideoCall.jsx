@@ -369,6 +369,7 @@ export const WebRTCVideoCall = ({
     let ignoreOffer = false;
     let mediaConnected = false;
     let attemptedIceRestart = false;
+    let relayAvailable = false;
     let mediaFallback = callType === 'text';
     let lastSentToken = '';
     const candidateBuffer = [];
@@ -499,6 +500,14 @@ export const WebRTCVideoCall = ({
     const restartTransport = () => {
       if (!mounted || terminalRef.current || mediaFallback || attemptedIceRestart) return;
       attemptedIceRestart = true;
+      if (relayAvailable && pc?.setConfiguration && pc.getConfiguration) {
+        try {
+          const config = pc.getConfiguration();
+          pc.setConfiguration({ ...config, iceTransportPolicy: 'relay' });
+        } catch {
+          setLastConnectionError('relay_policy_unavailable');
+        }
+      }
       mediaConnected = false;
       setCallState('reconnecting');
       setStatusMessage(txt('reconnecting'));
@@ -509,7 +518,12 @@ export const WebRTCVideoCall = ({
       }, 20000);
       if (!authenticatedRef.current || !remotePresent) return;
       if (isExpert) sendSignal({ type: 'ice_restart' });
-      else enqueueSignal(() => sendOffer(true));
+      else enqueueSignal(async () => {
+        if (pc?.signalingState === 'have-local-offer') {
+          await pc.setLocalDescription({type:'rollback'});
+        }
+        await sendOffer(true);
+      });
     };
 
     const scheduleNegotiation = () => {
@@ -524,9 +538,10 @@ export const WebRTCVideoCall = ({
       clearTimeout(mediaTimeoutTimer);
       mediaTimeoutTimer = setTimeout(() => {
         if (mounted && !mediaConnected && !terminalRef.current) {
-          enterTextFallback(txt('errSignalingTimeout'), 'media_timeout');
+          if (relayAvailable && !attemptedIceRestart) restartTransport();
+          else enterTextFallback(txt('errSignalingTimeout'), 'media_timeout');
         }
-      }, 25000);
+      }, relayAvailable ? 12000 : 25000);
 
       if (!isExpert) {
         clearTimeout(offerTimer);
@@ -852,6 +867,8 @@ export const WebRTCVideoCall = ({
             return;
           }
 
+          relayAvailable = rtcConfig.iceServers?.some(server =>
+            [server.urls].flat().some(url => /^turns?:/i.test(url)));
           pc = new RTC(rtcConfig);
           peerConnection.current = pc;
 

@@ -1,4 +1,4 @@
-from fastapi import Response, APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Request, Response, APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from typing import List, Dict, Optional, Any, Literal
 import asyncio
 import secrets
@@ -6,6 +6,7 @@ from uuid import UUID
 from pymongo.errors import DuplicateKeyError
 from pymongo import ReturnDocument
 from app.api.dependencies import _resolve_user_from_token, require_non_guest, get_current_admin
+from app.services import conversation_media as media
 from app.services import consultation_policy as policy, webrtc_ice
 from app.api.dependencies import get_current_user, RequireRole
 from app.models.user import UserResponse
@@ -1458,7 +1459,7 @@ async def _thread(db, thread_id, user, since=None):
     row = None
     if since is not None and since >= 0:
         row = await rows.find_one({**query, "version": since},
-                                  projection={"farmer_id": 1, "expert_id": 1, "version": 1, "expert_unread": 1, "farmer_unread": 1})
+                                  projection={"farmer_id": 1, "expert_id": 1, "version": 1, "expert_unread": 1, "farmer_unread": 1, "expert_read": 1, "farmer_read": 1, "expert_received": 1, "farmer_received": 1})
     if not row:
         row = await rows.find_one(query)
     if not row:
@@ -1474,10 +1475,31 @@ async def read_thread(thread_id: str, response: Response, since: int = -1,
                       current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
     response.headers["Cache-Control"] = "private, no-store"
     row, role = await _thread(db, thread_id, current_user, since)
-    if row.get(role + "_unread"):
-        await db["consultation_threads"].update_one({"_id": row["_id"], "version": row["version"]},
-                                                    {"$set": {role + "_unread": False}})
-    return {"version": row["version"], "messages": None if since == row["version"] else row["messages"]}
+    other = "expert" if role == "farmer" else "farmer"
+    return {"version": row["version"], "messages": None if since == row["version"] else row["messages"],
+            "read": row.get(other + "_read", 0), "received": row.get(other + "_received", 0)}
+
+
+class Receipt(BaseModel):
+    version: int = Field(ge=1)
+    opened: bool = False
+
+
+@router.post("/conversations/{thread_id}/receipt")
+async def acknowledge(thread_id: str, req: Receipt, current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    row, role = await _thread(db, thread_id, current_user, req.version)
+    if req.version != row["version"]:
+        raise HTTPException(409, "Refresh messages first")
+    fields = {role + "_received": req.version}
+    if req.opened:
+        fields.update({role + "_read": req.version, role + "_unread": False})
+    if any(row.get(k) != v for k, v in fields.items()):
+        result = await db["consultation_threads"].update_one({"_id": row["_id"], "version": req.version},
+                                                              {"$set": fields})
+        if not result.matched_count:
+            raise HTTPException(409, "Refresh messages first")
+        await _notify_thread(str(row["_id"]), role, "changed")
+    return {"version": req.version}
 
 
 @router.post("/conversations/{thread_id}")
@@ -1485,21 +1507,119 @@ async def send_direct(thread_id: str, req: DirectMessage, current_user=Depends(g
     text = req.text.strip()
     if not text:
         raise HTTPException(422, "Message cannot be blank")
+    return await _append_message(thread_id, current_user, db, req.id, "text", text)
+
+
+async def _append_message(thread_id, current_user, db, message_id, kind, text):
     for _ in range(4):
         row, role = await _thread(db, thread_id, current_user)
-        mid = role + ":" + str(req.id)
+        mid = role + ":" + str(message_id)
         for saved in row["messages"]:
             if saved["id"] == mid:
-                if saved["text"] != text:
+                if saved["text"] != text or saved.get("kind", "text") != kind:
                     raise HTTPException(409, "Message ID already used")
                 return saved
         now = datetime.now(timezone.utc)
-        message = {"id": mid, "role": role, "text": text, "time": now.isoformat()}
+        message = {"id": mid, "role": role, "text": text, "time": now.isoformat(),
+                   "kind": kind, "seq": row["version"] + 1}
         other = "expert" if role == "farmer" else "farmer"
         # Compare-and-swap keeps simultaneous replies and retries from overwriting each other.
         result = await db["consultation_threads"].update_one({"_id": row["_id"], "version": row["version"]},
             {"$set": {"version": row["version"] + 1, "updated": now, "expires": now + timedelta(days=30),
                       other + "_unread": True, "messages": row["messages"][-199:] + [message]}})
         if result.matched_count:
+            await _notify_thread(str(row["_id"]), role, "changed")
             return message
     raise HTTPException(409, "Conversation changed. Retry your message.")
+
+
+# Sockets carry only hints. Each message fetch and write rechecks membership.
+_thread_clients = {}
+
+
+async def _notify_thread(tid, role, event):
+    other = "expert" if role == "farmer" else "farmer"
+    async def send(ws):
+        try:
+            await asyncio.wait_for(ws.send_json({"type": event}), 1)
+        except Exception:
+            pass  # HTTP reconciliation remains available.
+    await asyncio.gather(*(send(ws) for ws in tuple(_thread_clients.get((tid, other), ()))))
+
+
+@router.websocket("/ws/messages/{thread_id}")
+async def message_events(websocket: WebSocket, thread_id: str, db=Depends(get_mongo_db)):
+    user, token = await _authenticate_socket(websocket, db)
+    if not user:
+        return
+    group = None
+    try:
+        row, role = await _thread(db, thread_id, user)
+        tid = str(row["_id"])
+        group = (tid, role)
+        clients = _thread_clients.setdefault(group, set())
+        if len(clients) >= 4:
+            await websocket.close(code=4408)
+            return
+        clients.add(websocket)
+        await websocket.send_json({"type": "ready"})
+        last = -10
+        clock = asyncio.get_running_loop().time
+        window, count = clock(), 0
+        while True:
+            frame = await asyncio.wait_for(websocket.receive_text(), 40)
+            if clock() - window >= 60:
+                window, count = clock(), 0
+            count += 1
+            if count > 90:
+                await websocket.close(code=4408)
+                return
+            if frame not in ("typing", "ping"):
+                await websocket.close(code=4400)
+                return
+            if clock() - last < 1:
+                continue
+            last = clock()
+            refreshed = await _still_authenticated(token, db)
+            if not refreshed or not policy.same_id(refreshed.id, user.id):
+                await websocket.close(code=4401)
+                return
+            row, new_role = await _thread(db, tid, refreshed, row["version"])
+            if new_role != role:
+                raise HTTPException(403)
+            if frame == "typing":
+                await _notify_thread(tid, role, "typing")
+            else:
+                await websocket.send_json({"type": "pong"})
+    except (asyncio.TimeoutError, HTTPException):
+        await websocket.close(code=4403)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if group in _thread_clients:
+            _thread_clients[group].discard(websocket)
+            if not _thread_clients[group]:
+                _thread_clients.pop(group)
+
+
+@router.post("/conversations/{thread_id}/media/{kind}/{mid}")
+async def upload_direct(thread_id: str, kind: Literal["photo", "voice"], mid: UUID, request: Request,
+                        current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    row, role = await _thread(db, thread_id, current_user)
+    body = await media.read_media(request, kind)
+    await media.store(db, row, role, str(mid), kind, body)
+    return await _append_message(thread_id, current_user, db, mid, kind, "")
+
+
+@router.get("/conversations/{thread_id}/media/{sender}/{mid}")
+async def download_direct(thread_id: str, sender: Literal["farmer", "expert"], mid: UUID,
+                          current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    row, _ = await _thread(db, thread_id, current_user)
+    key = sender + ":" + str(mid)
+    if any(m["id"] == key and m.get("kind") in ("photo", "voice") for m in row["messages"]):
+        item = await db["conversation_media"].find_one({"_id": str(row["_id"]) + ":" + key,
+                                                        "expires": {"$gt": datetime.now(timezone.utc)}})
+        if item:
+            return Response(item["body"], media_type="image/jpeg" if item["kind"] == "photo" else "audio/wav",
+                            headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+    raise HTTPException(404, "Attachment expired or unavailable")

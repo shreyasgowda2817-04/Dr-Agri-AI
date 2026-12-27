@@ -727,6 +727,15 @@ const ConsultationWorkspace = ({ user, role }) => {
                       {c.status}
                     </span>
                   </div>
+                  {c.status === 'missed' && (() => {
+                    const expert = experts.find(item => String(item.id) === String(c.expert_id));
+                    if (!expert) return <span>Expert unavailable</span>;
+                    return <button disabled={!!callingState.expertId} className="rounded-xl bg-emerald-700 text-white p-3"
+                      onClick={() => expert.is_available && Number(expert.price) === 0
+                        ? startCall(expert.id, c.call_type || 'audio', expert.name) : openBooking(expert)}>
+                      {expert.is_available && Number(expert.price) === 0 ? 'Try again with ' : 'Book with '}{expert.name}
+                    </button>;
+                  })()}
                   <div className="text-gray-500">{c.created_at ? new Date(c.created_at).toLocaleString() : ''}</div>
                 </div>
               ))}

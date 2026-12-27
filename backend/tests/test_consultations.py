@@ -414,6 +414,7 @@ async def test_independent_inbox_retry_and_access():
     assert await c.send_direct(tid, msg, farmer, db) == saved
     assert (await c.inbox(c.Response(), specialist, db))[0]["unread"]
     assert (await c.read_thread(tid, c.Response(), -1, specialist, db))["messages"] == [saved]
+    await c.acknowledge(tid, c.Receipt(version=1, opened=True), specialist, db)
     assert not (await c.inbox(c.Response(), specialist, db))[0]["unread"]
     await c.send_direct(tid, c.DirectMessage(id=uuid4(), text="Reply"), specialist, db)
     assert (await c.read_thread(tid, c.Response(), 1, farmer, db))["messages"][1]["text"] == "Reply"
@@ -426,3 +427,70 @@ async def test_independent_inbox_retry_and_access():
             await c.send_direct(tid, msg, stranger, db)
     with pytest.raises(HTTPException):
         await c.open_conversation(c.ConversationRequest(expert_id=(await expert(db, fee=50)).id), farmer, db)
+
+
+@pytest.mark.asyncio
+async def test_receipts_are_participant_only_and_versioned():
+    db, farmer = MockDB(), user()
+    specialist = await expert(db)
+    tid = (await c.open_conversation(c.ConversationRequest(expert_id=specialist.id), farmer, db))["id"]
+    await c.send_direct(tid, c.DirectMessage(id=uuid4(), text="Test"), farmer, db)
+    with pytest.raises(HTTPException):
+        await c.acknowledge(tid, c.Receipt(version=1, opened=True), user(), db)
+    assert (await c.read_thread(tid, c.Response(), 1, farmer, db))["read"] == 0
+    await c.acknowledge(tid, c.Receipt(version=1), specialist, db)
+    data = await c.read_thread(tid, c.Response(), 1, farmer, db)
+    assert data["received"] == 1 and data["read"] == 0
+    await c.send_direct(tid, c.DirectMessage(id=uuid4(), text="Next"), farmer, db)
+    with pytest.raises(HTTPException):
+        await c.acknowledge(tid, c.Receipt(version=1, opened=True), specialist, db)
+    assert (await c.inbox(c.Response(), specialist, db))[0]["unread"]
+
+
+@pytest.mark.asyncio
+async def test_media_is_private_and_retry_safe():
+    db, farmer = MockDB(), user()
+    specialist = await expert(db)
+    tid = (await c.open_conversation(c.ConversationRequest(expert_id=specialist.id), farmer, db))["id"]
+    class Upload:
+        async def stream(self):
+            yield bytes(6400)
+    mid = uuid4()
+    with pytest.raises(HTTPException):
+        await c.upload_direct(tid, "photo", mid, Upload(), farmer, db)
+    for _ in range(2):
+        await c.upload_direct(tid, "voice", mid, Upload(), farmer, db)
+    assert len(db["conversation_media"].docs) == 1
+    assert len(db["consultation_threads"].docs[0]["messages"]) == 1
+    with pytest.raises(HTTPException):
+        await c.download_direct(tid, "farmer", mid, user(), db)
+    response = await c.download_direct(tid, "farmer", mid, specialist, db)
+    assert response.body.startswith(b"RIFF") and "no-store" in response.headers["cache-control"]
+
+
+@pytest.mark.asyncio
+async def test_typing_is_scoped_and_cannot_inject_messages(monkeypatch):
+    import json
+    db, farmer = MockDB(), user()
+    specialist = await expert(db)
+    tid = (await c.open_conversation(c.ConversationRequest(expert_id=specialist.id), farmer, db))["id"]
+    class Socket:
+        def __init__(self):
+            self.sent, self.closed = [], []
+            self.frames = iter([json.dumps({"type":"authenticate","token":"test"}), "typing", "forged"])
+        async def accept(self): pass
+        async def receive_text(self): return next(self.frames)
+        async def send_json(self, data): self.sent.append(data)
+        async def close(self, code=1000): self.closed.append(code)
+    actor = farmer
+    async def auth(*a, **kw): return actor
+    monkeypatch.setattr(c, "_resolve_user_from_token", auth)
+    peer, sender = Socket(), Socket()
+    monkeypatch.setattr(c, "_thread_clients", {(tid, "expert"): {peer}})
+    await c.message_events(sender, tid, db)
+    assert sender.closed == [4400] and peer.sent == [{"type":"typing"}]
+    assert (tid, "farmer") not in c._thread_clients
+    actor = user()
+    denied = Socket()
+    await c.message_events(denied, tid, db)
+    assert denied.closed == [4403] and len(peer.sent) == 1

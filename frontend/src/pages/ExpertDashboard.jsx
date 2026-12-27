@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import CallAlerts from '../components/consultation/CallAlerts';
 import ExpertMessages, { useInbox } from '../components/consultation/ExpertMessages';
 import { MessageCircle } from 'lucide-react';
 import { useTranslation } from "react-i18next";
@@ -297,7 +299,7 @@ const ExpertDashboard = () => {
   }, []);
 
   // Register an incoming call into queue and activate if idle
-  const registerIncomingCall = useCallback((callData, shouldChime = false) => {
+  const registerIncomingCall = useCallback((callData) => {
     if (activeCallRef.current) return;
     if (!callData?.id) return;
 
@@ -337,21 +339,6 @@ const ExpertDashboard = () => {
 
     setQueueLength(prev => Math.max(prev, 1));
 
-    if (shouldChime) {
-      try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(587.33, ctx.currentTime);
-        osc.frequency.setValueAtTime(880, ctx.currentTime + 0.15);
-        gain.gain.setValueAtTime(0.3, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.4);
-        osc.start(ctx.currentTime);
-        osc.stop(ctx.currentTime + 0.4);
-      } catch {}
-    }
   }, []);
 
   // Real-time Queue Polling Loop (Protected from clearing active calls)
@@ -369,7 +356,7 @@ const ExpertDashboard = () => {
         setQueueLength(calls.length);
 
         if (calls.length > 0 && !activeCallRef.current) {
-          calls.forEach(c => registerIncomingCall(c, false));
+          calls.forEach(c => registerIncomingCall(c));
         } else if (calls.length === 0 && !activeCallRef.current) {
           // Protected check: DO NOT immediately clear incomingCall
           const currentCall = incomingCallRef.current;
@@ -443,7 +430,7 @@ const ExpertDashboard = () => {
               if (pingInterval) clearInterval(pingInterval);
               pingInterval = setInterval(() => { if (ws?.readyState === WebSocket.OPEN) ws.send('ping'); }, 15000);
             } else if (data.type === 'incoming_call' && !activeCallRef.current) {
-              registerIncomingCall(data, true);
+              registerIncomingCall(data);
               toast.info(`Incoming consultation from ${data.farmer_name || 'Farmer'}!`, { autoClose: 6000 });
               fetchAppointments();
               fetchOverviewData();
@@ -648,6 +635,10 @@ const ExpertDashboard = () => {
 
   return (
     <PageContainer maxWidth="max-w-[1600px]">
+      <CallAlerts key={user?.id || user?._id} callId={!activeCall && incomingCall?.id} showCall={() => setActiveTab('live')} />
+      {incomingCall && inbox.thread && activeTab === 'messages' && createPortal(
+        <button className="fixed z-[100010] top-2 left-1/2 -translate-x-1/2 bg-emerald-700 text-white p-3 rounded-xl"
+          onClick={() => setActiveTab('live')}>Incoming call · View</button>, document.body)}
       {/* ─── Compact Expert SaaS Header Bar ─── */}
       <div className="bg-white dark:bg-[#0F2920] rounded-2xl p-4 sm:p-5 border border-gray-200/90 dark:border-[#1E3B2F] shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">

@@ -136,7 +136,7 @@ describe('Phase 16.4 WebRTC Audio, Video & Signaling Reliability', () => {
     const { default: api } = await import('../services/api');
     api.get.mockImplementation(async (url) => {
       if (url === '/consultations/ice-servers') {
-        return { data: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }], turnConfigured: true, credentialMode: 'ephemeral_hmac' } };
+        return { data: { iceServers: [{ urls: 'turn:relay.example.invalid:3478' }], turnConfigured: true, credentialMode: 'ephemeral_hmac' } };
       }
       return { data: { status: 'accepted' } };
     });
@@ -161,6 +161,8 @@ describe('Phase 16.4 WebRTC Audio, Video & Signaling Reliability', () => {
         this.remoteDescription = null;
         this.currentRemoteDescription = null;
         this.addedCandidates = [];
+        this.getConfiguration = () => ({ iceTransportPolicy: 'all' });
+        this.setConfiguration = vi.fn();
         this.senders = [{ track: audioTrack }, { track: videoTrack }];
         this.addTrack = vi.fn();
         this.addTransceiver = vi.fn();
@@ -265,6 +267,8 @@ describe('Phase 16.4 WebRTC Audio, Video & Signaling Reliability', () => {
       pc.onconnectionstatechange();
     });
     expect(screen.getByTestId('jitsi-meeting-mock').getAttribute('data-call-state')).toBe('reconnecting');
+    expect(pc.setConfiguration).toHaveBeenCalledTimes(1);
+    expect(pc.setConfiguration).toHaveBeenCalledWith({ iceTransportPolicy: 'relay' });
 
     // Verify hangup releases tracks and closes PeerConnection cleanly
     fireEvent.click(screen.getByTitle(/Finish Consultation/i));
