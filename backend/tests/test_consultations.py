@@ -1,356 +1,255 @@
+"""Regression tests against a Mongo-like in-memory store; no live services."""
+import asyncio
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from uuid import uuid4
+
 import pytest
-from datetime import datetime, timezone
 from bson import ObjectId
-from app.models.user import UserResponse
+from fastapi import HTTPException
+from pymongo.errors import DuplicateKeyError
+from app.api.routes import consultations as c
+from app.models.user import UserResponse, UserBase
 from app.models.mongo_models import UserRole
-from app.api.routes.consultations import (
-    CallRequest,
-    PrescriptionRequest,
-    ReviewRequest,
-    ExpertAvailabilityUpdate,
-    initiate_call,
-    cancel_call,
-    get_active_calls,
-    accept_call,
-    decline_call,
-    complete_call,
-    issue_prescription,
-    get_prescriptions,
-    submit_review,
-    get_expert_overview,
-    get_expert_appointments,
-    get_expert_consultation_history as get_expert_history,
-    get_expert_reviews,
-    get_expert_availability,
-    update_expert_availability,
-    get_farmer_crops,
-    debug_call_rooms,
-    get_my_active_call,
-    leave_call_beacon,
-    get_call_status,
-    AppointmentBookingRequest,
-    book_appointment,
-)
 
-# Mock Mongo Collection
+def matches(row, query):
+    for key, expected in query.items():
+        if key in ("$or", "$and"):
+            if not (any if key == "$or" else all)(matches(row, q) for q in expected):
+                return False
+        elif isinstance(expected, dict):
+            value = row.get(key)
+            for op, arg in expected.items():
+                if op == "$in" and not (any(v in arg for v in value) if isinstance(value, list) else value in arg): return False
+                if op == "$ne" and value == arg: return False
+                if op == "$exists" and (key in row) != arg: return False
+                if op == "$type" and arg == "string" and not isinstance(value, str): return False
+                if op in ("$lt", "$lte", "$gt", "$gte"):
+                    if value is None: return False
+                    if op == "$lt" and not value < arg: return False
+                    if op == "$lte" and not value <= arg: return False
+                    if op == "$gt" and not value > arg: return False
+                    if op == "$gte" and not value >= arg: return False
+        elif isinstance(row.get(key), list):
+            if expected not in row[key]: return False
+        elif row.get(key) != expected:
+            return False
+    return True
+
+class Cursor:
+    def __init__(self, rows): self.rows = deepcopy(rows)
+    def sort(self, key, direction=1):
+        self.rows.sort(key=lambda d: str(d.get(key) or ""), reverse=direction == -1)
+        return self
+    def limit(self, length): self.rows = self.rows[:length]; return self
+    async def to_list(self, length=100): return deepcopy(self.rows[:length])
+
 class MockCollection:
-    def __init__(self):
-        self.docs = []
-
+    def __init__(self): self.docs = []; self.unique = [([("_id", 1)], {})]
+    async def create_index(self, fields, *, name, unique=False, partialFilterExpression=None):
+        if unique and (fields, partialFilterExpression or {}) not in self.unique:
+            self.unique.append((fields, partialFilterExpression or {}))
+        return name
+    def _check(self, doc, ignore=None):
+        for fields, partial in self.unique:
+            if matches(doc, partial) and any(row is not ignore and matches(row, partial) and all(row.get(k) == doc.get(k) for k, _ in fields) for row in self.docs):
+                raise DuplicateKeyError("duplicate")
     async def insert_one(self, doc):
-        doc = dict(doc)
-        if "_id" not in doc:
-            doc["_id"] = ObjectId()
-        self.docs.append(doc)
-        class Res:
-            inserted_id = doc["_id"]
-        return Res()
-
-    async def find_one(self, query, sort=None, *args, **kwargs):
-        def matches(d, q):
-            for k, v in q.items():
-                if isinstance(v, dict) and "$in" in v:
-                    if d.get(k) not in v["$in"]:
-                        return False
-                elif d.get(k) != v:
-                    return False
-            return True
-
-        docs = list(self.docs)
-        if sort:
-            for key, direction in reversed(sort):
-                docs.sort(key=lambda d: str(d.get(key) or ''), reverse=(direction == -1))
-
-        for d in docs:
-            if "$or" in query:
-                for branch in query["$or"]:
-                    if branch and matches(d, branch):
-                        return dict(d)
-            else:
-                if matches(d, query):
-                    return dict(d)
-        return None
-
-    async def find_one_and_update(self, filter_q, update_q, **kwargs):
-        for d in self.docs:
-            match = True
-            for k, v in filter_q.items():
-                if isinstance(v, dict) and "$in" in v:
-                    if d.get(k) not in v["$in"]:
-                        match = False
-                        break
-                elif d.get(k) != v:
-                    match = False
-                    break
-            if match:
-                for k, v in update_q.get("$set", {}).items():
-                    d[k] = v
-                return dict(d)
-        return None
-
-    async def update_one(self, filter_q, update_q):
-        class Res:
-            matched_count = 1
-        for d in self.docs:
-            for k, v in update_q.get("$set", {}).items():
-                d[k] = v
-        return Res()
-
-    async def update_many(self, filter_q, update_q):
-        class Res:
-            matched_count = 0
-        res = Res()
-        for d in self.docs:
-            match = True
-            for k, v in filter_q.items():
-                if k == "status" and d.get("status") != v:
-                    match = False
-                elif k == "farmer_id" and d.get("farmer_id") != v:
-                    match = False
-                elif k == "created_at" and isinstance(v, dict):
-                    if "$lt" in v and d.get("created_at") and d.get("created_at") >= v["$lt"]:
-                        match = False
-                    if "$gte" in v and d.get("created_at") and d.get("created_at") < v["$gte"]:
-                        match = False
-            if match:
-                for k, v in update_q.get("$set", {}).items():
-                    d[k] = v
-                res.matched_count += 1
-        return res
-
-    def find(self, query):
-        def matches_branch(d, branch):
-            for k, v in branch.items():
-                val = d.get(k)
-                if isinstance(v, dict) and "$in" in v:
-                    if isinstance(val, list):
-                        if not any(item in v["$in"] for item in val):
-                            return False
-                    elif val not in v["$in"]:
-                        return False
-                elif isinstance(v, dict) and "$gte" in v:
-                    if not val or val < v["$gte"]:
-                        return False
-                elif isinstance(v, dict) and "$lt" in v:
-                    if not val or val >= v["$lt"]:
-                        return False
-                elif val != v:
-                    return False
-            return True
-
-        matched = []
-        for d in self.docs:
-            if "$or" in query:
-                or_matches = any(matches_branch(d, branch) for branch in query["$or"])
-                if not or_matches:
-                    continue
-            
-            top_level = {k: v for k, v in query.items() if k != "$or"}
-            if top_level and not matches_branch(d, top_level):
-                continue
-
-            matched.append(dict(d))
-
-        class Cursor:
-            def __init__(self, items):
-                self.items = items
-            def sort(self, *args, **kwargs):
-                return self
-            def limit(self, l):
-                self.items = self.items[:l]
-                return self
-            async def to_list(self, length=100):
-                return self.items[:length]
-
-        return Cursor(matched)
-
-    async def count_documents(self, query):
-        cursor = self.find(query)
-        res = await cursor.to_list(1000)
-        return len(res)
+        doc = deepcopy(doc); doc.setdefault("_id", ObjectId()); self._check(doc); self.docs.append(doc)
+        return SimpleNamespace(inserted_id=doc["_id"])
+    def find(self, q, projection=None):
+        rows = [row for row in self.docs if matches(row, q)]
+        if projection: rows = [{k:v for k,v in row.items() if k == "_id" or projection.get(k)} for row in rows]
+        return Cursor(rows)
+    async def find_one(self, q, sort=None, *args, **kwargs):
+        cursor = self.find(q)
+        for k,d in reversed(sort or []): cursor.sort(k,d)
+        rows = await cursor.to_list(1); return rows[0] if rows else None
+    async def find_one_and_update(self, q, update, **kwargs):
+        row = next((r for r in self.docs if matches(r, q)), None)
+        if row is None: return None
+        new = {**row, **deepcopy(update.get("$set", {}))}; self._check(new, row)
+        row.update(new); return deepcopy(row)
+    async def update_one(self, q, update, **kwargs):
+        result = await self.find_one_and_update(q, update)
+        return SimpleNamespace(matched_count=int(result is not None))
+    async def update_many(self, q, update):
+        count = 0
+        for row in self.docs:
+            if matches(row, q):
+                new = {**row, **deepcopy(update.get("$set", {}))}; self._check(new, row); row.update(new); count += 1
+        return SimpleNamespace(matched_count=count)
+    async def count_documents(self, q): return len([r for r in self.docs if matches(r,q)])
+    def aggregate(self, pipeline):
+        rows = [r for r in self.docs if matches(r, pipeline[0]["$match"])]
+        groups = {}
+        for row in rows: groups.setdefault(row["expert_id"], []).append(row["rating"])
+        return Cursor([{"_id": key, "avg_rating": sum(v)/len(v), "count":len(v)} for key,v in groups.items()])
 
 class MockDB(dict):
-    def __getitem__(self, item):
-        if item not in self:
-            self[item] = MockCollection()
-        return super().__getitem__(item)
+    def __getitem__(self, key):
+        if key not in self: self[key] = MockCollection()
+        return super().__getitem__(key)
+
+def user(role=UserRole.FARMER, uid=None):
+    return UserResponse(id=uid or str(ObjectId()), email="test@example.com", name="Test", role=role, created_at=datetime.now(timezone.utc))
+
+async def expert(db, uid=None, language="Kannada", crops=None, fee=0, verified=True):
+    u = user(UserRole.AGRONOMY_EXPERT, uid)
+    await db["users"].insert_one({"id":u.id, "role":"AGRONOMY_EXPERT", "name":u.name, "expert_verified":verified,
+        "languages":[language], "expert_profile":{"is_available":True, "fee_per_consultation":fee, "crops": crops or ["Ragi"],
+        "available_days": list(c.policy.DAYS), "working_hours":{"start":"00:00","end":"23:59","timezone":"Asia/Kolkata"}}})
+    return u
+
+@pytest.fixture(autouse=True)
+def no_notifications(monkeypatch):
+    async def noop(*args,**kwargs): pass
+    monkeypatch.setattr(c, "_send_consult_notice", noop)
 
 @pytest.mark.asyncio
 async def test_consultation_lifecycle():
-    db = MockDB()
+    db = MockDB(); f = user(); e = await expert(db)
+    req = c.CallRequest(expert_id=e.id, consent_share_reports=True, request_id=uuid4())
+    call = await c.initiate_call(req, f, db)
+    assert (await c.initiate_call(req,f,db))["call_id"] == call["call_id"]
+    cid = call["call_id"]
+    incoming = await c.get_active_calls(e,db)
+    assert incoming[0]["id"] == cid and "room_name" not in incoming[0]
+    accepted = await c.accept_call(cid,e,db)
+    assert accepted["room_name"] == call["room_name"]
+    assert (await c.accept_call(cid,e,db))["room_name"] == accepted["room_name"]
+    await db["disease_reports"].insert_one({"user_id":f.id,"crop_name":"Ragi","disease_name":"Blast","confidence_score":.8})
+    assert (await c.get_farmer_crops(f.id,cid,e,db))[0]["crop_name"] == "Ragi"
+    assert (await c.get_triage_summary(f.id,cid,e,db))["risk_level"] == "Not assessed"
+    with pytest.raises(HTTPException) as early: await c.submit_review(cid,c.ReviewRequest(rating=5),f,db)
+    assert early.value.status_code == 409
+    report = c.PrescriptionRequest(farmer_id=f.id,call_id=cid,diagnosis="Observed symptom",notes="Inspect affected leaves.")
+    first = await c.issue_prescription(report,e,db)
+    assert (await c.issue_prescription(report,e,db))["id"] == first["id"]
+    assert len(await c.get_prescriptions(f,db)) == 1
+    # Simulate server-observed media relay; acceptance alone is not a completed call.
+    await db["active_calls"].update_one({"_id":ObjectId(cid)},{"$set":{"status":"in_progress"}})
+    assert (await c.complete_call(cid,e,db))["status"] == "completed"
+    assert (await c.submit_review(cid,c.ReviewRequest(rating=5),f,db))["message"] == "Review submitted successfully"
+    await c.submit_review(cid,c.ReviewRequest(rating=5),f,db)
+    overview = await c.get_expert_overview(e,db)
+    assert overview.total_reviews == 1 and overview.average_rating == 5 and overview.total_earnings is None
+    update = await c.update_expert_availability(c.ExpertAvailabilityUpdate(is_available=True,fee_per_consultation=200),e,db)
+    assert update["profile"]["fee_per_consultation"] == 200
+    assert (await c.get_expert_availability(e,db))["is_available"]
+    assert "active_rooms" in await c.debug_call_rooms()
+    assert UserBase(name="Test",email="test@example.com",role="expert").role == UserRole.AGRONOMY_EXPERT
 
-    farmer = UserResponse(
-        id=str(ObjectId()),
-        email="farmer@dragri.ai",
-        name="Farmer Ramesh",
-        role=UserRole.FARMER,
-        created_at=datetime.now(timezone.utc)
-    )
+@pytest.mark.asyncio
+async def test_unauthorized_and_consent():
+    db=MockDB(); f=user(); other=user(); e=await expert(db); stranger=await expert(db)
+    result=await c.initiate_call(c.CallRequest(expert_id=e.id,dispatch_queue=False),f,db); cid=result["call_id"]
+    for operation in [c.get_call_status(cid,other,db),c.accept_call(cid,stranger,db),c.cancel_call(cid,other,db),c.get_farmer_crops(f.id,cid,e,db)]:
+        with pytest.raises(HTTPException) as err: await operation
+        assert err.value.status_code in (403,404)
+    await c.accept_call(cid,e,db)
+    with pytest.raises(HTTPException): await c.get_farmer_crops(f.id,cid,e,db)
+    with pytest.raises(HTTPException): await c.get_triage_summary(other.id,cid,e,db)
+    with pytest.raises(HTTPException): await c.issue_prescription(c.PrescriptionRequest(farmer_id=other.id,call_id=cid,diagnosis="Test",notes="Test"),e,db)
+    assert (await c.leave_call_beacon(cid,f,db))["message"].startswith("Disconnection")
+    assert (await c.get_my_active_call(f,db))["has_active_call"]
+    assert (await c.complete_call(cid,e,db))["status"] == "cancelled"
+    assert (await c.get_call_status(cid,f,db))["status"] == "cancelled"
 
-    expert_id = str(ObjectId())
-    expert = UserResponse(
-        id=expert_id,
-        email="expert@dragri.ai",
-        name="Dr. Swaminathan (Agronomist)",
-        role=UserRole.AGRONOMY_EXPERT,
-        created_at=datetime.now(timezone.utc)
-    )
+@pytest.mark.asyncio
+async def test_queue_expiry_and_no_shared_default():
+    db=MockDB(); f=user(); e=await expert(db); e2=await expert(db); await expert(db,verified=False)
+    call=await c.initiate_call(c.CallRequest(expert_id=e.id),f,db); cid=call["call_id"]
+    assert call["queue_total"] == 2 and call["invited_expert_id"] == e.id
+    await db["active_calls"].update_one({"_id":ObjectId(cid)}, {"$set":{"invitation_expires_at":datetime.now(timezone.utc)-timedelta(seconds=1)}})
+    assert (await c.get_call_status(cid,f,db))["invited_expert_id"] == e2.id
+    with pytest.raises(HTTPException): await c.accept_call(cid,e,db)
+    assert (await c.cancel_call(cid,f,db))["status"] == "cancelled"
+    with pytest.raises(HTTPException): await c.get_farmer_crops(f.id,cid,e,db)
 
-    # 1. Farmer initiates call to expert
-    call_req = CallRequest(expert_id=expert_id, call_type="video")
-    call_res = await initiate_call(call_req, current_user=farmer, db=db)
+@pytest.mark.asyncio
+async def test_booking_conflicts_and_reschedule():
+    db=MockDB(); f=user(); other=user(); e=await expert(db)
+    slot=(await c.get_expert_slots(e.id,f,db))["slots"][0]
+    dt=datetime.fromisoformat(slot)
+    req=c.AppointmentBookingRequest(expert_id=e.id,scheduled_time=dt,request_id=uuid4())
+    result=await c.book_appointment(req,f,db)
+    assert (await c.book_appointment(req,f,db))["appointment_id"] == result["appointment_id"]
+    with pytest.raises(HTTPException) as err: await c.book_appointment(c.AppointmentBookingRequest(expert_id=e.id,scheduled_time=dt),other,db)
+    assert err.value.status_code == 409
+    cid=result["appointment_id"]
+    with pytest.raises(HTTPException): await c.reschedule_appointment(cid,c.RescheduleRequest(scheduled_time=dt+timedelta(days=1)),other,db)
+    new_slot=(await c.get_expert_slots(e.id,f,db))["slots"][0]
+    result2=await c.reschedule_appointment(cid,c.RescheduleRequest(scheduled_time=datetime.fromisoformat(new_slot)),f,db)
+    assert result2["scheduled_time"] == datetime.fromisoformat(new_slot)
+    assert (await c.get_farmer_consultation_history(f,db))["appointments"][0]["id"] == cid
+    await c.cancel_call(cid,f,db)
+    assert (await c.get_call_status(cid,f,db))["status"] == "cancelled"
 
-    assert "room_name" in call_res
-    assert call_res["room_name"].startswith("dragriai")
-    assert "call_id" in call_res
-    call_id = call_res["call_id"]
+@pytest.mark.asyncio
+async def test_concurrent_call_claim_and_booking():
+    db=MockDB(); e=await expert(db); f1=user(); f2=user()
+    results=await asyncio.gather(*(c.initiate_call(c.CallRequest(expert_id=e.id),f,db) for f in (f1,f2)))
+    claims=await asyncio.gather(*(c.accept_call(r["call_id"],e,db) for r in results),return_exceptions=True)
+    assert sum(isinstance(r,dict) for r in claims)==1
+    assert sum(isinstance(r,HTTPException) and r.status_code==409 for r in claims)==1
 
-    # 2. Expert polls active incoming calls and sees the ringing call
-    active_calls = await get_active_calls(current_user=expert, db=db)
-    assert len(active_calls) >= 1
-    assert active_calls[0]["id"] == call_id
-    assert active_calls[0]["farmer_id"] == str(farmer.id)
-    assert active_calls[0]["room_name"] == call_res["room_name"]
+@pytest.mark.asyncio
+async def test_directory_uses_real_profiles_and_fee_bounds():
+    db=MockDB(); good=await expert(db,crops=["Ragi"]); await expert(db,verified=False); await expert(db,language="Hindi"); await expert(db,fee=100)
+    matches_list=await c.get_experts(db,language="Kannada",topic="Ragi")
+    assert good.id in {x["id"] for x in matches_list}
+    assert len(matches_list)==2
+    result=await c.initiate_call(c.CallRequest(expert_id="auto",preferred_language="Kannada",max_fee=0),user(),db)
+    assert result["invited_expert_id"]==good.id
 
-    # 3. Expert accepts the call
-    accept_res = await accept_call(call_id, current_user=expert, db=db)
-    assert accept_res["message"] == "Call accepted"
+@pytest.mark.asyncio
+async def test_socket_requires_authentication_and_rejects_other_farmer(monkeypatch):
+    import json
+    from fastapi import WebSocketDisconnect
+    db=MockDB(); f=user(); e=await expert(db); stranger=user()
+    result=await c.initiate_call(c.CallRequest(expert_id=e.id),f,db)
+    room=result["room_name"]
+    class Socket:
+        def __init__(self, frames): self.frames=list(frames); self.sent=[]; self.closed=[]
+        async def accept(self): pass
+        async def receive_text(self):
+            if not self.frames: raise WebSocketDisconnect()
+            return self.frames.pop(0)
+        async def send_json(self, data): self.sent.append(data)
+        async def send_text(self, data): self.sent.append(data)
+        async def close(self, code=1000): self.closed.append(code)
+    async def resolve(token, db, **kwargs):
+        return {"owner":f,"stranger":stranger,"expert":e}.get(token)
+    monkeypatch.setattr(c,"_resolve_user_from_token",resolve)
+    anon=Socket(['{"type":"peer_ready"}'])
+    await c.call_room_signaling(anon,room,db)
+    assert 4401 in anon.closed and not anon.sent
+    denied=Socket(['{"type":"authenticate","token":"stranger"}'])
+    await c.call_room_signaling(denied,room,db)
+    assert 4403 in denied.closed and not denied.sent
+    ringing=Socket(['{"type":"authenticate","token":"expert"}'])
+    await c.call_room_signaling(ringing,room,db)
+    assert 4403 in ringing.closed
+    await c.accept_call(result["call_id"],e,db)
+    peer=Socket([])
+    c.call_room_connections[room]=[peer]
+    owner=Socket([json.dumps({"type":"authenticate","token":"owner"}),
+        json.dumps({"type":"call_completed"}), json.dumps({"type":"chat_message","message":{"id":"x","sender":"Forged","role":"expert","text":"Hello"}})])
+    try:
+        await c.call_room_signaling(owner,room,db)
+        assert not any(isinstance(m,dict) and m.get("type")=="call_completed" for m in peer.sent)
+        relayed=next(m for m in peer.sent if isinstance(m,dict) and m.get("type")=="chat_message")
+        assert relayed["message"]["role"]=="farmer" and relayed["message"]["sender"]==f.name
+        assert next(m for m in owner.sent if m.get("type")=="chat_ack")["relayed"] is True
+        assert (await c.get_call_status(result["call_id"],f,db))["status"]=="in_progress"
+    finally:
+        c.call_room_connections.pop(room,None)
 
-    # Verify call status changed to accepted
-    updated_call = await db["active_calls"].find_one({"_id": ObjectId(call_id)})
-    assert updated_call["status"] == "accepted"
-    assert updated_call["accepted_by"] == str(expert.id)
-
-    # 4. Expert issues a prescription for the farmer
-    rx_req = PrescriptionRequest(
-        farmer_id=str(farmer.id),
-        diagnosis="Early Blight detected on Tomato crops",
-        prescribed_products=["prod_fungicide_copper", "prod_organic_neem"],
-        notes="Spray copper oxychloride 50 WP early morning every 7 days."
-    )
-    rx_res = await issue_prescription(rx_req, current_user=expert, db=db)
-    assert rx_res["message"] == "Prescription issued successfully"
-    assert "id" in rx_res
-
-    # 5. Farmer views their prescriptions
-    farmer_rxs = await get_prescriptions(current_user=farmer, db=db)
-    assert len(farmer_rxs) == 1
-    assert farmer_rxs[0]["diagnosis"] == "Early Blight detected on Tomato crops"
-    assert "prod_fungicide_copper" in farmer_rxs[0]["prescribed_products"]
-
-    # 6. Farmer submits genuine review after call
-    rev_req = ReviewRequest(rating=5, comment="Excellent consultation, very helpful advice!")
-    rev_res = await submit_review(call_id, rev_req, current_user=farmer, db=db)
-    assert rev_res["message"] == "Review submitted successfully"
-
-    # 7. Expert marks call completed
-    comp_res = await complete_call(call_id, current_user=expert, db=db)
-    assert comp_res["message"] == "Consultation completed successfully"
-
-    # 8. Test Expert Overview metrics
-    overview = await get_expert_overview(current_user=expert, db=db)
-    assert overview.total_consultations >= 1
-    assert overview.average_rating == 5.0
-    assert overview.total_reviews == 1
-
-    # 9. Test Expert Availability settings
-    avail_update = ExpertAvailabilityUpdate(
-        is_available=True,
-        fee_per_consultation=300.0,
-        available_days=["Monday", "Wednesday", "Friday"],
-        title="Lead Agronomist"
-    )
-    update_res = await update_expert_availability(avail_update, current_user=expert, db=db)
-    assert update_res["profile"]["fee_per_consultation"] == 300.0
-
-    avail_res = await get_expert_availability(current_user=expert, db=db)
-    assert avail_res["is_available"] is True
-
-    # 10. Test Farmer crop scans for expert inspection
-    await db["disease_reports"].insert_one({
-        "user_id": str(farmer.id),
-        "crop_name": "Tomato",
-        "disease_name": "Early Blight",
-        "confidence_score": 0.94,
-        "image_url": "https://example.com/leaf.jpg",
-        "symptoms_observed": ["Brown concentric rings", "Yellow halo"],
-        "created_at": datetime.now(timezone.utc)
-    })
-    crops = await get_farmer_crops(str(farmer.id), current_user=expert, db=db)
-    assert len(crops) == 1
-    assert crops[0]["crop_name"] == "Tomato"
-    assert crops[0]["image_url"] == "https://example.com/leaf.jpg"
-
-    # 11. Test WebRTC call room status
-    rooms_status = await debug_call_rooms()
-    assert "active_rooms" in rooms_status
-
-    # 12. Test call cancellation and resumption
-    new_call = await initiate_call(CallRequest(expert_id=expert_id, call_type="video"), current_user=farmer, db=db)
-    # Check active call is detectable by both farmer and expert
-    farmer_active = await get_my_active_call(current_user=farmer, db=db)
-    assert farmer_active["has_active_call"] is True
-    assert farmer_active["call"]["id"] == new_call["call_id"]
-
-    # Test unload beacon
-    beacon_res = await leave_call_beacon(new_call["call_id"], db=db)
-    assert beacon_res["message"] == "Beacon recorded"
-
-    cancel_res = await cancel_call(new_call["call_id"], current_user=farmer, db=db)
-    assert cancel_res["message"] == "Call cancelled successfully"
-    cancelled_doc = await db["active_calls"].find_one({"_id": ObjectId(new_call["call_id"])})
-    assert cancelled_doc["status"] == "cancelled"
-
-    # 13. Test real-time get_call_status endpoint
-    call_status_res = await get_call_status(new_call["call_id"], current_user=expert, db=db)
-    assert call_status_res["exists"] is True
-    assert call_status_res["status"] == "cancelled"
-    assert call_status_res["farmer_id"] == str(farmer.id)
-
-    # 14. Test appointment booking
-    book_req = AppointmentBookingRequest(
-        expert_id=expert_id,
-        call_type="video",
-        crop_issue="Yellow rust on wheat leaves",
-        notes="Please inspect early morning leaf discoloration."
-    )
-    book_res = await book_appointment(book_req, current_user=farmer, db=db)
-    assert book_res["message"] == "Appointment booked successfully"
-    assert "appointment_id" in book_res
-
-    # 15. Test get_expert_appointments returns active and scheduled consultations
-    appointments = await get_expert_appointments(current_user=expert, db=db)
-    assert len(appointments) >= 1
-    found_apt = next((a for a in appointments if a["id"] == book_res["appointment_id"]), None)
-    assert found_apt is not None
-    assert found_apt["crop_issue"] == "Yellow rust on wheat leaves"
-    assert found_apt["status"] == "scheduled"
-    assert isinstance(found_apt["created_at"], str)
-
-    # 16. Test expert picking/accepting a scheduled consultation appointment
-    apt_accept = await accept_call(book_res["appointment_id"], current_user=expert, db=db)
-    assert apt_accept["message"] == "Call accepted"
-    assert "room_name" in apt_accept
-    assert apt_accept["id"] == book_res["appointment_id"]
-
-    # 17. Test accepting an already accepted call returns room info safely without 400
-    repeat_accept = await accept_call(book_res["appointment_id"], current_user=expert, db=db)
-    assert repeat_accept["message"] == "Call accepted"
-    assert repeat_accept["room_name"] == apt_accept["room_name"]
-
-    # 18. Test open queue call dialed to default exp-1 is received and pickable by on-duty expert
-    exp1_call = await initiate_call(CallRequest(expert_id="exp-1", call_type="video"), current_user=farmer, db=db)
-    on_duty_calls = await get_active_calls(current_user=expert, db=db)
-    assert any(c["id"] == exp1_call["call_id"] for c in on_duty_calls)
-    exp1_accept = await accept_call(exp1_call["call_id"], current_user=expert, db=db)
-    assert exp1_accept["message"] == "Call accepted"
-
-    # 19. Test role normalization validator
-    from app.models.user import UserBase
-    test_user_expert = UserBase(name="Dr. Test", email="test@dragri.ai", role="expert")
-    assert test_user_expert.role == UserRole.AGRONOMY_EXPERT
-    test_user_admin = UserBase(name="Admin Test", email="admin@dragri.ai", role="admin")
-    assert test_user_admin.role == UserRole.ADMIN
-    test_user_farmer = UserBase(name="Farmer Test", email="farmer@dragri.ai", role="farmer")
-    assert test_user_farmer.role == UserRole.FARMER
-
+def test_policy_language_crop_and_identity():
+    p=c.policy
+    assert p.language_name("ಕನ್ನಡ")=="kannada" and p.language_name("हिंदी")=="hindi"
+    assert not p.same_id("farmer-123","farmer123")
+    assert p.same_id("ab53aa29-79b0-4c72-9de8-34bc52c45267","ab53aa2979b04c729de834bc52c45267")
+    assert p.public_case_summary([])==("None",None)

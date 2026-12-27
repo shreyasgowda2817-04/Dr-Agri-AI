@@ -62,6 +62,8 @@ const TEMPLATES = {
   'delivery.offer.title': { en: 'New Delivery Assignment: {order_ref}', kn: 'ಹೊಸ ವಿತರಣಾ ಕಾರ್ಯ: {order_ref}', hi: 'नई डिलीवरी असाइनमेंट: {order_ref}' },
   'delivery.settled.title': { en: 'Settlement Complete: {order_ref}', kn: 'ಪಾವತಿ ಇತ್ಯರ್ಥಗೊಂಡಿದೆ: {order_ref}', hi: 'भुगतान निपटान पूरा: {order_ref}' },
   'consultation.request.title': { en: 'New Consultation Request', kn: 'ಹೊಸ ಸಲಹಾ ವಿನಂತಿ', hi: 'नया परामर्श अनुरोध' },
+  'consultation.report.title': { en: 'Consultation report ready', kn: 'ಸಮಾಲೋಚನೆ ವರದಿ ಸಿದ್ಧ', hi: 'परामर्श रिपोर्ट तैयार' },
+  'consultation.report.body': { en: 'Your expert has saved a consultation report.', kn: 'ನಿಮ್ಮ ತಜ್ಞರು ವರದಿ ಉಳಿಸಿದ್ದಾರೆ.', hi: 'आपके विशेषज्ञ ने रिपोर्ट सहेजी है।' },
   'consultation.reminder.title': { en: 'Upcoming Consultation Reminder', kn: 'ಮುಂಬರುವ ಸಲಹಾ ಜ್ಞಾಪನೆ', hi: 'आगामी परामर्श रिमाइंडर' },
   'subscription.expiry.title': { en: 'Subscription Expiring Soon', kn: 'ಚಂದಾದಾರಿಕೆ ಶೀಘ್ರದಲ್ಲೇ ಮುಕ್ತಾಯ', hi: 'सदस्यता जल्द समाप्त होगी' },
   'support.new.title': { en: 'New Support Ticket', kn: 'ಹೊಸ ಬೆಂಬಲ ಟಿಕೆಟ್', hi: 'नया सहायता टिकट' },

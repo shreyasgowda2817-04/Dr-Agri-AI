@@ -76,13 +76,14 @@ describe('ExpertDashboard Component (Agronomy Expert Portal)', () => {
               id: 'call-101',
               room_name: 'dragriaiexpert999farmer123',
               farmer_id: 'farmer-123',
+              farmer_name: 'Farmer Ramesh',
               call_type: 'video',
               created_at: new Date().toISOString(),
             },
           ],
         });
       }
-      if (url === '/consultations/triage/farmer-123') {
+      if (url === '/consultations/triage/farmer-123?call_id=call-101') {
         return Promise.resolve({
           data: {
             farmer_name: 'Farmer Ramesh',
@@ -120,12 +121,12 @@ describe('ExpertDashboard Component (Agronomy Expert Portal)', () => {
       return Promise.resolve({ data: [] });
     });
 
-    api.post.mockResolvedValue({
-      data: { message: 'Success' },
-    });
+    api.post.mockImplementation(url => Promise.resolve({data: url.endsWith('/accept')
+      ? {room_name:'dragriaiexpert999farmer123',farmer_id:'farmer-123',call_type:'video'}
+      : {message:'Success',status:'completed',id:'report-1'}}));
   });
 
-  it('polls active calls and displays incoming call card with farmer AI triage data', async () => {
+  it('polls incoming calls without accessing private farmer scans before acceptance', async () => {
     render(
       <Provider store={store}>
         <ExpertDashboard />
@@ -137,12 +138,9 @@ describe('ExpertDashboard Component (Agronomy Expert Portal)', () => {
       expect(screen.getByText(/1 farmer waiting/i)).toBeTruthy();
     });
 
-    // Triage card should show farmer's name and detected disease
-    await waitFor(() => {
-      expect(screen.getAllByText('Farmer Ramesh').length).toBeGreaterThanOrEqual(1);
-      expect(screen.getAllByText('Early Blight').length).toBeGreaterThanOrEqual(1);
-      expect(screen.getByText(/94/i)).toBeTruthy();
-    });
+    expect(screen.getAllByText(/Farmer Ramesh/i).length).toBeGreaterThanOrEqual(1);
+    expect(api.get.mock.calls.some(([url]) => url.startsWith('/consultations/triage/'))).toBe(false);
+    expect(api.get.mock.calls.some(([url]) => url.startsWith('/consultations/farmer-crops/'))).toBe(false);
   });
 
   it('accepts incoming consultation and enters Jitsi WebRTC room', async () => {
@@ -169,6 +167,16 @@ describe('ExpertDashboard Component (Agronomy Expert Portal)', () => {
     });
   });
 
+  it('does not open a room or fetch reports after rejected acceptance', async () => {
+    api.post.mockRejectedValueOnce({response:{data:{detail:'Invitation expired'}}});
+    render(<Provider store={store}><ExpertDashboard /></Provider>);
+    await waitFor(() => expect(screen.getByRole('button',{name:/accept consultation/i})).toBeTruthy());
+    fireEvent.click(screen.getByRole('button',{name:/accept consultation/i}));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    expect(screen.queryByTestId('expert-jitsi-meeting')).toBeNull();
+    expect(api.get.mock.calls.some(([url]) => url.startsWith('/consultations/triage/'))).toBe(false);
+  });
+
   it('allows expert to issue digital prescription with products', async () => {
     render(
       <Provider store={store}>
@@ -192,8 +200,9 @@ describe('ExpertDashboard Component (Agronomy Expert Portal)', () => {
     const productButton = screen.getByText(/Organic Neem Oil 1L/i);
     fireEvent.click(productButton);
 
+    fireEvent.change(screen.getByPlaceholderText(/Tomato Early Blight/i), {target: {value: "Observed leaf spots"}});
     // Enter notes
-    const notesInput = screen.getByPlaceholderText(/Apply 2L\/acre/i);
+    const notesInput = screen.getByPlaceholderText(/Enter the verified treatment/i);
     fireEvent.change(notesInput, { target: { value: 'Spray 5ml/L every 5 days in early morning' } });
 
     // Submit prescription
@@ -203,6 +212,7 @@ describe('ExpertDashboard Component (Agronomy Expert Portal)', () => {
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/consultations/prescriptions', expect.objectContaining({
         farmer_id: 'farmer-123',
+        call_id: 'call-101',
         prescribed_products: expect.arrayContaining(['prod-neem']),
         notes: 'Spray 5ml/L every 5 days in early morning',
       }));

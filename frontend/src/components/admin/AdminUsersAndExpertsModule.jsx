@@ -327,6 +327,10 @@ const AdminUsersAndExpertsModule = ({
             </>
           ) : (
             <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 text-xs" aria-label="Loaded consultation metrics">
+                {['scheduled','in_progress','completed','missed'].map(status => <div key={status} className="border rounded-xl p-3"><div className="capitalize">{status.replace('_',' ')}</div><strong className="text-lg">{consultations.filter(c => c.status === status).length}</strong></div>)}
+              </div>
+              <p className="text-xs text-slate-500 px-3 mb-2">Counts from loaded records, not platform-wide totals.</p>
               {errorInfo ? null : pagedConsultations.length === 0 ? (
                 <div className="p-12 text-center text-sm text-slate-500 dark:text-slate-400">
                   No consultation sessions or appointments found.
@@ -349,18 +353,8 @@ const AdminUsersAndExpertsModule = ({
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        <select
-                          aria-label={`Consultation status ${c.id}`}
-                          value={String(c.status || 'pending').toLowerCase()}
-                          onChange={(e) => onUpdateConsultationStatus(c.id, e.target.value)}
-                          className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
-                        >
-                          {['pending', 'active', 'accepted', 'completed', 'cancelled', 'scheduled'].map((st) => (
-                            <option key={st} value={st}>
-                              {st.toUpperCase()}
-                            </option>
-                          ))}
-                        </select>
+                        <span className="text-xs font-bold capitalize">{c.status}</span>
+                        {!['completed','cancelled','declined','missed'].includes(c.status) && <button className="px-3 py-2 rounded-lg border text-red-700 text-xs font-bold" onClick={() => { if (window.confirm('Cancel this consultation?')) onUpdateConsultationStatus(c.id, 'cancelled'); }}>Cancel</button>}
                       </div>
                     </div>
                   ))}

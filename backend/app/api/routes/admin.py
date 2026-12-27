@@ -128,7 +128,7 @@ def _serialize_admin_user(u: dict) -> dict:
         is_active = True
     is_verified = u.get("is_verified")
     if is_verified is None:
-        is_verified = bool(u.get("expert_verified", True))
+        is_verified = u.get("expert_verified") is True
     tier = u.get("tier") or "basic"
     return {
         "id": uid,
@@ -972,16 +972,13 @@ async def get_admin_consultations(
     seen_ids = set()
 
     for row in calls + legacy:
-        item = dict(row)
-        cid = str(item.get("id") or item.get("_id") or "")
-        if cid in seen_ids:
+        cid = str(row.get("id") or row.get("_id") or "")
+        if not cid or cid in seen_ids:
             continue
         seen_ids.add(cid)
-        if "_id" in item:
-            item["_id"] = str(item["_id"])
+        item = {k: row.get(k) for k in ("farmer_id", "expert_id", "farmer_name", "expert_name", "status",
+            "call_type", "created_at", "scheduled_time", "accepted_at", "connected_at", "completed_at")}
         item["id"] = cid
-        if isinstance(item.get("created_at"), datetime):
-            item["created_at"] = item["created_at"].isoformat()
         combined.append(item)
 
     combined.sort(key=lambda x: str(x.get("created_at") or x.get("scheduled_at") or ""), reverse=True)
@@ -1011,10 +1008,13 @@ async def update_admin_consultation_status(
     if not found:
         raise HTTPException(status_code=404, detail="Consultation record not found")
 
-    await target_col.update_one(
-        _build_id_filter(call_id),
-        {"$set": {"status": target_status, "updated_at": datetime.now(timezone.utc).isoformat()}},
-    )
+    if target_status != "cancelled" or found.get("status") in ("completed", "cancelled", "declined", "missed"):
+        raise HTTPException(409, "Admins may cancel open consultations, not fabricate or change finalized outcomes")
+    guard = {"$and": [_build_id_filter(call_id), {"status": found.get("status")}]}
+    changed = await target_col.update_one(guard, {"$set": {"status": "cancelled",
+        "updated_at": datetime.now(timezone.utc), "live_farmer_id": None, "live_expert_id": None, "slot_reserved": False}})
+    if not changed.matched_count:
+        raise HTTPException(409, "Consultation changed. Refresh and retry.")
     await record_admin_audit(
         db,
         current_admin,

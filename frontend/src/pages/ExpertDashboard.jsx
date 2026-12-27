@@ -28,7 +28,8 @@ import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
 import { PageContainer } from '../components/ui/LayoutPrimitives';
 import api from '../services/api';
-import { resolveAbsoluteApiBaseUrl, resolveWsUrl } from '../utils/apiConfig';
+import { resolveWsUrl } from '../utils/apiConfig';
+import { readAuthStorage } from '../utils/authStorage';
 
 const ExpertDashboard = () => {
   const { t } = useTranslation();
@@ -42,6 +43,9 @@ const ExpertDashboard = () => {
   const [roomName, setRoomName] = useState('');
   const [farmerId, setFarmerId] = useState(null);
   const [activeCallId, setActiveCallId] = useState(null);
+  const [caseId, setCaseId] = useState(null);
+  const caseGeneration = useRef(0);
+  const [caseAccessError, setCaseAccessError] = useState('');
 
   // AI Triage & Crop Scans State
   const [triageData, setTriageData] = useState(null);
@@ -51,7 +55,7 @@ const ExpertDashboard = () => {
   const [selectedCropImage, setSelectedCropImage] = useState(null);
 
   // Digital Prescription State
-  const [prescriptionForm, setPrescriptionForm] = useState({ diagnosis: '', notes: '' });
+  const [prescriptionForm, setPrescriptionForm] = useState({ diagnosis: '', notes: '', precautions: '', follow_up_at: '' });
   const [sendingPrescription, setSendingPrescription] = useState(false);
   const [supplies, setSupplies] = useState([]);
   const [selectedProducts, setSelectedProducts] = useState([]);
@@ -67,19 +71,20 @@ const ExpertDashboard = () => {
     total_consultations: 0,
     active_queue_count: 0,
     today_appointments_count: 0,
-    average_rating: 5.0,
+    average_rating: 0,
     total_reviews: 0,
     total_prescriptions: 0,
     fee_per_consultation: 0.0,
-    total_earnings: 0.0,
-    is_available: true,
+    total_earnings: null,
+    is_available: false,
     working_hours: { start: '09:00', end: '18:00', timezone: 'Asia/Kolkata' },
     available_days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
-    specializations: ['Crop Pathology', 'Soil Science', 'Pest Management'],
-    title: 'Senior Agronomy Specialist',
-    bio: 'Certified agricultural expert advising farmers on crop health, soil nutrients, and yield maximization.'
+    specializations: [],
+    title: 'Agronomy specialist',
+    bio: ''
   });
   const [loadingOverview, setLoadingOverview] = useState(true);
+  const [approvalRequired, setApprovalRequired] = useState(false);
 
   // Appointments / History / Reviews State
   const [appointments, setAppointments] = useState([]);
@@ -92,12 +97,14 @@ const ExpertDashboard = () => {
 
   // Availability Settings Form State
   const [availabilityForm, setAvailabilityForm] = useState({
-    is_available: true,
+    is_available: false,
     working_hours: { start: '09:00', end: '18:00', timezone: 'Asia/Kolkata' },
     available_days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
     fee_per_consultation: 0.0,
-    title: 'Senior Agronomy Specialist',
-    specializations: ['Crop Pathology', 'Soil Science', 'Pest Management'],
+    title: 'Agronomy specialist',
+    specializations: [],
+    crops: [],
+    experience_years: null,
     bio: ''
   });
   const [savingAvailability, setSavingAvailability] = useState(false);
@@ -122,31 +129,35 @@ const ExpertDashboard = () => {
   const fetchOverviewData = useCallback(async () => {
     try {
       const res = await api.get('/consultations/expert/overview');
+      setApprovalRequired(false);
       if (res?.data && typeof res.data === 'object' && !Array.isArray(res.data)) {
         setOverview(prev => ({
           ...prev,
           ...res.data,
-          average_rating: typeof res.data.average_rating === 'number' ? res.data.average_rating : (prev.average_rating ?? 5.0),
+          average_rating: typeof res.data.average_rating === 'number' ? res.data.average_rating : (prev.average_rating ?? 0),
           total_consultations: typeof res.data.total_consultations === 'number' ? res.data.total_consultations : (prev.total_consultations ?? 0),
-          total_earnings: typeof res.data.total_earnings === 'number' ? res.data.total_earnings : (prev.total_earnings ?? 0),
+          total_earnings: typeof res.data.total_earnings === 'number' ? res.data.total_earnings : (null),
           fee_per_consultation: typeof res.data.fee_per_consultation === 'number' ? res.data.fee_per_consultation : (prev.fee_per_consultation ?? 0),
           today_appointments_count: typeof res.data.today_appointments_count === 'number' ? res.data.today_appointments_count : (prev.today_appointments_count ?? 0),
           total_reviews: typeof res.data.total_reviews === 'number' ? res.data.total_reviews : (prev.total_reviews ?? 0),
           total_prescriptions: typeof res.data.total_prescriptions === 'number' ? res.data.total_prescriptions : (prev.total_prescriptions ?? 0),
-          is_available: res.data.is_available ?? prev.is_available ?? true,
+          is_available: res.data.is_available ?? prev.is_available ?? false,
         }));
         setAvailabilityForm(prev => ({
           ...prev,
-          is_available: res.data.is_available ?? prev.is_available ?? true,
+          is_available: res.data.is_available ?? prev.is_available ?? false,
           working_hours: res.data.working_hours || prev.working_hours,
           available_days: res.data.available_days || prev.available_days,
           fee_per_consultation: res.data.fee_per_consultation ?? prev.fee_per_consultation ?? 0,
           title: res.data.title || prev.title,
           specializations: res.data.specializations || prev.specializations,
+          crops: res.data.crops || prev.crops,
+          experience_years: res.data.experience_years ?? null,
           bio: res.data.bio || prev.bio
         }));
       }
     } catch (err) {
+      if (err.response?.status === 403) setApprovalRequired(true);
       console.warn("Could not load expert overview:", err);
     } finally {
       setLoadingOverview(false);
@@ -206,7 +217,7 @@ const ExpertDashboard = () => {
       const checkActiveConsultation = async () => {
         try {
           const res = await api.get('/consultations/my-active-call');
-          if (res.data?.has_active_call && res.data.call?.status === 'accepted') {
+          if (res.data?.has_active_call && ['accepted','in_progress'].includes(res.data.call?.status)) {
             const c = res.data.call;
             setRoomName(c.room_name);
             setActiveCallId(c.id);
@@ -214,8 +225,7 @@ const ExpertDashboard = () => {
             setActiveTab('live');
             if (c.farmer_id) {
               setFarmerId(c.farmer_id);
-              fetchTriageData(c.farmer_id);
-              fetchFarmerCrops(c.farmer_id);
+              loadCase(c.farmer_id, c.id);
             }
           }
         } catch {}
@@ -223,18 +233,6 @@ const ExpertDashboard = () => {
       checkActiveConsultation();
     }
   }, [user, fetchOverviewData, fetchAppointments]);
-
-  // Unload beacon for expert
-  useEffect(() => {
-    const handleUnload = () => {
-      if (activeCallId && activeCall) {
-        const beaconUrl = `${resolveAbsoluteApiBaseUrl()}/consultations/call/${activeCallId}/leave-beacon`;
-        navigator.sendBeacon?.(beaconUrl);
-      }
-    };
-    window.addEventListener('beforeunload', handleUnload);
-    return () => window.removeEventListener('beforeunload', handleUnload);
-  }, [activeCallId, activeCall]);
 
   // Tab switch fetcher
   useEffect(() => {
@@ -244,37 +242,22 @@ const ExpertDashboard = () => {
     if (activeTab === 'earnings') fetchOverviewData();
   }, [activeTab, fetchAppointments, fetchHistory, fetchReviews, fetchOverviewData]);
 
-  // Fetch AI Triage data for patient
-  const fetchTriageData = useCallback(async (id) => {
-    if (!id) return;
-    setLoadingTriage(true);
-    try {
-      const res = await api.get(`/consultations/triage/${id}`);
-      if (res.data) {
-        setTriageData(res.data);
-        if (res.data.most_common_disease && res.data.most_common_disease !== 'Unknown' && res.data.most_common_disease !== 'None') {
-          setPrescriptionForm(prev => ({ ...prev, diagnosis: res.data.most_common_disease }));
-        }
-      }
-    } catch (err) {
-      console.error("Failed to load triage data", err);
-    } finally {
-      setLoadingTriage(false);
-    }
-  }, []);
-
-  // Fetch Farmer's high-res crop scans
-  const fetchFarmerCrops = useCallback(async (id) => {
-    if (!id) return;
-    setLoadingCrops(true);
-    try {
-      const res = await api.get(`/consultations/farmer-crops/${id}`);
-      setFarmerCrops(res.data || []);
-    } catch (err) {
-      console.warn("Could not load farmer crops:", err);
-    } finally {
-      setLoadingCrops(false);
-    }
+  const loadCase = useCallback(async (id, callId) => {
+    if (!id || !callId) return;
+    const generation = ++caseGeneration.current;
+    setCaseId(callId); setFarmerId(id); setTriageData(null); setFarmerCrops([]);
+    setSelectedCropImage(null); setSelectedProducts([]); setPrescriptionForm({diagnosis:'',notes:'',precautions:'',follow_up_at:''});
+    setCaseAccessError(''); setLoadingTriage(true); setLoadingCrops(true);
+    const path = `?call_id=${encodeURIComponent(callId)}`;
+    const [summary, scans] = await Promise.allSettled([
+      api.get(`/consultations/triage/${encodeURIComponent(id)}${path}`),
+      api.get(`/consultations/farmer-crops/${encodeURIComponent(id)}${path}`)
+    ]);
+    if (generation !== caseGeneration.current) return;
+    if (summary.status === 'fulfilled') setTriageData(summary.value.data);
+    else setCaseAccessError(summary.reason?.response?.status === 403 ? 'Farmer has not shared crop reports for this case.' : 'Crop history could not be loaded.');
+    if (scans.status === 'fulfilled') setFarmerCrops(scans.value.data || []);
+    setLoadingTriage(false); setLoadingCrops(false);
   }, []);
 
   // Dismiss an incoming call cleanly from queue and active slot
@@ -287,10 +270,8 @@ const ExpertDashboard = () => {
         if (filtered.length > 0) {
           const nextCall = filtered[0];
           setIncomingCall(nextCall);
-          setFarmerId(nextCall.farmerId);
+
           setWaitingSince(new Date(nextCall.createdAt));
-          fetchTriageData(nextCall.farmerId);
-          fetchFarmerCrops(nextCall.farmerId);
         } else {
           setIncomingCall(null);
           if (!preserveTriage && !activeCallRef.current) {
@@ -306,7 +287,7 @@ const ExpertDashboard = () => {
     if (reason) {
       toast.info(reason);
     }
-  }, [fetchTriageData, fetchFarmerCrops]);
+  }, []);
 
   // Register an incoming call into queue and activate if idle
   const registerIncomingCall = useCallback((callData, shouldChime = false) => {
@@ -315,7 +296,7 @@ const ExpertDashboard = () => {
 
     const createdTime = callData.createdAt || callData.created_at || new Date().toISOString();
     const callAgeMs = new Date().getTime() - new Date(createdTime).getTime();
-    if (callAgeMs >= 95000) return; // Discard expired calls older than 95s
+    if (callData.invitation_expires_at ? Date.parse(callData.invitation_expires_at) <= Date.now() : callAgeMs >= 150000) return; // Discard expired calls older than 95s
 
     const normalizedCall = {
       id: callData.id,
@@ -327,6 +308,7 @@ const ExpertDashboard = () => {
       farmer_name: callData.farmerName || callData.farmer_name || 'Farmer',
       callType: callData.callType || callData.call_type || 'video',
       call_type: callData.callType || callData.call_type || 'video',
+      crop_issue: callData.crop_issue,
       createdAt: createdTime,
       created_at: createdTime
     };
@@ -342,10 +324,8 @@ const ExpertDashboard = () => {
     // If no active incoming call, or if this updates the currently shown incoming call
     if (!incomingCallRef.current || incomingCallRef.current.id === normalizedCall.id) {
       setIncomingCall(normalizedCall);
-      setFarmerId(normalizedCall.farmerId);
+
       setWaitingSince(new Date(createdTime));
-      fetchTriageData(normalizedCall.farmerId);
-      fetchFarmerCrops(normalizedCall.farmerId);
     }
 
     setQueueLength(prev => Math.max(prev, 1));
@@ -365,7 +345,7 @@ const ExpertDashboard = () => {
         osc.stop(ctx.currentTime + 0.4);
       } catch {}
     }
-  }, [fetchTriageData, fetchFarmerCrops]);
+  }, []);
 
   // Real-time Queue Polling Loop (Protected from clearing active calls)
   useEffect(() => {
@@ -432,6 +412,7 @@ const ExpertDashboard = () => {
     let pingInterval = null;
     let reconnectTimeout = null;
     let isMounted = true;
+    let retries = 0;
 
     const connectExpertWs = () => {
       try {
@@ -441,13 +422,9 @@ const ExpertDashboard = () => {
 
         ws.onopen = () => {
           if (!isMounted) return;
-          console.log(`Expert WebSocket connected for user ${expertUserId}`);
-          if (pingInterval) clearInterval(pingInterval);
-          pingInterval = setInterval(() => {
-            if (ws && ws.readyState === WebSocket.OPEN) {
-              try { ws.send("ping"); } catch {}
-            }
-          }, 15000);
+          const token = readAuthStorage('token');
+          if (!token) { ws.close(); return; }
+          ws.send(JSON.stringify({ type: 'authenticate', token }));
         };
 
         ws.onmessage = (event) => {
@@ -455,7 +432,10 @@ const ExpertDashboard = () => {
           try {
             if (event.data === "pong") return;
             const data = JSON.parse(event.data);
-            if (data.type === 'incoming_call' && !activeCallRef.current) {
+            if (data.type === 'authenticated') {
+              if (pingInterval) clearInterval(pingInterval);
+              pingInterval = setInterval(() => { if (ws?.readyState === WebSocket.OPEN) ws.send('ping'); }, 15000);
+            } else if (data.type === 'incoming_call' && !activeCallRef.current) {
               registerIncomingCall(data, true);
               toast.info(`Incoming consultation from ${data.farmer_name || 'Farmer'}!`, { autoClose: 6000 });
               fetchAppointments();
@@ -464,7 +444,7 @@ const ExpertDashboard = () => {
               toast.info(`New consultation request from ${data.farmer_name || 'Farmer'}!`, { autoClose: 6000 });
               fetchAppointments();
               fetchOverviewData();
-            } else if (data.type === 'call_cancelled') {
+            } else if (['call_cancelled','call_expired'].includes(data.type)) {
               dismissIncomingCall(data.id, 'The farmer cancelled the consultation request.');
               fetchAppointments();
               fetchOverviewData();
@@ -473,12 +453,12 @@ const ExpertDashboard = () => {
         };
 
         ws.onerror = () => {};
-        ws.onclose = () => {
+        ws.onclose = (event) => {
           if (pingInterval) clearInterval(pingInterval);
-          if (isMounted) {
+          if (isMounted && retries < 4 && ![4401,4403,4409].includes(event.code)) {
             reconnectTimeout = setTimeout(() => {
               if (isMounted) connectExpertWs();
-            }, 3000);
+            }, 1000 * 2 ** retries++);
           }
         };
       } catch (err) {
@@ -516,46 +496,20 @@ const ExpertDashboard = () => {
     const targetId = callIdToAccept || incomingCall?.id;
     if (!targetId) return;
 
-    const callToAccept = (callIdToAccept ? appointments.find(a => String(a.id) === String(callIdToAccept)) : null) || incomingCall || { id: targetId };
-
     try {
       const res = await api.post(`/consultations/call/${targetId}/accept`);
-      const activeRoom = res.data?.room_name || callToAccept.room || callToAccept.room_name;
-      const activeFarmerId = res.data?.farmer_id || callToAccept.farmerId || callToAccept.farmer_id;
-      const activeCallType = res.data?.call_type || callToAccept.callType || callToAccept.call_type || 'video';
-
-      setRoomName(activeRoom);
-      setFarmerId(activeFarmerId);
+      if (!res.data?.room_name || !res.data?.farmer_id) throw new Error('Acceptance not confirmed');
+      setRoomName(res.data.room_name);
       setActiveCallId(targetId);
-      setActiveCall(activeCallType);
+      setActiveCall(res.data.call_type || 'video');
       dismissIncomingCall(targetId, null, true);
       setActiveTab('live');
-      toast.success("Consultation connected! Opening live room.");
-      if (activeFarmerId) {
-        fetchTriageData(activeFarmerId);
-        fetchFarmerCrops(activeFarmerId);
-      }
-      fetchAppointments();
-      fetchOverviewData();
+      toast.info('Consultation accepted. Connecting to the participant.');
+      loadCase(res.data.farmer_id, targetId);
+      fetchAppointments(); fetchOverviewData();
     } catch (err) {
-      console.error("Error accepting call:", err);
-      const activeRoom = err.response?.data?.room_name || callToAccept.room || callToAccept.room_name;
-      const activeFarmerId = err.response?.data?.farmer_id || callToAccept.farmerId || callToAccept.farmer_id;
-      if (activeRoom) {
-        setRoomName(activeRoom);
-        setFarmerId(activeFarmerId);
-        setActiveCallId(targetId);
-        setActiveCall(callToAccept.callType || callToAccept.call_type || 'video');
-        dismissIncomingCall(targetId, null, true);
-        setActiveTab('live');
-        if (activeFarmerId) {
-          fetchTriageData(activeFarmerId);
-          fetchFarmerCrops(activeFarmerId);
-        }
-      } else {
-        const errorMsg = err.response?.data?.detail || "Failed to connect to consultation room.";
-        toast.error(errorMsg);
-      }
+      toast.error(typeof err.response?.data?.detail === 'string' ? err.response.data.detail : 'Acceptance not confirmed. Refresh and retry.');
+      fetchAppointments();
     }
   };
 
@@ -570,33 +524,31 @@ const ExpertDashboard = () => {
       fetchAppointments();
       fetchOverviewData();
     } catch {
-      dismissIncomingCall(targetId);
+      toast.error("Decline not confirmed. Please retry.");
       fetchAppointments();
     }
   };
 
   // Mark Consultation Complete
-  const handleConsultationEnd = async () => {
-    if (activeCallId) {
-      try {
-        await api.post(`/consultations/call/${activeCallId}/complete`);
-      } catch (err) {
-        console.warn("Could not mark call completed:", err);
-      }
-    }
-    setActiveCall(false);
-    setActiveCallId(null);
-    toast.info("Consultation completed. You can issue prescription notes below.");
-    fetchOverviewData();
-    fetchAppointments();
-    fetchHistory();
+  const handleConsultationEnd = async (serverStatus) => {
+    if (!activeCallId) return;
+    try {
+      const status = typeof serverStatus === 'string' ? serverStatus : (await api.post(`/consultations/call/${activeCallId}/complete`)).data?.status;
+      if (!['completed','cancelled','missed','declined','expired'].includes(status)) throw new Error('End not confirmed');
+      setActiveCall(false); setActiveCallId(null);
+      caseGeneration.current++;
+      setTriageData(null); setFarmerCrops([]); setSelectedCropImage(null);
+      if (status !== 'completed') { setCaseId(null); setFarmerId(null); setPrescriptionForm({diagnosis:'',notes:'',precautions:'',follow_up_at:''}); }
+      toast.info(status === 'completed' ? 'Consultation completed. You can save the case report.' : 'Consultation ended without a completed session.');
+      fetchOverviewData(); fetchAppointments(); fetchHistory();
+    } catch { toast.error('End not confirmed. Retry when connected.'); }
   };
 
   // Submit Treatment Record / Prescription
   const submitPrescription = async (e) => {
     e.preventDefault();
     const targetFarmerId = farmerId || triageData?.farmer_id;
-    if (!targetFarmerId) {
+    if (!targetFarmerId || !caseId) {
       toast.error("Please select an active farmer or appointment before submitting prescription.");
       return;
     }
@@ -604,12 +556,15 @@ const ExpertDashboard = () => {
     try {
       await api.post('/consultations/prescriptions', {
         farmer_id: targetFarmerId,
+        call_id: caseId,
         diagnosis: prescriptionForm.diagnosis,
         prescribed_products: selectedProducts,
-        notes: prescriptionForm.notes
+        notes: prescriptionForm.notes,
+        precautions: prescriptionForm.precautions,
+        follow_up_at: prescriptionForm.follow_up_at ? new Date(prescriptionForm.follow_up_at).toISOString() : null
       });
       toast.success("Treatment Record Saved! Sent to Farmer.");
-      setPrescriptionForm({ diagnosis: '', notes: '' });
+      setPrescriptionForm({ diagnosis: '', notes: '', precautions: '', follow_up_at: '' });
       setSelectedProducts([]);
       fetchOverviewData();
       fetchAppointments();
@@ -649,7 +604,7 @@ const ExpertDashboard = () => {
     e.preventDefault();
     setSavingAvailability(true);
     try {
-      await api.put('/consultations/expert/availability', availabilityForm);
+      await api.put('/consultations/expert/availability', {...availabilityForm, specializations: availabilityForm.specializations.map(x => x.trim()).filter(Boolean), crops: availabilityForm.crops.map(x => x.trim()).filter(Boolean)});
       setOverview(prev => ({
         ...prev,
         is_available: availabilityForm.is_available,
@@ -702,13 +657,13 @@ const ExpertDashboard = () => {
               </span>
               <span className={`text-xs font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1.5 border ${
                 activeCall ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800' :
-                (overview?.is_available ?? true) ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800' : 'bg-gray-100 text-gray-700 border-gray-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+                (overview?.is_available ?? false) ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800' : 'bg-gray-100 text-gray-700 border-gray-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
               }`}>
                 <span className={`w-2 h-2 rounded-full ${
                   activeCall ? 'bg-amber-500 animate-ping' :
-                  (overview?.is_available ?? true) ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'
+                  (overview?.is_available ?? false) ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'
                 }`}></span>
-                {activeCall ? 'In Live Call' : (overview?.is_available ?? true) ? 'Online • Accepting Calls' : 'Offline'}
+                {activeCall ? 'In Live Call' : (overview?.is_available ?? false) ? 'Online • Accepting Calls' : 'Offline'}
               </span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight leading-tight text-gray-900 dark:text-white truncate">
@@ -726,13 +681,13 @@ const ExpertDashboard = () => {
             type="button"
             onClick={toggleAvailabilityQuick}
             className={`px-4 min-h-[44px] py-2 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition cursor-pointer ${
-              (overview?.is_available ?? true)
+              (overview?.is_available ?? false)
                 ? 'bg-[#047857] text-white hover:bg-[#065f46]'
                 : 'bg-gray-100 dark:bg-slate-800 text-gray-900 dark:text-white border border-gray-200 dark:border-slate-700'
             }`}
           >
             <Clock size={16} />
-            {(overview?.is_available ?? true) ? 'Switch to Offline' : 'Go Online Now'}
+            {(overview?.is_available ?? false) ? 'Switch to Offline' : 'Go Online Now'}
           </button>
           <div className="bg-[#F8FAFC] dark:bg-slate-800/70 border border-gray-200/80 dark:border-slate-700 rounded-xl px-3.5 py-2 flex items-center gap-2.5">
             <Users size={16} className={queueLength > 0 ? "text-[#047857] dark:text-[#D3F881] animate-pulse" : "text-gray-400"} />
@@ -747,7 +702,8 @@ const ExpertDashboard = () => {
       </div>
 
       {/* Offline Alert Banner */}
-      {!(overview?.is_available ?? true) && (
+      {approvalRequired && <p className="p-4 mb-3 border border-amber-300 rounded-xl text-amber-800 bg-amber-50">Expert approval is required before you can receive consultations. Contact your administrator.</p>}
+      {!(overview?.is_available ?? false) && (
         <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-center justify-between gap-4 text-amber-900 shadow-sm">
           <div className="flex items-center gap-3">
             <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
@@ -801,7 +757,7 @@ const ExpertDashboard = () => {
             </div>
           </div>
           <div className="agri-kpi-value text-gray-900 flex items-baseline gap-1">
-            {(overview?.average_rating ?? 5.0).toFixed(1)} <span className="text-sm text-gray-400 font-medium">/ 5.0</span>
+            {(overview?.average_rating ?? 0).toFixed(1)} <span className="text-sm text-gray-400 font-medium">/ 5.0</span>
           </div>
           <p className="text-xs text-amber-600 font-semibold mt-1">
             Based on {overview?.total_reviews ?? 0} farmer reviews
@@ -816,7 +772,7 @@ const ExpertDashboard = () => {
             </div>
           </div>
           <div className="agri-kpi-value text-gray-900">
-            ₹{(overview?.total_earnings ?? 0).toLocaleString()}
+            {overview.total_earnings == null ? "Not tracked" : `₹${overview.total_earnings.toLocaleString()}`}
           </div>
           <p className="text-xs text-teal-600 font-semibold mt-1">
             ₹{overview?.fee_per_consultation ?? 0} per session rate
@@ -886,10 +842,10 @@ const ExpertDashboard = () => {
                     )}
                   </div>
                   <h3 className="text-base sm:text-lg font-bold text-white mt-0.5">
-                    {triageData?.farmer_name || incomingCall.farmerName || 'Farmer'} is calling ({incomingCall.callType === 'audio' ? 'Voice' : 'Video'})
+                    {incomingCall.farmerName || 'Farmer'} is calling ({incomingCall.callType === 'audio' ? 'Voice' : incomingCall.callType === 'text' ? 'Text' : 'Video'})
                   </h3>
                   <p className="text-xs text-emerald-200/90 font-medium">
-                    Issue: <span className="text-white font-semibold">{triageData?.most_common_disease || 'Crop Health Consultation'}</span>
+                    Issue: <span className="text-white font-semibold">{incomingCall.crop_issue || 'Crop Health Consultation'}</span>
                   </p>
                 </div>
               </div>
@@ -923,6 +879,7 @@ const ExpertDashboard = () => {
               <div className="flex-1 flex flex-col h-full w-full">
                 <WebRTCVideoCall
                   roomName={roomName}
+                  callId={activeCallId}
                   callType={activeCall}
                   currentUser={{
                     id: user?.id,
@@ -976,7 +933,7 @@ const ExpertDashboard = () => {
                       <div className="bg-black/40 rounded-2xl p-4 mb-4 border border-white/5 space-y-3">
                         <div className="flex justify-between items-center">
                           <span className="text-xs text-gray-400 font-bold uppercase tracking-wider">{t("farmer")}</span>
-                          <span className="text-sm text-white font-bold">{triageData?.farmer_name || incomingCall.farmerName || 'Farmer'}</span>
+                          <span className="text-sm text-white font-bold">{incomingCall.farmerName || 'Farmer'}</span>
                         </div>
                         <div className="flex justify-between items-center border-t border-white/5 pt-2.5">
                           <span className="text-xs text-gray-400 font-bold uppercase tracking-wider">{t("detected_issue")}</span>
@@ -987,7 +944,7 @@ const ExpertDashboard = () => {
                         <div className="flex justify-between items-center border-t border-white/5 pt-2.5">
                           <span className="text-xs text-gray-400 font-bold uppercase tracking-wider">{t("ai_confidence")}</span>
                           <span className="text-sm text-emerald-400 font-bold">
-                            {triageData?.average_confidence ? `${(triageData.average_confidence * 100).toFixed(0)}% Match` : (loadingTriage ? 'Analyzing...' : 'Verified Farmer')}
+                            {triageData?.average_confidence ? `${(triageData.average_confidence * 100).toFixed(0)}% Match` : (loadingTriage ? 'Analyzing...' : 'Not assessed')}
                           </span>
                         </div>
                       </div>
@@ -1001,10 +958,8 @@ const ExpertDashboard = () => {
                                 key={c.id}
                                 onClick={() => {
                                   setIncomingCall(c);
-                                  setFarmerId(c.farmerId);
+
                                   setWaitingSince(new Date(c.createdAt));
-                                  fetchTriageData(c.farmerId);
-                                  fetchFarmerCrops(c.farmerId);
                                 }}
                                 className={`text-xs px-2.5 py-1 rounded-xl border transition shrink-0 ${
                                   incomingCall.id === c.id 
@@ -1098,7 +1053,7 @@ const ExpertDashboard = () => {
                         </div>
                       </div>
                       <span className="text-xs font-semibold uppercase px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
-                        {triageData.risk_level} Risk
+                        {triageData.risk_level || 'Not assessed'}
                       </span>
                     </div>
 
@@ -1129,6 +1084,17 @@ const ExpertDashboard = () => {
                     </div>
                   )}
 
+
+                </div>
+              ) : (
+                <div className="py-16 flex flex-col items-center justify-center text-gray-400 text-center px-4">
+                  <AlertCircle size={40} className="mb-3 text-emerald-200" />
+                  <p className="font-bold text-sm text-gray-600">Awaiting Consultation</p>
+                  <p className="text-xs text-gray-400 mt-1">Crop reports are available only after the farmer consents and you accept the consultation.</p>
+                </div>
+              )}
+              {caseId && (
+                <div className="space-y-2">
                   {/* Prescription & Treatment Plan Form */}
                   <div className="bg-emerald-50/50 rounded-2xl p-4 border border-emerald-100 mt-2">
                     <h3 className="text-xs font-bold text-emerald-900 uppercase tracking-wide mb-3 flex items-center gap-2">
@@ -1136,7 +1102,10 @@ const ExpertDashboard = () => {
                       {t("treatment_recommenda")}
                     </h3>
 
+                    {caseAccessError && <p className="text-xs text-gray-700 mb-2">{caseAccessError}</p>}
                     <form onSubmit={submitPrescription} className="space-y-3">
+                      <label className="block text-xs">Precautions<textarea maxLength={2000} value={prescriptionForm.precautions} onChange={e => setPrescriptionForm(p => ({...p, precautions:e.target.value}))} className="w-full border rounded-lg p-2" /></label>
+                      <label className="block text-xs">Follow-up (optional)<input type="datetime-local" value={prescriptionForm.follow_up_at} onChange={e => setPrescriptionForm(p => ({...p, follow_up_at:e.target.value}))} className="w-full border rounded-lg p-2" /></label>
                       <div>
                         <label className="text-xs font-semibold text-gray-700 block mb-1">
                           {t("confirmed_diagnosis")}
@@ -1188,14 +1157,14 @@ const ExpertDashboard = () => {
                           rows={2}
                           value={prescriptionForm.notes}
                           onChange={(e) => setPrescriptionForm({ ...prescriptionForm, notes: e.target.value })}
-                          placeholder="Apply 2L/acre in the evening or spray copper fungicide every 7 days..."
+                          placeholder="Enter the verified treatment instructions and precautions..."
                           className="w-full bg-white text-gray-900 placeholder-gray-400 border border-gray-200 rounded-xl p-2.5 text-sm focus:ring-2 focus:ring-emerald-500 outline-none resize-none"
                         />
                       </div>
 
                       <button
                         type="submit"
-                        disabled={sendingPrescription}
+                        disabled={sendingPrescription || !caseId}
                         className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-2.5 rounded-xl text-xs transition shadow-md flex items-center justify-center gap-2 disabled:opacity-50"
                       >
                         {sendingPrescription ? (
@@ -1203,18 +1172,12 @@ const ExpertDashboard = () => {
                         ) : (
                           <>
                             <CheckCircle size={15} />
-                            Save Send To Farme
+                            Save and send to farmer
                           </>
                         )}
                       </button>
                     </form>
                   </div>
-                </div>
-              ) : (
-                <div className="py-16 flex flex-col items-center justify-center text-gray-400 text-center px-4">
-                  <AlertCircle size={40} className="mb-3 text-emerald-200" />
-                  <p className="font-bold text-sm text-gray-600">Awaiting Consultation</p>
-                  <p className="text-xs text-gray-400 mt-1">When an incoming call is received or selected, AI diagnostic triage and prescription controls will appear here.</p>
                 </div>
               )}
             </div>
@@ -1262,10 +1225,10 @@ const ExpertDashboard = () => {
                     </span>
                   </div>
                   <h4 className="text-base font-bold text-white mt-0.5">
-                    {triageData?.farmer_name || incomingCall.farmerName || 'Farmer'} is waiting on the line ({incomingCall.callType === 'audio' ? 'Voice' : 'Video'})
+                    {incomingCall.farmerName || 'Farmer'} is waiting on the line ({incomingCall.callType === 'audio' ? 'Voice' : incomingCall.callType === 'text' ? 'Text' : 'Video'})
                   </h4>
                   <p className="text-xs text-emerald-200/90 font-medium">
-                    Issue: {triageData?.most_common_disease || 'Crop Inspection & Advisory'}
+                    Issue: {incomingCall.crop_issue || 'Crop Inspection & Advisory'}
                   </p>
                 </div>
               </div>
@@ -1413,23 +1376,16 @@ const ExpertDashboard = () => {
                               <Video size={14} /> Accept Call
                             </button>
                           </>
-                        ) : apt.status === 'accepted' ? (
+                        ) : ['accepted','in_progress'].includes(apt.status) ? (
                           <button
-                            onClick={() => {
-                              setRoomName(apt.room_name);
-                              setFarmerId(apt.farmer_id);
-                              setActiveCallId(apt.id);
-                              setActiveCall(apt.call_type || 'video');
-                              setActiveTab('live');
-                              fetchTriageData(apt.farmer_id);
-                              fetchFarmerCrops(apt.farmer_id);
-                            }}
+                            onClick={() => acceptCall(apt.id)}
                             className="w-full py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl transition shadow flex items-center justify-center gap-1.5"
                           >
                             <Video size={14} /> Reconnect Call Room
                           </button>
                         ) : ['scheduled', 'requested', 'pending'].includes(apt.status) ? (
                           <button
+                            disabled={!apt.joinable}
                             onClick={() => acceptCall(apt.id)}
                             className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition shadow flex items-center justify-center gap-1.5"
                           >
@@ -1437,19 +1393,11 @@ const ExpertDashboard = () => {
                           </button>
                         ) : (
                           <button
-                            onClick={() => {
-                              setRoomName(apt.room_name);
-                              setFarmerId(apt.farmer_id);
-                              setActiveCallId(apt.id);
-                              setActiveCall(apt.call_type || 'video');
-                              setActiveTab('live');
-                              fetchTriageData(apt.farmer_id);
-                              fetchFarmerCrops(apt.farmer_id);
-                              toast.info(`Calling back ${apt.farmer_name}...`);
-                            }}
+                            disabled
+                            onClick={() => {}}
                             className="w-full py-2 bg-gray-800 hover:bg-gray-900 text-white text-xs font-bold rounded-xl transition shadow flex items-center justify-center gap-1.5"
                           >
-                            <PhoneCall size={14} /> Call Farmer Back
+                            Consultation unavailable
                           </button>
                         )}
                       </div>
@@ -1565,6 +1513,17 @@ const ExpertDashboard = () => {
               </div>
             </div>
 
+            <div className="grid sm:grid-cols-2 gap-3">
+              <label className="block text-sm font-semibold">Specializations (comma-separated)
+                <input value={availabilityForm.specializations.join(',')} onChange={e => setAvailabilityForm(p => ({...p,specializations:e.target.value.split(',')}))} className="w-full border rounded-xl p-2 mt-1" />
+              </label>
+              <label className="block text-sm font-semibold">Crops (comma-separated)
+                <input value={availabilityForm.crops.join(',')} onChange={e => setAvailabilityForm(p => ({...p,crops:e.target.value.split(',')}))} className="w-full border rounded-xl p-2 mt-1" />
+              </label>
+              <label className="block text-sm font-semibold">Years of experience
+                <input type="number" min="0" max="80" value={availabilityForm.experience_years ?? ''} onChange={e => setAvailabilityForm(p => ({...p,experience_years:e.target.value === '' ? null : Number(e.target.value)}))} className="w-full border rounded-xl p-2 mt-1" />
+              </label>
+            </div>
             <div>
               <label className="text-xs font-bold text-gray-700 block mb-1.5">Expert Bio & Advisory Philosophy</label>
               <textarea
@@ -1678,10 +1637,10 @@ const ExpertDashboard = () => {
             <div className="flex items-center gap-2">
               <div className="flex items-center text-amber-500">
                 {[1, 2, 3, 4, 5].map((s) => (
-                  <Star key={s} size={16} className={s <= Math.round(overview?.average_rating ?? 5.0) ? "fill-current" : "text-gray-300"} />
+                  <Star key={s} size={16} className={s <= Math.round(overview?.average_rating ?? 0) ? "fill-current" : "text-gray-300"} />
                 ))}
               </div>
-              <span className="font-bold text-sm text-gray-900">{(overview?.average_rating ?? 5.0).toFixed(1)}</span>
+              <span className="font-bold text-sm text-gray-900">{(overview?.average_rating ?? 0).toFixed(1)}</span>
             </div>
           </div>
 
@@ -1735,7 +1694,7 @@ const ExpertDashboard = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="bg-gradient-to-br from-emerald-800 to-teal-900 text-white rounded-2xl p-6 shadow-md">
               <span className="text-xs font-bold text-emerald-200 uppercase tracking-wider block mb-1">Total Payout Accumulated</span>
-              <div className="text-2xl sm:text-3xl font-bold tracking-tight">₹{(overview?.total_earnings ?? 0).toLocaleString()}</div>
+              <div className="text-2xl sm:text-3xl font-bold tracking-tight">{overview.total_earnings == null ? "Not tracked" : `₹${overview.total_earnings.toLocaleString()}`}</div>
               <p className="text-sm text-emerald-100 mt-2">Calculated from {overview?.total_consultations ?? 0} completed farmer sessions</p>
             </div>
 
@@ -1790,7 +1749,7 @@ const ExpertDashboard = () => {
               <div className="flex justify-between items-center border-t border-gray-100 pt-2">
                 <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Model Confidence:</span>
                 <span className="text-sm font-bold text-emerald-600">
-                  {((selectedCropImage.confidence || 0.9) * 100).toFixed(0)}%
+                  {typeof selectedCropImage.confidence === 'number' ? `${(selectedCropImage.confidence * 100).toFixed(0)}%` : 'Not available'}
                 </span>
               </div>
             </div>

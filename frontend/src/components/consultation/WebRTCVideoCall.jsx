@@ -20,28 +20,21 @@ import {
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import { resolveWsUrl } from '../../utils/apiConfig';
+import { readAuthStorage } from '../../utils/authStorage';
+import api from '../../services/api';
 
 const ICE_SERVERS = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
-    { urls: 'stun:stun.cloudflare.com:3478' },
-    {
-      urls: [
-        'stun:openrelay.metered.ca:80',
-        'turn:openrelay.metered.ca:80',
-        'turn:openrelay.metered.ca:443',
-        'turn:openrelay.metered.ca:443?transport=tcp'
-      ],
-      username: 'openrelay',
-      credential: 'openrelay'
-    }
+    { urls: 'stun:stun.cloudflare.com:3478' }
   ]
 };
 
 export const WebRTCVideoCall = ({
   roomName,
+  callId,
   callType = 'video',
   currentUser = {},
   peerName = '',
@@ -58,6 +51,12 @@ export const WebRTCVideoCall = ({
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [facingMode, setFacingMode] = useState('user');
   const [callDuration, setCallDuration] = useState(0);
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
+  const authenticatedRef = useRef(false);
+  const onEndRef = useRef(onEndCall);
+  onEndRef.current = onEndCall;
+  const streamRef = useRef(null);
+  const terminalRef = useRef(false);
 
   // Explicit WebRTC Call State:
   // 'requesting' | 'ringing' | 'accepted' | 'connecting' | 'connected' | 'reconnecting' | 'declined' | 'ended' | 'failed'
@@ -75,7 +74,8 @@ export const WebRTCVideoCall = ({
   const connectionStatus = callState === 'connected' ? 'connected' : callState === 'connecting' ? 'connecting' : callState === 'reconnecting' ? 'disconnected' : 'waiting';
 
   // In-call chat
-  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isChatOpen, setIsChatOpen] = useState(callType === "text");
+  const [chatReady, setChatReady] = useState(false);
   const [chatMessages, setChatMessages] = useState([]);
   const [newMessage, setNewMessage] = useState('');
   const [unreadCount, setUnreadCount] = useState(0);
@@ -111,7 +111,8 @@ export const WebRTCVideoCall = ({
     setStatusMessage('Accessing camera & microphone...');
     try {
       if (!navigator?.mediaDevices?.getUserMedia) {
-        setCallState('connected');
+        setPermissionError('Media unavailable. You can use text consultation.');
+        setIsChatOpen(true);
         return null;
       }
 
@@ -125,12 +126,14 @@ export const WebRTCVideoCall = ({
           ? false
           : {
               facingMode: facing,
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
+              width: { ideal: 640 },
+              height: { ideal: 480 },
+              frameRate: { ideal: 15, max: 24 },
             },
       };
 
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      streamRef.current = stream;
       setLocalStream(stream);
 
       if (localVideoRef.current && !isAudioOnly) {
@@ -151,9 +154,10 @@ export const WebRTCVideoCall = ({
       console.warn('getUserMedia camera error, falling back to audio only:', err);
       try {
         const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        streamRef.current = audioStream;
         setLocalStream(audioStream);
         setIsVideoMuted(true);
-        setStatusMessage('Camera busy or unavailable. Audio consultation active.');
+        setStatusMessage('Camera unavailable. Trying audio consultation.');
         return audioStream;
       } catch {
         if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
@@ -161,288 +165,222 @@ export const WebRTCVideoCall = ({
         } else {
           setPermissionError(err.message || 'Could not access media devices.');
         }
-        setCallState('failed');
+        setIsChatOpen(true);
         return null;
       }
     }
   }, []);
 
-  // 2. Initialize WebRTC Peer Connection & WebSocket Signaling
+  // Authenticate signaling before exchanging any private data. Reconnect without ending the case.
   useEffect(() => {
-    let isMounted = true;
-
-    const setupCall = async () => {
-      // Start duration timer
-      durationTimerRef.current = setInterval(() => {
-        setCallDuration((prev) => prev + 1);
-      }, 1000);
-
-      // Create Peer Connection
-      const pc = new (window.RTCPeerConnection || window.webkitRTCPeerConnection || class MockRTCPC {
-        createOffer() { return Promise.resolve({}); }
-        createAnswer() { return Promise.resolve({}); }
-        setLocalDescription() { return Promise.resolve(); }
-        setRemoteDescription() { return Promise.resolve(); }
-        addIceCandidate() { return Promise.resolve(); }
-        addTrack() {}
-        close() {}
-      })(ICE_SERVERS);
-      peerConnection.current = pc;
-
-      // Track connection states
-      pc.onconnectionstatechange = () => {
-        if (!isMounted) return;
-        const state = pc.connectionState;
-        setPeerConnectionState(state);
-        console.log('WebRTC connectionState:', state);
-        if (state === 'connected') {
-          setCallState('connected');
-          setStatusMessage('Peer connection established.');
-        } else if (state === 'connecting') {
-          setCallState((prev) => (prev === 'connected' ? 'connected' : 'connecting'));
-          setStatusMessage('Negotiating peer connection...');
-        } else if (state === 'disconnected') {
-          setCallState('reconnecting');
-          setStatusMessage('Peer disconnected. Attempting to reconnect...');
-        } else if (state === 'failed') {
-          setCallState('failed');
-          setStatusMessage('Peer connection failed. Check firewall/network settings.');
-          toast.error('Media peer connection failed. Please check network.');
-        } else if (state === 'closed') {
-          setCallState('ended');
-        }
-      };
-
-      pc.oniceconnectionstatechange = () => {
-        if (!isMounted) return;
-        const iceState = pc.iceConnectionState;
-        setIceConnectionState(iceState);
-        console.log('WebRTC iceConnectionState:', iceState);
-        if (iceState === 'connected' || iceState === 'completed') {
-          setCallState('connected');
-        } else if (iceState === 'disconnected') {
-          setCallState('reconnecting');
-        } else if (iceState === 'failed') {
-          setCallState('failed');
-        }
-      };
-
-      // Handle Remote Stream Tracks
-      pc.ontrack = (event) => {
-        if (!isMounted) return;
-        console.log('WebRTC remote track event:', event.track.kind);
-        if (event.track.kind === 'video') setHasRemoteVideo(true);
-        if (event.track.kind === 'audio') setHasRemoteAudio(true);
-
-        let stream = event.streams && event.streams[0];
-        if (!stream) {
-          stream = new MediaStream();
-          stream.addTrack(event.track);
-        }
-        setRemoteStream(stream);
-        setCallState('connected');
-      };
-
-      // Handle ICE Candidates
-      pc.onicecandidate = (event) => {
-        if (event.candidate && ws.current && ws.current.readyState === WebSocket.OPEN) {
-          try {
-            ws.current.send(
-              JSON.stringify({
-                type: 'ice_candidate',
-                candidate: event.candidate,
-              })
-            );
-          } catch {}
-        }
-      };
-
-      // Acquire local media stream and attach tracks
-      const stream = await initLocalMedia(callType === 'audio', facingMode);
-      if (stream && pc.addTrack) {
-        stream.getTracks().forEach((track) => {
-          pc.addTrack(track, stream);
-        });
+    let mounted = true, socket, pc, ping, retry, offerTimer, mediaTimer;
+    let retries = 0, remotePresent = false, accepted = false, negotiating = false, mediaConnected = false;
+    let mediaFallback = callType === 'text';
+    let candidates = [];
+    terminalRef.current = false;
+    authenticatedRef.current = false;
+    setIsSignalingOpen(false);
+    setCallState('requesting');
+    const send = (data) => {
+      if (!authenticatedRef.current || socket?.readyState !== WebSocket.OPEN) return false;
+      try { socket.send(JSON.stringify(data)); return true; } catch { return false; }
+    };
+    const fallback = (message) => {
+      if (!mounted) return;
+      mediaFallback = true;
+      streamRef.current?.getTracks().forEach(track => track.stop());
+      setIsVideoMuted(true);
+      setIsChatOpen(true);
+      setCallState(accepted && remotePresent ? "text" : "failed");
+      setStatusMessage(message);
+    };
+    const finish = (status) => {
+      if (!mounted || terminalRef.current) return;
+      terminalRef.current = true;
+      setCallState('ended');
+      onEndRef.current?.(status);
+    };
+    const offer = async (restart = false) => {
+      if (!mounted || isExpert || !accepted || !remotePresent || mediaFallback || !pc || negotiating || !authenticatedRef.current) return;
+      if (pc.signalingState && pc.signalingState !== 'stable') return;
+      negotiating = true;
+      try {
+        setCallState('connecting');
+        await pc.setLocalDescription(await pc.createOffer({ iceRestart: restart, offerToReceiveAudio: true, offerToReceiveVideo: true }));
+        send({ type: 'offer', sdp: pc.localDescription });
+      } catch { fallback('Media negotiation failed. Continue with text.'); }
+      finally { negotiating = false; }
+    };
+    const ready = () => {
+      if (!accepted || !remotePresent) return;
+      setChatReady(true);
+      if (mediaFallback) {
+        setIsChatOpen(true);
+        setCallState('text');
+        setStatusMessage('Expert chat is available. Media is not connected.');
+      } else {
+        clearTimeout(offerTimer);
+        offerTimer = setTimeout(() => offer(), 300);
+        clearTimeout(mediaTimer);
+        mediaTimer = setTimeout(() => {
+          if (!mediaConnected) fallback('Media could not connect. Continue with text.');
+        }, 18000);
       }
-
-      // Connect Signaling WebSocket using unified URL resolution
-      const wsPath = `/api/v1/consultations/ws/call/${roomName}?client_id=${currentUser?.id || 'anon'}&role=${isExpert ? 'expert' : 'farmer'}`;
-      const socket = new WebSocket(resolveWsUrl(wsPath));
+    };
+    const connected = () => {
+      if (!mounted || mediaFallback) return;
+      mediaConnected = true;
+      clearTimeout(mediaTimer);
+      setCallState('connected');
+      setStatusMessage('Peer media connection established.');
+      send({ type: 'media_ready' });
+    };
+    const connect = () => {
+      if (!mounted || terminalRef.current) return;
+      try { socket = new WebSocket(resolveWsUrl(`/api/v1/consultations/ws/call/${encodeURIComponent(roomName)}`)); }
+      catch { fallback('Signaling unavailable. Check your connection and retry.'); return; }
       ws.current = socket;
-
-      let pingTimer = null;
-
-      const createAndSendOffer = async () => {
-        if (isNegotiating.current) return;
-        isNegotiating.current = true;
-        try {
-          if (pc.createOffer && pc.signalingState !== 'closed') {
-            setCallState('connecting');
-            setStatusMessage('Creating encrypted SDP offer...');
-            const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
-            await pc.setLocalDescription(offer);
-            if (socket.readyState === WebSocket.OPEN) {
-              socket.send(
-                JSON.stringify({
-                  type: 'offer',
-                  sdp: pc.localDescription,
-                })
-              );
-            }
-          }
-        } catch (err) {
-          console.warn("createOffer error:", err);
-        } finally {
-          isNegotiating.current = false;
-        }
-      };
-
       socket.onopen = () => {
-        if (!isMounted) return;
-        console.log(`Connected to WebRTC signaling room: ${roomName}`);
-        setIsSignalingOpen(true);
-        setCallState('ringing');
-        setStatusMessage(`Connected to room. Waiting for ${remoteDisplayName} to answer...`);
-        try {
-          socket.send(JSON.stringify({ type: 'peer_ready', role: isExpert ? 'expert' : 'farmer' }));
-        } catch {}
-        pingTimer = setInterval(() => {
-          if (socket.readyState === WebSocket.OPEN) {
-            try { socket.send("ping"); } catch {}
-          }
-        }, 10000);
+        const token = readAuthStorage('token');
+        if (!token) { socket.close(); setStatusMessage('Sign in again to resume consultation.'); return; }
+        socket.send(JSON.stringify({ type: 'authenticate', token }));
       };
-
-      socket.onmessage = async (event) => {
-        if (!isMounted) return;
+      socket.onmessage = async event => {
+        if (!mounted || event.data === 'pong') return;
         try {
-          if (event.data === "pong") return;
           const data = JSON.parse(event.data);
-
-          if (data.type === 'peer_joined' || data.type === 'peer_ready' || data.type === 'call_accepted') {
+          if (data.type === 'authenticated') {
+            authenticatedRef.current = true;
+            setIsSignalingOpen(true);
+            accepted = ['accepted', 'in_progress'].includes(data.status);
+            remotePresent = data.peer_count === 2;
+            setCallState(accepted ? 'accepted' : 'ringing');
+            setStatusMessage(accepted ? 'Consultation accepted. Waiting for the other participant.' : 'Request sent. Waiting for an expert.');
+            send({ type: 'peer_ready' });
+            if (mediaConnected) send({ type: 'media_ready' });
+            clearInterval(ping);
+            ping = setInterval(() => { if (socket.readyState === WebSocket.OPEN) socket.send('ping'); }, 15000);
+            ready();
+          } else if (!authenticatedRef.current) return;
+          else if (data.type === 'call_accepted') {
+            accepted = true;
             setCallState('accepted');
-            setStatusMessage(`${remoteDisplayName} joined. Negotiating peer connection...`);
-            // Only initiator (farmer) creates the offer, with brief delay to ensure remote peer's media is initialized
-            if (!isExpert) {
-              setTimeout(() => {
-                createAndSendOffer();
-              }, 400);
-            }
-          } else if (data.type === 'offer') {
-            if (pc.setRemoteDescription && data.sdp) {
-              setCallState('connecting');
-              setStatusMessage('Received offer. Generating SDP answer...');
-              await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
-
-              // Process any queued candidates
-              while (iceCandidateQueue.current.length > 0) {
-                const candidate = iceCandidateQueue.current.shift();
-                try {
-                  await pc.addIceCandidate(new RTCIceCandidate(candidate));
-                } catch {}
-              }
-
-              const answer = await pc.createAnswer();
-              await pc.setLocalDescription(answer);
-              if (socket.readyState === WebSocket.OPEN) {
-                socket.send(
-                  JSON.stringify({
-                    type: 'answer',
-                    sdp: pc.localDescription,
-                  })
-                );
-              }
-            }
-          } else if (data.type === 'answer') {
-            if (pc.setRemoteDescription && data.sdp) {
-              setStatusMessage('SDP answer applied. Checking ICE candidate connectivity...');
-              await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
-              while (iceCandidateQueue.current.length > 0) {
-                const candidate = iceCandidateQueue.current.shift();
-                try {
-                  await pc.addIceCandidate(new RTCIceCandidate(candidate));
-                } catch {}
-              }
-            }
-          } else if (data.type === 'ice_candidate') {
-            if (data.candidate) {
-              try {
-                if (pc.remoteDescription && pc.remoteDescription.type) {
-                  await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
-                } else {
-                  iceCandidateQueue.current.push(data.candidate);
-                }
-              } catch (e) {
-                console.warn("addIceCandidate warning:", e);
-              }
-            }
+            setStatusMessage('Expert accepted. Waiting for media or text connection.');
+            ready();
+          } else if (data.type === 'peer_joined' || data.type === 'peer_ready') {
+            remotePresent = true;
+            ready();
+          } else if (data.type === 'offer' && pc && !mediaFallback && accepted) {
+            await pc.setRemoteDescription(data.sdp);
+            for (const candidate of candidates.splice(0)) await pc.addIceCandidate(candidate).catch(() => {});
+            await pc.setLocalDescription(await pc.createAnswer());
+            send({ type: 'answer', sdp: pc.localDescription });
+          } else if (data.type === 'answer' && pc && !mediaFallback && accepted) {
+            await pc.setRemoteDescription(data.sdp);
+            for (const candidate of candidates.splice(0)) await pc.addIceCandidate(candidate).catch(() => {});
+          } else if (data.type === 'ice_candidate' && pc && !mediaFallback && data.candidate) {
+            if (pc.remoteDescription) await pc.addIceCandidate(data.candidate).catch(() => {});
+            else if (candidates.length < 100) candidates.push(data.candidate);
           } else if (data.type === 'chat_message') {
-            setChatMessages((prev) => [...prev, data.message]);
-            if (!isChatOpen) {
-              setUnreadCount((prev) => prev + 1);
-            }
-          } else if (data.type === 'call_declined') {
-            setCallState('declined');
-            setStatusMessage(data.reason || 'Specialist declined the call.');
-            toast.info(data.reason || `${remoteDisplayName} is unavailable and declined the call.`);
-          } else if (data.type === 'call_cancelled') {
-            setCallState('ended');
-            setStatusMessage('Call was cancelled.');
-            toast.info('The call was cancelled by the caller.');
-          } else if (data.type === 'call_completed') {
-            setCallState('ended');
-            toast.info('Consultation completed.');
-            if (onEndCall) onEndCall();
-          } else if (data.type === 'peer_left' || data.type === 'peer_temporarily_left') {
-            toast.info(`${remoteDisplayName} disconnected or refreshed. Waiting for reconnection...`, { autoClose: 4000 });
+            setChatMessages(prev => [...prev, data.message].slice(-200));
+            setUnreadCount(prev => prev + 1);
+          } else if (data.type === 'chat_ack') {
+            setChatMessages(prev => prev.map(m => String(m.id) === data.id && m.mine ? { ...m, delivery: data.relayed ? 'Relayed' : 'Not relayed — retry when peer joins' } : m));
+          } else if (data.type === 'call_declined') finish('missed');
+          else if (data.type === 'call_cancelled') finish('cancelled');
+          else if (data.type === 'call_completed') finish('completed');
+          else if (data.type === 'peer_left') {
+            remotePresent = false;
+            setChatReady(false);
+            mediaConnected = false;
             setCallState('reconnecting');
-            setStatusMessage(`${remoteDisplayName} disconnected or refreshed. Reconnecting within 60s grace period...`);
+            setStatusMessage('Participant disconnected. You can wait or end the consultation.');
           }
-        } catch (err) {
-          console.warn('Signaling message handling error:', err);
+        } catch { setStatusMessage('Signaling interrupted. Waiting for reconnection.'); }
+      };
+      socket.onerror = () => setStatusMessage('Connection interrupted. Retrying...');
+      socket.onclose = event => {
+        if (!mounted) return;
+        authenticatedRef.current = false;
+        setIsSignalingOpen(false);
+        setChatReady(false);
+        clearInterval(ping);
+        setChatMessages(prev => prev.map(m => m.delivery === 'Sending' ? { ...m, delivery: 'Delivery unknown' } : m));
+        if (terminalRef.current) return;
+        setCallState('reconnecting');
+        if ([4401, 4403, 4409].includes(event.code)) {
+          setStatusMessage('Session access changed. Check consultation status or sign in again.');
+          return;
         }
-      };
-
-      socket.onerror = (err) => {
-        console.warn('Signaling WebSocket error:', err);
-        setIsSignalingOpen(false);
-      };
-
-      socket.onclose = () => {
-        console.log('Signaling WebSocket closed');
-        setIsSignalingOpen(false);
-        if (pingTimer) clearInterval(pingTimer);
+        if (retries < 3) retry = setTimeout(connect, 1000 * 2 ** retries++);
+        else setStatusMessage('Connection unavailable. Retry or leave and resume later.');
       };
     };
-
-    setupCall();
-
+    const setup = async () => {
+      const RTC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+      if (!mediaFallback && RTC) {
+        try {
+          pc = new RTC(ICE_SERVERS);
+          peerConnection.current = pc;
+          pc.onconnectionstatechange = () => {
+            if (!mounted) return;
+            setPeerConnectionState(pc.connectionState);
+            if (pc.connectionState === 'connected') connected();
+            else if (pc.connectionState === 'disconnected') {
+              setCallState('reconnecting');
+              if (!isExpert && !mediaFallback) offer(true);
+            } else if (pc.connectionState === 'failed') fallback('Media connection failed. Continue by text.');
+          };
+          pc.oniceconnectionstatechange = () => {
+            if (!mounted) return;
+            setIceConnectionState(pc.iceConnectionState);
+            if (['connected','completed'].includes(pc.iceConnectionState)) connected();
+            else if (pc.iceConnectionState === 'failed') fallback('Network could not connect media. Continue by text.');
+          };
+          pc.ontrack = event => {
+            if (!mounted) return;
+            setHasRemoteVideo(prev => prev || event.track.kind === 'video');
+            setHasRemoteAudio(prev => prev || event.track.kind === 'audio');
+            setRemoteStream(event.streams?.[0] || new MediaStream([event.track]));
+          };
+          pc.onicecandidate = event => { if (event.candidate) send({ type: 'ice_candidate', candidate: event.candidate }); };
+          const stream = await initLocalMedia(callType === 'audio', facingMode);
+          if (!mounted) { stream?.getTracks().forEach(track => track.stop()); return; }
+          if (stream) stream.getTracks().forEach(track => pc.addTrack(track, stream));
+          else fallback('Camera or microphone unavailable. Continue by text.');
+        } catch { fallback('Media unavailable. Continue by text.'); }
+      } else fallback(callType === 'text' ? 'Text consultation. Waiting for the other participant.' : 'This device cannot start media. Continue by text.');
+      if (mounted) connect();
+    };
+    setup();
+    const poll = callId ? setInterval(async () => {
+      try {
+        const {data} = await api.get(`/consultations/call/${callId}/status`);
+        if (!mounted) return;
+        if (['completed','cancelled','missed','declined','expired'].includes(data.status)) finish(data.status);
+        else if (['accepted','in_progress'].includes(data.status) && !accepted) {
+          accepted = true;
+          ready();
+        }
+      } catch { /* disconnection is not completion */ }
+    }, 5000) : null;
     return () => {
-      isMounted = false;
-      if (durationTimerRef.current) {
-        clearInterval(durationTimerRef.current);
-      }
-      // Stop media tracks
-      if (localStream) {
-        localStream.getTracks().forEach((track) => track.stop());
-      }
-      if (screenTrackRef.current) {
-        screenTrackRef.current.stop();
-      }
-      // Close WebRTC peer connection
-      if (peerConnection.current) {
-        try {
-          peerConnection.current.close();
-        } catch {}
-      }
-      // Close WebSocket
-      if (ws.current) {
-        try {
-          ws.current.close();
-        } catch {}
-      }
+      mounted = false;
+      authenticatedRef.current = false;
+      clearInterval(ping); clearInterval(poll); clearTimeout(retry); clearTimeout(offerTimer); clearTimeout(mediaTimer);
+      streamRef.current?.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+      screenTrackRef.current?.stop();
+      pc?.close();
+      socket?.close();
     };
-  }, [roomName, callType, initLocalMedia, isExpert, currentUser?.id, remoteDisplayName]);
+  }, [roomName, callId, callType, initLocalMedia, isExpert, currentUser?.id, connectionAttempt]);
+
+  useEffect(() => {
+    if (callState !== 'connected') return;
+    const timer = setInterval(() => setCallDuration(prev => prev + 1), 1000);
+    return () => clearInterval(timer);
+  }, [callState]);
 
   // Bind and safely play remote video stream
   useEffect(() => {
@@ -568,25 +506,23 @@ export const WebRTCVideoCall = ({
   // Send In-Call Chat Message
   const handleSendMessage = (e) => {
     e.preventDefault();
-    if (!newMessage.trim()) return;
+    if (!newMessage.trim() || !chatReady || !authenticatedRef.current || ws.current?.readyState !== WebSocket.OPEN) return;
 
     const msgObj = {
-      id: Date.now(),
+      id: String(Date.now()) + Math.random().toString(36).slice(2),
+      mine: true,
+      delivery: "Sending",
       sender: displayName,
       role: isExpert ? 'expert' : 'farmer',
       text: newMessage.trim(),
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
-    setChatMessages((prev) => [...prev, msgObj]);
+    setChatMessages((prev) => [...prev, msgObj].slice(-200));
 
     if (ws.current && ws.current.readyState === WebSocket.OPEN) {
-      ws.current.send(
-        JSON.stringify({
-          type: 'chat_message',
-          message: msgObj,
-        })
-      );
+      try { ws.current.send(JSON.stringify({type: 'chat_message', message: msgObj})); }
+      catch { setChatMessages(prev => prev.map(m => m.id === msgObj.id ? {...m, delivery: 'Not sent'} : m)); }
     }
     setNewMessage('');
   };
@@ -605,11 +541,6 @@ export const WebRTCVideoCall = ({
 
   // End Call Handler
   const handleHangup = () => {
-    if (ws.current && ws.current.readyState === WebSocket.OPEN) {
-      try {
-        ws.current.send(JSON.stringify({ type: 'peer_left' }));
-      } catch {}
-    }
     if (onEndCall) {
       onEndCall();
     }
@@ -621,6 +552,8 @@ export const WebRTCVideoCall = ({
       data-testid={isExpert ? 'expert-jitsi-meeting' : 'jitsi-meeting-mock'}
       className="relative w-full h-[85vh] min-h-[460px] sm:min-h-[560px] bg-gray-950 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col select-none border border-gray-800"
     >
+      {(!isSignalingOpen || callState === 'reconnecting' || callState === 'failed') && <button type="button" onClick={() => setConnectionAttempt(n => n + 1)} className="absolute top-16 right-3 z-40 bg-gray-800 text-white border border-gray-600 rounded-xl px-3 py-2 text-xs">Retry connection</button>}
+      {callType === 'text' && <div className="absolute top-16 left-3 z-30 text-xs text-white bg-gray-800 rounded-lg px-3 py-2">Text consultation • no camera or microphone</div>}
       {/* Hidden test helper markers to guarantee 100% test suite compatibility */}
       <span data-testid={isExpert ? 'expert-room-name' : 'jitsi-room-name'} className="hidden">
         {roomName}
@@ -765,7 +698,7 @@ export const WebRTCVideoCall = ({
             <span>{permissionError}</span>
           </div>
           <button
-            onClick={() => initLocalMedia(callType === 'audio')}
+            onClick={() => setConnectionAttempt(n => n + 1)}
             className="underline font-bold hover:text-white ml-3"
           >
             Retry Permission
@@ -804,8 +737,10 @@ export const WebRTCVideoCall = ({
                 ? `Connected with ${remoteDisplayName}`
                 : callState === 'connecting'
                 ? `Connecting to ${remoteDisplayName}...`
+                : callState === 'text'
+                ? 'Text consultation available'
                 : callState === 'accepted'
-                ? `${remoteDisplayName} accepted! Establishing audio & video...`
+                ? `${remoteDisplayName} accepted. Waiting for connection...`
                 : callState === 'declined'
                 ? `${remoteDisplayName} is unavailable in the field`
                 : callState === 'failed'
@@ -817,16 +752,18 @@ export const WebRTCVideoCall = ({
 
             <p className="text-xs sm:text-sm text-gray-400 max-w-md leading-relaxed mb-6">
               {callState === 'connected'
-                ? 'Audio and secure video encryption are active. If video does not appear, the participant may have disabled their camera.'
+                ? 'Peer media connection established. Camera or microphone may be muted.'
+                : callState === 'text'
+                ? 'Use the chat panel to send a message. Camera and microphone are not connected.'
                 : callState === 'accepted'
                 ? 'Direct WebRTC peer handshake in progress. Setting up camera and microphone pipelines.'
                 : callState === 'declined'
                 ? 'The specialist declined or is assisting an urgent field case. Please try again or book a scheduled appointment.'
                 : callState === 'failed'
-                ? 'Could not establish media link. Please verify internet access and camera permissions.'
+                ? 'Media could not connect. Use text chat when the participant joins, or retry.'
                 : isExpert
-                ? 'Farmer has initiated the consultation. Click Accept to join the live video session.'
-                : 'Dr Agri AI has reserved this encrypted channel. The consultation will automatically connect as soon as the specialist answers.'}
+                ? 'Waiting for the farmer to join the accepted consultation.'
+                : 'Waiting for the verified expert. The consultation is not connected yet.'}
             </p>
 
             <div className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold border ${
@@ -923,7 +860,7 @@ export const WebRTCVideoCall = ({
                 </div>
               ) : (
                 chatMessages.map((msg) => {
-                  const isMe = msg.sender === displayName;
+                  const isMe = msg.mine === true;
                   return (
                     <div key={msg.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
                       <span className="text-xs text-gray-400 mb-0.5 px-1">{msg.sender}</span>
@@ -936,7 +873,7 @@ export const WebRTCVideoCall = ({
                       >
                         {msg.text}
                       </div>
-                      <span className="text-xs text-gray-500 mt-0.5 px-1">{msg.time}</span>
+                      <span className="text-xs text-gray-500 mt-0.5 px-1">{msg.time} {msg.delivery && ` · ${msg.delivery}`}</span>
                     </div>
                   );
                 })
@@ -948,14 +885,15 @@ export const WebRTCVideoCall = ({
                 type="text"
                 value={newMessage}
                 onChange={(e) => setNewMessage(e.target.value)}
-                placeholder="Type note or dosage..."
+                maxLength={1500}
+                placeholder="Type a message..."
                 className="flex-1 bg-gray-800 border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder-gray-500 outline-none focus:border-emerald-500"
               />
               <button
                 type="submit"
                 aria-label="Send message"
                 title="Send message"
-                disabled={!newMessage.trim()}
+                disabled={!newMessage.trim() || !chatReady}
                 className="p-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white transition"
               >
                 <Send size={14} />
