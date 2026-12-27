@@ -6,7 +6,7 @@ from uuid import UUID
 from pymongo.errors import DuplicateKeyError
 from pymongo import ReturnDocument
 from app.api.dependencies import _resolve_user_from_token, require_non_guest, get_current_admin
-from app.services import consultation_policy as policy
+from app.services import consultation_policy as policy, webrtc_ice
 from app.api.dependencies import get_current_user, RequireRole
 from app.models.user import UserResponse
 from app.core.database import get_mongo_db
@@ -152,11 +152,26 @@ async def expert_call_signaling(websocket: WebSocket, expert_id: str, db=Depends
         await websocket.send_json({"type": "authenticated"})
         while True:
             raw = await asyncio.wait_for(websocket.receive_text(), timeout=45)
-            if raw != "ping" or not await _still_authenticated(token, db):
-                await websocket.close(code=4401)
-                break
-            await _expert_doc(db, user.id)
-            await websocket.send_text("pong")
+            if raw == "ping":
+                if not await _still_authenticated(token, db):
+                    await websocket.close(code=4401)
+                    break
+                await _expert_doc(db, user.id)
+                await websocket.send_text("pong")
+                continue
+            try:
+                frame = json.loads(raw) if len(raw) <= 8192 else None
+            except (ValueError, TypeError):
+                frame = None
+            if isinstance(frame, dict) and frame.get("type") == "refresh_auth" and isinstance(frame.get("token"), str):
+                refreshed = await _resolve_user_from_token(frame["token"], db, raise_on_error=False)
+                if refreshed and policy.same_id(refreshed.id, user.id):
+                    token = frame["token"]
+                    await _expert_doc(db, user.id)
+                    await websocket.send_json({"type": "auth_refreshed"})
+                    continue
+            await websocket.close(code=4401)
+            break
     except (WebSocketDisconnect, asyncio.TimeoutError, HTTPException):
         pass
     finally:
@@ -200,32 +215,43 @@ async def call_room_signaling(websocket: WebSocket, room_name: str, db=Depends(g
     _room_members[key] = websocket
     peers = call_room_connections.setdefault(room_name, [])
     peers.append(websocket)
+    present_roles = [r for (rn, r) in _room_members if rn == room_name]
+    peer_present = any(r != role for r in present_roles) or len(peers) > 1
+    connected_dt = policy.utc(call.get("connected_at"))
+    accepted_dt = policy.utc(call.get("accepted_at"))
     try:
-        await websocket.send_json({"type": "authenticated", "status": status, "peer_count": len(peers)})
+        await websocket.send_json({
+            "type": "authenticated",
+            "status": status,
+            "self_role": role,
+            "peer_count": len(peers),
+            "peer_present": peer_present,
+            "connected_at": connected_dt.isoformat() if connected_dt else None,
+            "accepted_at": accepted_dt.isoformat() if accepted_dt else None,
+        })
         for peer in list(peers):
             if peer != websocket:
-                await peer.send_json({"type": "peer_joined", "peer_count": len(peers), "sender_role": role})
+                try:
+                    await peer.send_json({"type": "peer_joined", "peer_count": len(peers), "sender_role": role, "peer_present": True})
+                except Exception:
+                    pass
         window_start = asyncio.get_running_loop().time()
         count = 0
         while True:
             raw = await asyncio.wait_for(websocket.receive_text(), timeout=45)
             latest = await db["active_calls"].find_one({"_id": call["_id"]})
-            if not latest or latest.get("status") in policy.TERMINAL or not await _still_authenticated(token, db):
+            if not latest or latest.get("status") in policy.TERMINAL:
                 await websocket.close(code=4403)
                 break
-            await _participant(db, latest, user)
             if raw == "ping":
+                if not await _still_authenticated(token, db):
+                    await websocket.close(code=4401)
+                    break
+                await _participant(db, latest, user)
                 await websocket.send_text("pong")
                 continue
             if len(raw) > 65536:
                 await websocket.close(code=1009)
-                break
-            now_mono = asyncio.get_running_loop().time()
-            if now_mono - window_start >= 60:
-                window_start, count = now_mono, 0
-            count += 1
-            if count > 180:
-                await websocket.close(code=4408)
                 break
             try:
                 data = json.loads(raw)
@@ -234,28 +260,77 @@ async def call_room_signaling(websocket: WebSocket, room_name: str, db=Depends(g
             if not isinstance(data, dict):
                 continue
             kind = data.get("type")
+            if kind == "refresh_auth" and isinstance(data.get("token"), str):
+                refreshed = await _resolve_user_from_token(data["token"], db, raise_on_error=False)
+                if not refreshed or not policy.same_id(refreshed.id, user.id):
+                    await websocket.close(code=4401)
+                    break
+                token = data["token"]
+                await _participant(db, latest, refreshed)
+                await websocket.send_json({"type": "auth_refreshed"})
+                continue
+            if not await _still_authenticated(token, db):
+                await websocket.close(code=4401)
+                break
+            await _participant(db, latest, user)
+            now_mono = asyncio.get_running_loop().time()
+            if now_mono - window_start >= 60:
+                window_start, count = now_mono, 0
+            count += 1
+            if count > 360:
+                await websocket.close(code=4408)
+                break
             # Only server routes may emit call state changes; clients cannot impersonate peers.
             if latest.get("status") not in ("accepted", "in_progress"):
                 continue
             if kind == "media_ready":
                 ready = _room_ready.setdefault(room_name, set())
                 ready.add(role)
-                if ready == {"expert", "farmer"} and len(call_room_connections.get(room_name, [])) == 2:
-                    await db["active_calls"].update_one({"_id": call["_id"], "status": "accepted"},
-                        {"$set": {"status": "in_progress", "connected_at": datetime.now(timezone.utc)}})
+                for peer in list(call_room_connections.get(room_name, [])):
+                    if peer != websocket:
+                        try:
+                            await peer.send_json({"type": "peer_media_ready", "role": role})
+                        except Exception:
+                            pass
+                conn_dt = policy.utc(latest.get("connected_at"))
+                if ready == {"expert", "farmer"} and len(call_room_connections.get(room_name, [])) >= 2:
+                    if conn_dt is None:
+                        conn_dt = datetime.now(timezone.utc)
+                        await db["active_calls"].update_one(
+                            {"_id": call["_id"], "status": "accepted"},
+                            {"$set": {"status": "in_progress", "connected_at": conn_dt}},
+                        )
+                    payload_ts = {"type": "call_in_progress", "connected_at": conn_dt.isoformat()}
+                    for peer in list(call_room_connections.get(room_name, [])):
+                        try:
+                            await peer.send_json(payload_ts)
+                        except Exception:
+                            pass
+                elif conn_dt is not None:
+                    await websocket.send_json({"type": "call_in_progress", "connected_at": conn_dt.isoformat()})
                 continue
             if kind == "peer_ready":
                 outgoing = {"type": kind, "role": role}
+            elif kind == "media_state":
+                outgoing = {
+                    "type": "media_state",
+                    "role": role,
+                    "audioMuted": bool(data.get("audioMuted")),
+                    "videoMuted": bool(data.get("videoMuted")),
+                    "videoUnavailable": bool(data.get("videoUnavailable")),
+                }
+            elif kind == "ice_restart":
+                outgoing = {"type": "ice_restart", "role": role}
             elif kind in ("offer", "answer"):
                 sdp = data.get("sdp")
                 if not isinstance(sdp, dict) or sdp.get("type") != kind or not isinstance(sdp.get("sdp"), str):
                     continue
-                outgoing = {"type": kind, "sdp": sdp}
+                outgoing = {"type": kind, "sdp": sdp, "sender_role": role}
             elif kind == "ice_candidate":
                 candidate = data.get("candidate")
                 if not isinstance(candidate, dict):
                     continue
-                outgoing = {"type": kind, "candidate": {k: candidate.get(k) for k in ("candidate", "sdpMid", "sdpMLineIndex", "usernameFragment")}}
+                outgoing = {"type": kind, "candidate": {k: candidate.get(k) for k in ("candidate", "sdpMid", "sdpMLineIndex", "usernameFragment")}, "sender_role": role}
             elif kind == "chat_message":
                 msg = data.get("message")
                 if not isinstance(msg, dict) or not isinstance(msg.get("text"), str):
@@ -277,8 +352,9 @@ async def call_room_signaling(websocket: WebSocket, room_name: str, db=Depends(g
                         pass
             if kind == "chat_message":
                 if delivered:
+                    conn_dt = policy.utc(latest.get("connected_at")) or datetime.now(timezone.utc)
                     await db["active_calls"].update_one({"_id": call["_id"], "status": "accepted"},
-                        {"$set": {"status": "in_progress", "connected_at": datetime.now(timezone.utc)}})
+                        {"$set": {"status": "in_progress", "connected_at": conn_dt}})
                 await websocket.send_json({"type": "chat_ack", "id": outgoing["message"]["id"], "relayed": delivered})
     except (WebSocketDisconnect, asyncio.TimeoutError, HTTPException):
         pass
@@ -291,7 +367,7 @@ async def call_room_signaling(websocket: WebSocket, room_name: str, db=Depends(g
             conns.remove(websocket)
             for peer in list(conns):
                 try:
-                    await peer.send_json({"type": "peer_left"})
+                    await peer.send_json({"type": "peer_left", "role": role})
                 except Exception:
                     pass
         if not conns:
@@ -302,13 +378,31 @@ async def call_room_signaling(websocket: WebSocket, room_name: str, db=Depends(g
         except Exception:
             pass
 
+@router.get("/ice-servers")
+async def get_ice_servers(
+    call_id: Optional[str] = None,
+    current_user: UserResponse = Depends(get_current_user),
+    db=Depends(get_mongo_db),
+):
+    """Return authenticated, non-secret ICE/TURN configuration with temporary credentials when TURN is configured."""
+    require_non_guest(current_user, "access consultation media servers")
+    role_val = _role(current_user)
+    if role_val in policy.EXPERT_ROLES:
+        await _expert_doc(db, current_user.id)
+    elif role_val not in policy.REQUESTER_ROLES:
+        raise HTTPException(403, "Consultation participant required")
+    if call_id:
+        call = await _call(db, call_id)
+        await _participant(db, call, current_user)
+    return await webrtc_ice.build_ice_configuration(str(current_user.id))
+
 @router.get("/debug-ws")
 async def debug_ws(current_admin=Depends(get_current_admin)):
     return {"active_ws_experts": len(set(ws for conns in expert_connections.values() for ws in conns))}
 
 @router.get("/debug-call-rooms")
 async def debug_call_rooms(current_admin=Depends(get_current_admin)):
-    return {"active_rooms": len(call_room_connections)}
+    return {"active_rooms": len(call_room_connections), **webrtc_ice.get_ice_status_summary()}
 
 
 class ExpertResponse(BaseModel):
@@ -628,6 +722,8 @@ def _call_result(call):
     return {"room_name": call.get("room_name"), "call_id": str(call["_id"]), "status": call["status"],
         "invited_expert_id": call.get("invited_expert_id"), "queue_position": int(call.get("queue_index", 0)) + 1,
         "queue_total": len(call.get("expert_queue") or []), "invitation_expires_at": policy.utc(call.get("invitation_expires_at")),
+        "accepted_at": policy.utc(call.get("accepted_at")), "connected_at": policy.utc(call.get("connected_at")),
+        "duration_seconds": call.get("duration_seconds"),
         "fee_quote": call.get("fee_quote"), "call_type": call.get("call_type", "video")}
 
 async def _existing_request(db, uid, request_id):
@@ -762,27 +858,32 @@ async def get_my_active_call(current_user: UserResponse = Depends(get_current_us
     return {"has_active_call": True, "call": {"id": str(call["_id"]), "room_name": call["room_name"],
         "call_type": call.get("call_type", "video"), "status": call["status"], "is_caller": not is_expert,
         "farmer_id": call["farmer_id"], "peer_name": call.get("farmer_name", "Farmer") if is_expert else "Agronomy specialist",
-        "created_at": call.get("created_at"), "accepted_at": call.get("accepted_at")}}
+        "created_at": call.get("created_at"), "accepted_at": call.get("accepted_at"), "connected_at": call.get("connected_at")}}
 
 @router.post("/call/{call_id}/cancel")
 async def cancel_call(call_id: str, current_user: UserResponse = Depends(get_current_user), db=Depends(get_mongo_db)):
     call = await _call(db, call_id)
     await _participant(db, call, current_user)
     if call["status"] in policy.TERMINAL:
-        return {"message": "Consultation already ended", "status": call["status"]}
+        return {"message": "Consultation already ended", "status": call["status"], "duration_seconds": call.get("duration_seconds")}
     # A farmer cancelling before acceptance is different from finishing a real call.
+    now = datetime.now(timezone.utc)
     final = "completed" if call["status"] == "in_progress" else "cancelled"
-    fields = {"status": final, "ended_by": str(current_user.id), f"{final}_at": datetime.now(timezone.utc),
+    connected_dt = policy.utc(call.get("connected_at"))
+    duration_seconds = max(0, int((now - connected_dt).total_seconds())) if (final == "completed" and connected_dt) else None
+    fields = {"status": final, "ended_by": str(current_user.id), "ended_at": now, f"{final}_at": now,
         "live_farmer_id": None, "live_expert_id": None, "slot_reserved": False,
         "invitation_status_map": {str(eid): final for eid in call.get("expert_queue", [])}}
+    if duration_seconds is not None:
+        fields["duration_seconds"] = duration_seconds
     updated = await db["active_calls"].find_one_and_update({"_id": call["_id"], "status": call["status"],
         "expert_id": call.get("expert_id")}, {"$set": fields}, return_document=ReturnDocument.AFTER)
     if not updated:
         raise HTTPException(409, "Consultation changed. Refresh and retry.")
-    await _room_event(call, {"type": "call_completed" if final == "completed" else "call_cancelled", "id": call_id})
+    await _room_event(call, {"type": "call_completed" if final == "completed" else "call_cancelled", "id": call_id, "status": final, "duration_seconds": duration_seconds})
     await _notify_expert_ws(await resolve_expert_keys(str(call.get("expert_id")), db),
         {"type": "call_cancelled", "id": call_id, "reason": "Consultation ended"})
-    return {"message": "Call completed" if final == "completed" else "Call cancelled successfully", "status": final, "queue_closed": True}
+    return {"message": "Call completed" if final == "completed" else "Call cancelled successfully", "status": final, "duration_seconds": duration_seconds, "queue_closed": True}
 
 @router.post("/call/{call_id}/leave-beacon")
 async def leave_call_beacon(call_id: str, current_user: UserResponse = Depends(get_current_user), db=Depends(get_mongo_db)):
@@ -833,7 +934,9 @@ async def accept_call(call_id: str, current_user: UserResponse = Depends(Require
                 raise HTTPException(409, "Consultation was already accepted, cancelled or reassigned")
         await _room_event(result, {"type": "call_accepted", "id": call_id, "expert_name": current_user.name})
     return {"message": "Call accepted", "id": call_id, "room_name": result["room_name"],
-        "farmer_id": result["farmer_id"], "call_type": result.get("call_type", "video")}
+        "farmer_id": result["farmer_id"], "farmer_name": result.get("farmer_name", "Farmer"),
+        "call_type": result.get("call_type", "video"),
+        "connected_at": policy.utc(result.get("connected_at"))}
 
 @router.post("/call/{call_id}/decline")
 async def decline_call(call_id: str, current_user: UserResponse = Depends(RequireRole([UserRole.AGRONOMY_EXPERT, UserRole.ADMIN, UserRole.SUPER_ADMIN])), db=Depends(get_mongo_db)):

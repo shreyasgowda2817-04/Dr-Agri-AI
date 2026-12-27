@@ -136,6 +136,17 @@ class Settings(BaseSettings):
     VAPID_PRIVATE_KEY: str | None = None
     VAPID_SUBJECT: str = "mailto:support@dragri.in"
 
+    # WebRTC STUN / TURN (Server-managed; never expose static secrets to frontend)
+    WEBRTC_STUN_URLS: str = "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302,stun:stun2.l.google.com:19302,stun:stun.cloudflare.com:3478"
+    WEBRTC_TURN_URLS: str | None = None
+    WEBRTC_TURN_STATIC_AUTH_SECRET: str | None = None
+    WEBRTC_TURN_TTL_SECONDS: int = 3600
+    WEBRTC_TURN_USERNAME: str | None = None
+    WEBRTC_TURN_CREDENTIAL: str | None = None
+    WEBRTC_METERED_DOMAIN: str | None = None
+    WEBRTC_METERED_API_KEY: str | None = None
+    WEBRTC_ICE_TRANSPORT_POLICY: str = "all"
+
     # Frontend (for generating reset links & OAuth origin allowlist)
     FRONTEND_URL: str = "http://localhost:5173"
     ALLOWED_FRONTEND_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"

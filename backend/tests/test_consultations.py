@@ -297,3 +297,103 @@ async def test_uneligible_accounts_cannot_create_or_read_requester_consultations
             await operation
         assert error.value.status_code == 403
     assert not db["active_calls"].docs
+
+
+@pytest.mark.asyncio
+async def test_ice_servers_ephemeral_hmac_and_rbac():
+    from types import SimpleNamespace
+    from app.services import webrtc_ice
+
+    db = MockDB()
+    f = user(UserRole.FARMER)
+    e = await expert(db)
+    guest = user(UserRole.FARMER).model_copy(update={"is_guest": True})
+
+    with pytest.raises(HTTPException) as denied:
+        await c.get_ice_servers(None, guest, db)
+    assert denied.value.status_code == 403
+
+    call = await c.initiate_call(c.CallRequest(expert_id=e.id, dispatch_queue=False), f, db)
+    other = user(UserRole.FARMER)
+    with pytest.raises(HTTPException) as foreign:
+        await c.get_ice_servers(call["call_id"], other, db)
+    assert foreign.value.status_code == 404
+
+    cfg = SimpleNamespace(
+        WEBRTC_STUN_URLS="stun:stun.l.google.com:19302",
+        WEBRTC_TURN_URLS="turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp",
+        WEBRTC_TURN_STATIC_AUTH_SECRET="super-secret-turn-hmac-key",
+        WEBRTC_TURN_TTL_SECONDS=600,
+        WEBRTC_TURN_USERNAME=None,
+        WEBRTC_TURN_CREDENTIAL=None,
+        WEBRTC_METERED_DOMAIN=None,
+        WEBRTC_METERED_API_KEY=None,
+        WEBRTC_ICE_TRANSPORT_POLICY="all",
+    )
+    res = await webrtc_ice.build_ice_configuration(f.id, cfg)
+    assert res["turnConfigured"] is True
+    assert res["credentialMode"] == "ephemeral_hmac"
+    assert res["ttlSeconds"] == 600
+    assert "super-secret-turn-hmac-key" not in str(res)
+    turn_entry = next(s for s in res["iceServers"] if isinstance(s.get("urls"), list))
+    assert ":" in turn_entry["username"] and turn_entry["credential"]
+
+
+@pytest.mark.asyncio
+async def test_two_peer_signaling_relays_sdp_ice_media_state_and_timer(monkeypatch):
+    import json
+    from fastapi import WebSocketDisconnect
+
+    db = MockDB()
+    f = user(UserRole.FARMER)
+    e = await expert(db)
+    call = await c.initiate_call(c.CallRequest(expert_id=e.id, dispatch_queue=False), f, db)
+    cid = call["call_id"]
+    room = call["room_name"]
+    await c.accept_call(cid, e, db)
+
+    class PeerSocket:
+        def __init__(self, frames):
+            self.frames = list(frames)
+            self.sent = []
+            self.closed = []
+        async def accept(self): pass
+        async def receive_text(self):
+            if not self.frames:
+                raise WebSocketDisconnect()
+            return self.frames.pop(0)
+        async def send_json(self, data): self.sent.append(data)
+        async def send_text(self, data): self.sent.append(data)
+        async def close(self, code=1000): self.closed.append(code)
+
+    async def resolve(token, _db, **kwargs):
+        return {"farmer": f, "expert": e}.get(token)
+
+    monkeypatch.setattr(c, "_resolve_user_from_token", resolve)
+    expert_peer = PeerSocket([])
+    c.call_room_connections[room] = [expert_peer]
+    c._room_ready[room] = {"expert"}
+    try:
+        farmer_ws = PeerSocket([
+            json.dumps({"type": "authenticate", "token": "farmer"}),
+            json.dumps({"type": "refresh_auth", "token": "farmer"}),
+            json.dumps({"type": "offer", "sdp": {"type": "offer", "sdp": "v=0-mock"}}),
+            json.dumps({"type": "ice_candidate", "candidate": {"candidate": "candidate:1 1 udp 1 1.2.3.4 9 typ host", "sdpMid": "0", "sdpMLineIndex": 0}}),
+            json.dumps({"type": "media_state", "audioMuted": True, "videoMuted": False}),
+            json.dumps({"type": "media_ready"}),
+        ])
+        await c.call_room_signaling(farmer_ws, room, db)
+        auth_msg = next(m for m in farmer_ws.sent if isinstance(m, dict) and m.get("type") == "authenticated")
+        assert auth_msg["self_role"] == "farmer" and auth_msg["peer_present"] is True
+        assert any(isinstance(m, dict) and m.get("type") == "auth_refreshed" for m in farmer_ws.sent)
+        assert any(isinstance(m, dict) and m.get("type") == "offer" for m in expert_peer.sent)
+        assert any(isinstance(m, dict) and m.get("type") == "ice_candidate" for m in expert_peer.sent)
+        assert any(isinstance(m, dict) and m.get("type") == "media_state" and m.get("audioMuted") is True for m in expert_peer.sent)
+        assert any(isinstance(m, dict) and m.get("type") == "call_in_progress" and m.get("connected_at") for m in farmer_ws.sent)
+        status = await c.get_call_status(cid, f, db)
+        assert status["status"] == "in_progress" and status["connected_at"] is not None
+        ended = await c.cancel_call(cid, f, db)
+        assert ended["status"] == "completed" and ended["duration_seconds"] is not None
+    finally:
+        c.call_room_connections.pop(room, None)
+        c._room_ready.pop(room, None)

@@ -43,6 +43,8 @@ const ExpertDashboard = () => {
   const [roomName, setRoomName] = useState('');
   const [farmerId, setFarmerId] = useState(null);
   const [activeCallId, setActiveCallId] = useState(null);
+  const [activePeerName, setActivePeerName] = useState('Farmer');
+  const [callConnectedAt, setCallConnectedAt] = useState(null);
   const [caseId, setCaseId] = useState(null);
   const caseGeneration = useRef(0);
   const [caseAccessError, setCaseAccessError] = useState('');
@@ -221,6 +223,8 @@ const ExpertDashboard = () => {
             const c = res.data.call;
             setRoomName(c.room_name);
             setActiveCallId(c.id);
+            setActivePeerName(c.peer_name || 'Farmer');
+            setCallConnectedAt(c.connected_at || null);
             setActiveCall(c.call_type || 'video');
             setActiveTab('live');
             if (c.farmer_id) {
@@ -501,6 +505,8 @@ const ExpertDashboard = () => {
       if (!res.data?.room_name || !res.data?.farmer_id) throw new Error('Acceptance not confirmed');
       setRoomName(res.data.room_name);
       setActiveCallId(targetId);
+      setActivePeerName(res.data.farmer_name || incomingCall?.farmerName || 'Farmer');
+      setCallConnectedAt(res.data.connected_at || null);
       setActiveCall(res.data.call_type || 'video');
       dismissIncomingCall(targetId, null, true);
       setActiveTab('live');
@@ -535,7 +541,7 @@ const ExpertDashboard = () => {
     try {
       const status = typeof serverStatus === 'string' ? serverStatus : (await api.post(`/consultations/call/${activeCallId}/complete`)).data?.status;
       if (!['completed','cancelled','missed','declined','expired'].includes(status)) throw new Error('End not confirmed');
-      setActiveCall(false); setActiveCallId(null);
+      setActiveCall(false); setActiveCallId(null); setActivePeerName('Farmer'); setCallConnectedAt(null);
       caseGeneration.current++;
       setTriageData(null); setFarmerCrops([]); setSelectedCropImage(null);
       if (status !== 'completed') { setCaseId(null); setFarmerId(null); setPrescriptionForm({diagnosis:'',notes:'',precautions:'',follow_up_at:''}); }
@@ -887,9 +893,10 @@ const ExpertDashboard = () => {
                     name: user?.name || 'Expert',
                     role: 'expert'
                   }}
-                  peerName={triageData?.farmer_name || 'Farmer'}
+                  peerName={triageData?.farmer_name || activePeerName || 'Farmer'}
                   onEndCall={handleConsultationEnd}
                   isExpert={true}
+                  initialConnectedAt={callConnectedAt}
                 />
               </div>
             ) : (

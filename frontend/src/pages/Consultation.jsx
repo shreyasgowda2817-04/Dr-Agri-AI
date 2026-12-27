@@ -89,6 +89,7 @@ const ConsultationWorkspace = ({ user, role }) => {
   const [callType, setCallType] = useState('video');
   const [roomName, setRoomName] = useState('');
   const [selectedExpertName, setSelectedExpertName] = useState('');
+  const [callConnectedAt, setCallConnectedAt] = useState(null);
   const [resumableCall, setResumableCall] = useState(null);
   const [experts, setExperts] = useState([]);
   const [prescriptions, setPrescriptions] = useState([]);
@@ -221,6 +222,7 @@ const ConsultationWorkspace = ({ user, role }) => {
       setRoomName(res.data.room_name);
       setReviewCallId(res.data.call_id);
       setCallType(res.data.call_type || type);
+      setCallConnectedAt(res.data.connected_at || null);
       setActiveCall(true);
       setResumableCall(null);
       callRequest.current = null;
@@ -279,6 +281,7 @@ const ConsultationWorkspace = ({ user, role }) => {
     setCallType(resumableCall.call_type || 'video');
     setReviewCallId(resumableCall.id);
     setSelectedExpertName(resumableCall.peer_name || 'Dr. Agri AI Specialist');
+    setCallConnectedAt(resumableCall.connected_at || null);
     setActiveCall(true);
     setResumableCall(null);
     toast.info(`Reconnecting to consultation with ${resumableCall.peer_name || 'Specialist'}...`);
@@ -325,6 +328,7 @@ const ConsultationWorkspace = ({ user, role }) => {
       if (!allowedNow()) return;
       if (!['completed', 'cancelled', 'missed', 'declined', 'expired'].includes(status)) throw new Error('End not confirmed');
       setActiveCall(false);
+      setCallConnectedAt(null);
       setShowReviewModal(status === 'completed');
       fetchPrescriptions(); fetchHistory(); fetchExperts();
     } catch (err) { showActionError(err, 'End not confirmed. Retry when connected.'); }
@@ -345,6 +349,7 @@ const ConsultationWorkspace = ({ user, role }) => {
           peerName={selectedExpertName || "Dr. Agri AI Specialist"}
           onEndCall={handleEndCall}
           isExpert={false}
+          initialConnectedAt={callConnectedAt}
         />
       </div>
     );
@@ -666,7 +671,7 @@ const ConsultationWorkspace = ({ user, role }) => {
                   <div className="text-gray-600">{appt.scheduled_time ? new Date(appt.scheduled_time).toLocaleString() : ''}</div>
                   {appt.notes && <div className="text-gray-500 line-clamp-2">{appt.notes}</div>}
                   <div className="flex flex-wrap gap-2">
-                    {appt.room_name && (appt.joinable || ['accepted','in_progress'].includes(appt.status)) && <button className="px-3 py-2 rounded-lg bg-emerald-700 text-white" onClick={() => {if (!allowedNow()) return; setRoomName(appt.room_name); setReviewCallId(appt.id); setCallType(appt.call_type || 'video'); setSelectedExpertName('Scheduled specialist'); setActiveCall(true);}}>Join</button>}
+                    {appt.room_name && (appt.joinable || ['accepted','in_progress'].includes(appt.status)) && <button className="px-3 py-2 rounded-lg bg-emerald-700 text-white" onClick={() => {if (!allowedNow()) return; setRoomName(appt.room_name); setReviewCallId(appt.id); setCallType(appt.call_type || 'video'); setSelectedExpertName('Scheduled specialist'); setCallConnectedAt(appt.connected_at || null); setActiveCall(true);}}>Join</button>}
                     {appt.status === 'scheduled' && !appt.legacy && <><button className="px-3 py-2 border rounded-lg" onClick={() => {const expert = experts.find(e => e.id === appt.expert_id); if (expert) openBooking(expert, appt); else toast.error('Expert no longer available.');}}>Reschedule</button><button className="px-3 py-2 border rounded-lg text-red-700" onClick={() => cancelAppointment(appt.id)}>Cancel</button></>}
                   </div>
                 </div>

@@ -63,6 +63,11 @@ def serialize_user_response(user_dict: dict, fallback_id: str) -> UserResponse:
     if isinstance(role_val, str):
         cleaned["role"] = _ROLE_ALIASES.get(role_val.strip().upper(), role_val)
 
+    if isinstance(cleaned.get("languages"), list):
+        cleaned["languages"] = ", ".join(str(x).strip() for x in cleaned["languages"] if str(x).strip())
+    elif cleaned.get("languages") is not None and not isinstance(cleaned.get("languages"), str):
+        cleaned["languages"] = str(cleaned["languages"])
+
     for dict_key in ("farm_details", "notifications", "privacy_settings"):
         if cleaned.get(dict_key) is not None and not isinstance(cleaned.get(dict_key), dict):
             cleaned[dict_key] = None
