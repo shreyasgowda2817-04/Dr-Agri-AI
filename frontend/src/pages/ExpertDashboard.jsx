@@ -1,3 +1,4 @@
+import CallCheck from '../components/consultation/CallCheck';
 import { createPortal } from 'react-dom';
 import CallAlerts from '../components/consultation/CallAlerts';
 import ExpertMessages, { useInbox } from '../components/consultation/ExpertMessages';
@@ -635,6 +636,7 @@ const ExpertDashboard = () => {
 
   return (
     <PageContainer maxWidth="max-w-[1600px]">
+      {!activeCall && !incomingCall && activeTab === "live" && <CallCheck/>}
       <CallAlerts key={user?.id || user?._id} callId={!activeCall && incomingCall?.id} showCall={() => setActiveTab('live')} />
       {incomingCall && inbox.thread && activeTab === 'messages' && createPortal(
         <button className="fixed z-[100010] top-2 left-1/2 -translate-x-1/2 bg-emerald-700 text-white p-3 rounded-xl"

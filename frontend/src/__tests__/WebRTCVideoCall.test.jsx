@@ -376,3 +376,55 @@ describe('Phase 16.4 WebRTC Audio, Video & Signaling Reliability', () => {
     expect(setParameters).toHaveBeenCalledWith(expect.objectContaining({ encodings: [{ maxBitrate: 120000 }] }));
   });
 });
+
+it('upgrades a muted voice call and keeps the active camera if switching fails', async () => {
+  const audio = {id:'audio', kind:'audio', enabled:true, stop:vi.fn()};
+  const video = {id:'camera', kind:'video', enabled:true, stop:vi.fn()};
+  const media = vi.fn()
+    .mockResolvedValueOnce({getTracks:()=>[audio],getAudioTracks:()=>[audio],getVideoTracks:()=>[]})
+    .mockResolvedValueOnce({getTracks:()=>[video],getVideoTracks:()=>[video]})
+    .mockRejectedValueOnce({name:'NotAllowedError'});
+  vi.stubGlobal('navigator',{mediaDevices:{getUserMedia:media}});
+  const slot = {direction:'recvonly', receiver:{track:{kind:'video'}}, sender:{replaceTrack:vi.fn()}};
+  vi.stubGlobal('RTCPeerConnection',class {
+    addTrack() {}
+    addTransceiver() {}
+    getTransceivers(){return [slot];}
+    close() {}
+  });
+  render(<WebRTCVideoCall roomName="upgrade" callType="audio" onEndCall={vi.fn()}/>);
+  await waitFor(()=>expect(socket).toBeTruthy());
+  expect(media.mock.calls[0][0].video).toBe(false);
+  fireEvent.click(screen.getByTitle(/Mute Microphone/i));
+  fireEvent.click(screen.getByTitle('Turn Camera On'));
+  await screen.findByTitle('Turn Camera Off');
+  expect(slot.direction).toBe('sendrecv');
+  expect(slot.sender.replaceTrack).toHaveBeenCalledWith(video);
+  await act(async()=>fireEvent.click(screen.getByTitle(/Switch Camera/)));
+  expect(media).toHaveBeenCalledTimes(3);
+  expect(video.stop).not.toHaveBeenCalled();
+  expect(audio.stop).not.toHaveBeenCalled();
+  expect(audio.enabled).toBe(false);
+});
+
+it('detects silent signaling loss and reconnects once when the network returns', async () => {
+  vi.useFakeTimers();
+  try {
+    render(<WebRTCVideoCall roomName="heartbeat" callType="text" onEndCall={vi.fn()}/>);
+    const first = socket;
+    act(() => first.onmessage({data:JSON.stringify({type:'authenticated',status:'accepted',peer_count:2})}));
+    act(() => vi.advanceTimersByTime(15000));
+    expect(first.send).toHaveBeenCalledWith('ping');
+    act(() => first.onmessage({data:'pong'}));
+    act(() => vi.advanceTimersByTime(15000));
+    expect(first.close).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(15000));
+    expect(first.close).toHaveBeenCalledTimes(1);
+    act(() => first.onclose({code:1006}));
+    act(() => window.dispatchEvent(new Event('online')));
+    expect(socket).not.toBe(first);
+    const second = socket;
+    act(() => vi.advanceTimersByTime(2000));
+    expect(socket).toBe(second);
+  } finally { vi.useRealTimers(); }
+});

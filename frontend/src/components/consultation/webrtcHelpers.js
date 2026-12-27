@@ -23,6 +23,7 @@ export function shortLang(lang) {
 
 const COPY = {
   en: {
+    quality_unknown: 'Measuring connection', quality_good: 'Good connection', quality_fair: 'Fair connection', quality_poor: 'Weak connection',
     calling: 'Calling specialist...',
     ringing: 'Ringing... Waiting for participant to accept',
     connecting: 'Connecting direct audio and video...',
@@ -59,6 +60,7 @@ const COPY = {
     errSignalingTimeout: 'Connection took too long across networks. Tap Retry Connection or continue in text chat.',
   },
   kn: {
+    quality_unknown: 'ಸಂಪರ್ಕ ಪರಿಶೀಲನೆ', quality_good: 'ಉತ್ತಮ ಸಂಪರ್ಕ', quality_fair: 'ಸಾಧಾರಣ ಸಂಪರ್ಕ', quality_poor: 'ದುರ್ಬಲ ಸಂಪರ್ಕ',
     calling: 'ತಜ್ಞರಿಗೆ ಕರೆ ಮಾಡಲಾಗುತ್ತಿದೆ...',
     ringing: 'ರಿಂಗ್ ಆಗುತ್ತಿದೆ... ಸ್ವೀಕರಿಸಲು ಕಾಯಲಾಗುತ್ತಿದೆ',
     connecting: 'ನೇರ ಆಡಿಯೋ ಮತ್ತು ವೀಡಿಯೊ ಸಂಪರ್ಕಿಸಲಾಗುತ್ತಿದೆ...',
@@ -95,6 +97,7 @@ const COPY = {
     errSignalingTimeout: 'ಸಂಪರ್ಕಕ್ಕೆ ಹೆಚ್ಚು ಸಮಯ ತೆಗೆದುಕೊಂಡಿದೆ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
   },
   hi: {
+    quality_unknown: 'कनेक्शन की जाँच', quality_good: 'अच्छा कनेक्शन', quality_fair: 'सामान्य कनेक्शन', quality_poor: 'कमज़ोर कनेक्शन',
     calling: 'विशेषज्ञ को कॉल किया जा रहा है...',
     ringing: 'रिंग हो रही है... स्वीकार होने की प्रतीक्षा',
     connecting: 'सीधा ऑडियो और वीडियो जोड़ा जा रहा है...',
@@ -183,7 +186,7 @@ export function mergeTrackIntoStream(existingStream, incomingTrack) {
     ? [...existingStream.getTracks()]
     : [];
   const filtered = tracks.filter(
-    (t) => t.id !== incomingTrack.id && !(t.kind === incomingTrack.kind && t.readyState === 'ended')
+    (t) => t.id !== incomingTrack.id && t.kind !== incomingTrack.kind
   );
   filtered.push(incomingTrack);
   if (typeof MediaStream === 'function') {
@@ -293,7 +296,7 @@ export async function extractPeerDiagnostics(pc, prevSnapshot = null) {
     const totalWindow = deltaRecv + deltaLost;
     const packetLossPct = totalWindow > 0 ? Number(((deltaLost / totalWindow) * 100).toFixed(1)) : 0;
 
-    let networkQuality = 'good';
+    let networkQuality = rttMs === null && !totalWindow ? 'unknown' : 'good';
     if ((rttMs !== null && rttMs >= 600) || packetLossPct >= 8) {
       networkQuality = 'poor';
     } else if ((rttMs !== null && rttMs >= 300) || packetLossPct >= 3) {
@@ -317,6 +320,7 @@ export async function extractPeerDiagnostics(pc, prevSnapshot = null) {
 }
 
 export async function adaptVideoSenderBitrate(pc, networkQuality) {
+  if (networkQuality === 'unknown') return;
   if (!pc || typeof pc.getSenders !== 'function') return;
   const sender = pc.getSenders().find((s) => s?.track?.kind === 'video');
   if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return;

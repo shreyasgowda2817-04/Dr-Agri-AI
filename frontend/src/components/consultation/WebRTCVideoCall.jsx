@@ -57,6 +57,8 @@ export const WebRTCVideoCall = ({
   const [isAudioMuted, setIsAudioMuted] = useState(false);
   const [isVideoMuted, setIsVideoMuted] = useState(callType !== 'video');
   const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const cameraBusy = useRef(false);
+  const [changingCamera, setChangingCamera] = useState(false);
   const [facingMode, setFacingMode] = useState('user');
   const [callDuration, setCallDuration] = useState(0);
   const [connectionAttempt, setConnectionAttempt] = useState(0);
@@ -93,7 +95,7 @@ export const WebRTCVideoCall = ({
     localCandidateType: null,
     remoteCandidateType: null,
     usingTurnRelay: false,
-    networkQuality: 'good',
+    networkQuality: 'unknown',
     micActivity: 0,
   });
 
@@ -273,12 +275,13 @@ export const WebRTCVideoCall = ({
           };
 
       const attachTrackLifecycle = (stream) => {
-        if (runId !== undefined && setupRunRef.current !== runId) {
+        if (terminalRef.current || (runId !== undefined && setupRunRef.current !== runId)) {
           stream.getTracks?.().forEach((tr) => tr.stop?.());
           return null;
         }
         const audioTrack = stream.getAudioTracks?.()[0];
         if (audioTrack) {
+          audioTrack.enabled = !isAudioMutedRef.current;
           audioTrack.onended = () => {
             setMicDisconnected(true);
             setLastConnectionError('mic_disconnected');
@@ -286,6 +289,7 @@ export const WebRTCVideoCall = ({
         }
         const videoTrack = stream.getVideoTracks?.()[0];
         if (videoTrack) {
+          videoTrack.enabled = !isVideoMutedRef.current;
           originalVideoTrackRef.current = videoTrack;
         }
         streamRef.current = stream;
@@ -312,7 +316,7 @@ export const WebRTCVideoCall = ({
         });
         return attachTrackLifecycle(stream);
       } catch (err) {
-        if (runId !== undefined && setupRunRef.current !== runId) {
+        if (terminalRef.current || (runId !== undefined && setupRunRef.current !== runId)) {
           return null;
         }
         if (!isAudioOnly) {
@@ -356,6 +360,9 @@ export const WebRTCVideoCall = ({
     let socket = null;
     let pc = null;
     let pingTimer = null;
+    let authDeadline = null;
+    let awaitingPong = false;
+    let resumeSocket = null;
     let retryTimer = null;
     let offerTimer = null;
     let fallbackOfferTimer = null;
@@ -481,7 +488,7 @@ export const WebRTCVideoCall = ({
         const created = await pc.createOffer({
           iceRestart: needsRestart,
           offerToReceiveAudio: true,
-          offerToReceiveVideo: callType === 'video' || !isVideoMutedRef.current,
+          offerToReceiveVideo: true,
         });
         if (!mounted || !pc) return;
         await pc.setLocalDescription(created);
@@ -595,6 +602,10 @@ export const WebRTCVideoCall = ({
         return;
       }
       ws.current = socket;
+      awaitingPong = false;
+      authDeadline = setTimeout(() => {
+        if (mounted && !authenticatedRef.current) socket.close();
+      }, 20000);
 
       socket.onopen = () => {
         const freshToken = readAuthStorage('token') || token;
@@ -603,7 +614,8 @@ export const WebRTCVideoCall = ({
       };
 
       socket.onmessage = (event) => {
-        if (!mounted || event.data === 'pong') return;
+        if (!mounted || terminalRef.current) return;
+        if (event.data === 'pong') { awaitingPong = false; return; }
         let data;
         try {
           data = JSON.parse(event.data);
@@ -612,6 +624,7 @@ export const WebRTCVideoCall = ({
         }
 
         if (data.type === 'authenticated') {
+          clearTimeout(authDeadline);
           authenticatedRef.current = true;
           setIsSignalingOpen(true);
           retries = 0;
@@ -639,6 +652,8 @@ export const WebRTCVideoCall = ({
               lastSentToken = latestToken;
               socket.send(JSON.stringify({ type: 'refresh_auth', token: latestToken }));
             }
+            if (awaitingPong) { socket.close(); return; }
+            awaitingPong = true;
             socket.send('ping');
           }, 15000);
           scheduleNegotiation();
@@ -800,6 +815,7 @@ export const WebRTCVideoCall = ({
         setIsSignalingOpen(false);
         setChatReady(false);
         clearInterval(pingTimer);
+        clearTimeout(authDeadline);
         setChatMessages((prev) =>
           prev.map((m) => (m.delivery === 'Sending' ? { ...m, delivery: 'Delivery unknown' } : m))
         );
@@ -825,7 +841,13 @@ export const WebRTCVideoCall = ({
           const forceRefresh = event.code === 4401;
           const delay = Math.min(8000, 800 * 2 ** retries);
           retries += 1;
-          retryTimer = setTimeout(() => ensureTokenAndConnect(forceRefresh), delay);
+          resumeSocket = () => {
+            clearTimeout(retryTimer);
+            if (!mounted || terminalRef.current || navigator.onLine === false) return;
+            resumeSocket = null;
+            ensureTokenAndConnect(forceRefresh);
+          };
+          retryTimer = setTimeout(resumeSocket, delay);
         } else {
           setCallState('failed');
           setLastConnectionError('ws_max_retries');
@@ -860,9 +882,9 @@ export const WebRTCVideoCall = ({
         try {
           const [rtcConfig, stream] = await Promise.all([
             fetchIceConfig(),
-            initLocalMedia(callType === 'audio', facingModeRef.current, runId),
+            initLocalMedia(isVideoMutedRef.current, facingModeRef.current, runId),
           ]);
-          if (!mounted) {
+          if (!mounted || terminalRef.current) {
             stream?.getTracks?.().forEach((tr) => tr.stop());
             return;
           }
@@ -949,14 +971,14 @@ export const WebRTCVideoCall = ({
             if (!hasAudio && typeof pc.addTransceiver === 'function') {
               pc.addTransceiver('audio', { direction: 'recvonly' });
             }
-            if (!hasVideo && callType === 'video' && typeof pc.addTransceiver === 'function') {
+            if (!hasVideo && typeof pc.addTransceiver === 'function') {
               pc.addTransceiver('video', { direction: 'recvonly' });
             }
           } else {
             // Mic/camera denied or unavailable: still attach recvonly transceivers so peer media can be heard/seen
             if (typeof pc.addTransceiver === 'function') {
               pc.addTransceiver('audio', { direction: 'recvonly' });
-              if (callType === 'video') pc.addTransceiver('video', { direction: 'recvonly' });
+              pc.addTransceiver('video', { direction: 'recvonly' });
             }
           }
         } catch (err) {
@@ -975,6 +997,8 @@ export const WebRTCVideoCall = ({
       }
     };
 
+    const resumeOnline = () => resumeSocket?.();
+    window.addEventListener('online', resumeOnline);
     setup();
 
     const statusPollTimer = callId
@@ -999,6 +1023,8 @@ export const WebRTCVideoCall = ({
 
     return () => {
       mounted = false;
+      window.removeEventListener('online', resumeOnline);
+      clearTimeout(authDeadline);
       setupRunRef.current += 1;
       authenticatedRef.current = false;
       clearInterval(pingTimer);
@@ -1032,11 +1058,14 @@ export const WebRTCVideoCall = ({
     if (callState !== 'connected' || !peerConnection.current) return;
     poorNetworkStreakRef.current = 0;
 
+    let stopped = false, timer;
+    lastDiagSnapshotRef.current = null;
+    setDiagnostics(prev => ({...prev, networkQuality:'unknown'}));
     const sampleStats = async () => {
       const pc = peerConnection.current;
       if (!pc) return;
       const stats = await extractPeerDiagnostics(pc, lastDiagSnapshotRef.current);
-      if (!stats) return;
+      if (stopped || !stats || peerConnection.current !== pc) return;
       lastDiagSnapshotRef.current = stats;
       setDiagnostics((prev) => ({
         ...prev,
@@ -1044,7 +1073,8 @@ export const WebRTCVideoCall = ({
       }));
       await adaptVideoSenderBitrate(pc, stats.networkQuality);
 
-      if (stats.networkQuality === 'poor' && !isVideoMutedRef.current) {
+      if (stopped || peerConnection.current !== pc) return;
+      if (stats.networkQuality === 'poor' && !isVideoMutedRef.current && !screenTrackRef.current) {
         poorNetworkStreakRef.current += 1;
         if (poorNetworkStreakRef.current >= 3) {
           const videoTrack = streamRef.current?.getVideoTracks?.()[0];
@@ -1061,10 +1091,12 @@ export const WebRTCVideoCall = ({
       }
     };
 
-    sampleStats();
-    const timer = setInterval(sampleStats, 1500);
-
-    return () => clearInterval(timer);
+    async function monitor() {
+      await sampleStats();
+      if (!stopped) timer = setTimeout(monitor, 1500);
+    }
+    monitor();
+    return () => { stopped = true; clearTimeout(timer); };
   }, [callState, sendMediaState]);
 
   // Bind Remote Audio (dedicated unmuted <audio>) + Remote Video (muted visual-only <video>)
@@ -1175,122 +1207,78 @@ export const WebRTCVideoCall = ({
     toast.info(txt(muted ? 'micMuted' : 'micUnmuted'), { autoClose: 1500 });
   };
 
-  // Toggle Camera On/Off (never disconnects audio; acquires video lazily if started in audio-only mode)
-  const toggleVideo = async () => {
+  // A voice call can acquire a camera later. Never replace its microphone.
+  const changeCamera = async (flip = false) => {
+    const pc = peerConnection.current;
+    if (!pc || cameraBusy.current || screenTrackRef.current || terminalRef.current) return;
+    const previous = streamRef.current?.getVideoTracks?.()[0];
+    const current = previous && previous.readyState !== 'ended';
+    const run = setupRunRef.current;
+    const stale = () => setupRunRef.current !== run || terminalRef.current || peerConnection.current !== pc;
+    if (flip && (!current || isVideoMutedRef.current)) return;
     setWeakNetworkPausedVideo(false);
     autoPausedVideoRef.current = false;
-    const stream = streamRef.current || localStream;
-    const existingVideo = stream?.getVideoTracks?.()[0];
-
-    if (existingVideo && existingVideo.readyState !== 'ended') {
-      existingVideo.enabled = !existingVideo.enabled;
-      const off = !existingVideo.enabled;
+    if (!flip && current) {
+      previous.enabled = !previous.enabled;
+      const off = !previous.enabled;
+      isVideoMutedRef.current = off;
       setIsVideoMuted(off);
       sendMediaState(isAudioMutedRef.current, off, false);
       toast.info(txt(off ? 'cameraTurnedOff' : 'cameraTurnedOn'), { autoClose: 1500 });
       return;
     }
-
-    if (!navigator?.mediaDevices?.getUserMedia) return;
+    cameraBusy.current = true;
+    setChangingCamera(true);
+    const next = flip ? (facingMode === 'user' ? 'environment' : 'user') : facingMode;
+    let camera;
     try {
-      const camStream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          facingMode: { ideal: facingMode },
-          width: { ideal: 640, max: 1280 },
-          height: { ideal: 480, max: 720 },
-          frameRate: { ideal: 20, max: 24 },
-        },
-      });
-      const newVideoTrack = camStream.getVideoTracks()[0];
-      if (!newVideoTrack) return;
-      originalVideoTrackRef.current = newVideoTrack;
-
-      setIsVideoMuted(false);
-      isVideoMutedRef.current = false;
-      sendMediaState(isAudioMutedRef.current, false, false);
-
-      if (peerConnection.current) {
-        const videoSender = peerConnection.current
-          .getSenders?.()
-          ?.find((s) => s.track?.kind === 'video' || s.receiver?.track?.kind === 'video');
-        if (videoSender && typeof videoSender.replaceTrack === 'function') {
-          await videoSender.replaceTrack(newVideoTrack);
-          const transceiver = peerConnection.current
-            .getTransceivers?.()
-            ?.find((tr) => tr.sender === videoSender);
-          if (transceiver && transceiver.direction === 'recvonly') {
-            transceiver.direction = 'sendrecv';
-          }
-        } else {
-          peerConnection.current.addTrack(newVideoTrack, camStream);
-        }
+      const acquire = () => navigator.mediaDevices.getUserMedia({ audio:false, video:{
+        facingMode:flip ? {exact:next} : {ideal:next},
+        width:{ideal:640,max:1280}, height:{ideal:480,max:720}, frameRate:{ideal:20,max:24},
+      }});
+      try { camera = await acquire(); }
+      catch (error) {
+        if (!flip || stale() || error.name !== 'NotReadableError') throw error;
+        // Some mobile browsers cannot open both cameras simultaneously.
+        previous.stop();
+        camera = await acquire();
       }
-
-      const merged = mergeTrackIntoStream(streamRef.current, newVideoTrack);
+      if (stale()) { camera.getTracks().forEach(t => t.stop()); return; }
+      const track = camera.getVideoTracks()[0];
+      if (!track) throw new Error('Camera unavailable');
+      const slot = pc.getTransceivers?.().find(t => !t.stopped && t.receiver?.track?.kind === 'video');
+      const sender = slot?.sender || pc.getSenders?.().find(t => t.track?.kind === 'video');
+      if (sender?.replaceTrack) {
+        await sender.replaceTrack(track);
+        if (slot && ['recvonly','inactive'].includes(slot.direction)) slot.direction = 'sendrecv';
+      } else pc.addTrack(track, camera);
+      if (stale()) { track.stop(); return; }
+      previous?.stop();
+      const merged = mergeTrackIntoStream(streamRef.current, track);
+      originalVideoTrackRef.current = track;
       streamRef.current = merged;
       setLocalStream(merged);
-      toast.info(txt('cameraTurnedOn'), { autoClose: 1500 });
-    } catch (err) {
-      toast.error(parseMediaError(err, uiLang).message);
+      setFacingMode(next);
+      isVideoMutedRef.current = false;
+      setIsVideoMuted(false);
+      sendMediaState(isAudioMutedRef.current, false, false);
+      toast.info(txt(!flip ? 'cameraTurnedOn' : next === 'environment' ? 'cameraSwitchedBack' : 'cameraSwitchedFront'), {autoClose:1500});
+    } catch (error) {
+      camera?.getTracks().forEach(t => t.stop());
+      if (stale()) return;
+      if (!previous || previous.readyState === 'ended') {
+        isVideoMutedRef.current = true;
+        setIsVideoMuted(true);
+        sendMediaState(isAudioMutedRef.current, true, true);
+      }
+      toast.error(parseMediaError(error, uiLang).message);
+    } finally {
+      cameraBusy.current = false;
+      setChangingCamera(false);
     }
   };
-
-  // Flip Mobile Front/Rear Camera WITHOUT interrupting live audio tracks
-  const flipCamera = async () => {
-    const nextFacing = facingMode === 'user' ? 'environment' : 'user';
-    setFacingMode(nextFacing);
-
-    if (!navigator?.mediaDevices?.getUserMedia) return;
-    const oldVideoTracks = streamRef.current?.getVideoTracks?.() || [];
-    oldVideoTracks.forEach((track) => track.stop());
-
-    let camStream = null;
-    try {
-      camStream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          facingMode: { exact: nextFacing },
-          width: { ideal: 640 },
-          height: { ideal: 480 },
-        },
-      });
-    } catch {
-      try {
-        camStream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: nextFacing },
-        });
-      } catch (err) {
-        toast.error(parseMediaError(err, uiLang).message);
-        return;
-      }
-    }
-
-    const newVideoTrack = camStream?.getVideoTracks?.()[0];
-    if (!newVideoTrack) return;
-    originalVideoTrackRef.current = newVideoTrack;
-
-    if (peerConnection.current) {
-      const sender = peerConnection.current
-        .getSenders?.()
-        ?.find((s) => s.track?.kind === 'video' || s.receiver?.track?.kind === 'video');
-      if (sender && typeof sender.replaceTrack === 'function') {
-        await sender.replaceTrack(newVideoTrack);
-      } else {
-        peerConnection.current.addTrack(newVideoTrack, camStream);
-      }
-    }
-
-    const merged = mergeTrackIntoStream(streamRef.current, newVideoTrack);
-    streamRef.current = merged;
-    setLocalStream(merged);
-    setIsVideoMuted(false);
-    sendMediaState(isAudioMutedRef.current, false, false);
-    toast.info(txt(nextFacing === 'environment' ? 'cameraSwitchedBack' : 'cameraSwitchedFront'), {
-      autoClose: 1500,
-    });
-  };
+  const toggleVideo = () => changeCamera(false);
+  const flipCamera = () => changeCamera(true);
 
   // Screen Sharing
   const stopScreenShare = () => {
@@ -1739,6 +1727,16 @@ export const WebRTCVideoCall = ({
         </div>
       )}
 
+      {callState === 'connected' && (
+        <div data-testid="network-quality" className="flex items-center justify-center gap-2 bg-slate-950 text-xs text-white py-1.5">
+          <Wifi size={14} className={diagnostics.networkQuality === 'poor' ? 'text-red-400' :
+            diagnostics.networkQuality === 'fair' ? 'text-amber-300' :
+            diagnostics.networkQuality === 'good' ? 'text-emerald-300' : 'text-gray-400'}/>
+          {txt('quality_' + diagnostics.networkQuality)}
+          {diagnostics.rttMs != null && diagnostics.networkQuality !== 'unknown' && <span>· {diagnostics.rttMs} ms</span>}
+          {diagnostics.usingTurnRelay && diagnostics.networkQuality !== 'unknown' && <span>· {txt('turnActive')}</span>}
+        </div>
+      )}
       {/* ─── Video & Participant Arena ─── */}
       <div className="relative flex-1 w-full h-full bg-black overflow-hidden flex items-center justify-center">
         {/* Remote Video Stream (muted visually because dedicated <audio> handles sound) */}
@@ -1972,6 +1970,7 @@ export const WebRTCVideoCall = ({
         {/* Toggle Video */}
         <button
           type="button"
+          disabled={changingCamera || isScreenSharing}
           onClick={toggleVideo}
           title={isVideoMuted ? 'Turn Camera On' : 'Turn Camera Off'}
           className={`p-3 sm:p-3.5 rounded-2xl transition shadow-lg flex items-center justify-center active:scale-95 cursor-pointer ${
@@ -1986,6 +1985,7 @@ export const WebRTCVideoCall = ({
         {/* Flip Camera (Mobile) */}
         <button
           type="button"
+          disabled={isVideoMuted || changingCamera || isScreenSharing}
           onClick={flipCamera}
           title="Switch Camera (Front/Back)"
           className="p-3 sm:p-3.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white border border-white/15 transition shadow-lg flex items-center justify-center active:scale-95 cursor-pointer"
@@ -1996,6 +1996,7 @@ export const WebRTCVideoCall = ({
         {/* Screen Share */}
         <button
           type="button"
+          disabled={changingCamera}
           onClick={toggleScreenShare}
           title={isScreenSharing ? 'Stop Screen Sharing' : 'Share Screen'}
           className={`hidden sm:flex p-3 sm:p-3.5 rounded-2xl transition shadow-lg items-center justify-center active:scale-95 cursor-pointer ${

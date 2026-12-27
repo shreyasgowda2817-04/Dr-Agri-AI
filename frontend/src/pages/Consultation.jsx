@@ -1,3 +1,4 @@
+import CallCheck from '../components/consultation/CallCheck';
 import ExpertMessages, { useInbox } from '../components/consultation/ExpertMessages';
 import { MessageCircle } from 'lucide-react';
 import RetryPanel from '../components/ui/RetryPanel';
@@ -476,6 +477,7 @@ const ConsultationWorkspace = ({ user, role }) => {
         </div>
       </div>
 
+      {canConsult && !callingState.expertId && <CallCheck/>}
       {canConsult && <div className="flex flex-wrap gap-2 mb-4">
         <input aria-label="Crop or topic" value={topic} onChange={e => setTopic(e.target.value)} maxLength={500} placeholder="Crop or problem (e.g. Ragi)" className="border rounded-xl px-3 py-2 flex-1 min-w-0" />
         <button disabled={!!callingState.expertId} onClick={() => startCall('auto', 'text', 'Matched expert')} className="bg-[#096B50] text-white px-4 py-2 rounded-xl font-semibold">Find a free expert (chat)</button>
