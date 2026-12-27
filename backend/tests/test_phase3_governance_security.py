@@ -181,11 +181,13 @@ async def test_fr10_fr12_bug10_experts_b2b_and_ads_honesty():
     db = _MemDB()
     now = datetime.now(timezone.utc)
 
-    # Experts: unverified filtered out, verified expert with 0 reviews shows 0.0 (not fake 5.0)
+    # Experts: account verification alone is insufficient; explicitly approved active expert with zero reviews has 0.0 (not fake 5.0)
     db["users"].find.side_effect = lambda q, *a, **kw: _cursor(
         [
             {"id": "exp-unv", "name": "Unverified", "role": "AGRONOMY_EXPERT", "is_verified": False},
-            {"id": "exp-ver", "name": "Dr. Asha", "role": "AGRONOMY_EXPERT", "is_verified": True, "expert_profile": {"title": "Soil Expert"}},
+            {"id": "exp-unapproved", "name": "Account verified only", "role": "AGRONOMY_EXPERT", "is_verified": True},
+            {"id": "exp-disabled", "name": "Disabled expert", "role": "AGRONOMY_EXPERT", "is_verified": True, "expert_verified": True, "is_active": False},
+            {"id": "exp-ver", "name": "Dr. Asha", "role": "AGRONOMY_EXPERT", "is_verified": True, "expert_verified": True, "is_active": True, "expert_profile": {"title": "Soil Expert"}},
         ]
     )
 

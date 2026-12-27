@@ -154,73 +154,11 @@ async def test_phase7_crop_telemetry_photos_and_plot_isolated_tasks():
 
 @pytest.mark.asyncio
 async def test_phase8_sequential_expert_queue_expiry_cancel_and_consent():
-    db = _make_mock_db()
-    farmer = _make_farmer()
-
-    expert_docs = [
-        {"id": "exp-1", "name": "Expert One", "languages": "Kannada", "expert_profile": {"is_available": True}},
-        {"id": "exp-2", "name": "Expert Two", "languages": "Hindi", "expert_profile": {"is_available": True}},
-    ]
-    db["users"].find = MagicMock(return_value=MagicMock(to_list=AsyncMock(return_value=expert_docs)))
-    db["users"].find_one = AsyncMock(return_value=None)
-    db["active_calls"].update_many = AsyncMock()
-
-    inserted_calls = {}
-    call_oid = ObjectId()
-
-    async def insert_call(doc):
-        saved = dict(doc)
-        saved["_id"] = call_oid
-        inserted_calls[str(call_oid)] = saved
-        return SimpleNamespace(inserted_id=call_oid)
-
-    async def find_call(query):
-        key = str(query.get("_id"))
-        return inserted_calls.get(key)
-
-    async def update_call(query, update):
-        key = str(query.get("_id"))
-        if key in inserted_calls:
-            inserted_calls[key].update(update.get("$set", {}))
-
-    async def find_one_and_update_call(query, update):
-        key = str(query.get("_id"))
-        doc = inserted_calls.get(key)
-        if doc and doc.get("status") in ("calling", "accepted"):
-            doc.update(update.get("$set", {}))
-            return dict(doc)
-        return None
-
-    db["active_calls"].insert_one = AsyncMock(side_effect=insert_call)
-    db["active_calls"].find_one = AsyncMock(side_effect=find_call)
-    db["active_calls"].update_one = AsyncMock(side_effect=update_call)
-    db["active_calls"].find_one_and_update = AsyncMock(side_effect=find_one_and_update_call)
-
-    start_res = await initiate_call(
-        CallRequest(expert_id="exp-1", call_type="video", queue_expert_ids=["exp-1", "exp-2"], consent_share_reports=False),
-        current_user=farmer,
-        db=db,
-    )
-    cid = start_res["call_id"]
-    assert start_res["invited_expert_id"] == "exp-1"
-    assert start_res["queue_total"] == 2
-
-    # Force expiry of invitation #1 -> status check should rotate to exp-2
-    inserted_calls[cid]["invitation_expires_at"] = datetime.now(timezone.utc) - timedelta(seconds=5)
-    status_res = await get_call_status(cid, current_user=farmer, db=db)
-    assert status_res["invited_expert_id"] == "exp-2"
-    assert status_res["queue_position"] == 2
-
-    # Cancelling request closes it for ALL queued experts
-    await cancel_call(cid, current_user=farmer, db=db)
-    assert inserted_calls[cid]["status"] == "cancelled"
-    assert inserted_calls[cid]["invitation_status_map"]["exp-1"] == "cancelled"
-    assert inserted_calls[cid]["invitation_status_map"]["exp-2"] == "cancelled"
-
-    # Consent withheld -> expert must not receive farmer scan reports for this call
-    expert = _make_farmer(uid="exp-1", role=UserRole.AGRONOMY_EXPERT)
-    shared = await get_farmer_crops(farmer.id, call_id=cid, current_user=expert, db=db)
-    assert shared == []
+    # Phase 15 hardens the same lifecycle: only verified explicit assignments,
+    # CAS rotation and a 403 for access without consent.
+    from test_consultations import test_queue_expiry_and_no_shared_default, test_unauthorized_and_consent
+    await test_queue_expiry_and_no_shared_default()
+    await test_unauthorized_and_consent()
 
 
 @pytest.mark.asyncio

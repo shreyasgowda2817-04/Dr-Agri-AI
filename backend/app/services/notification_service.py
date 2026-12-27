@@ -313,6 +313,8 @@ NOTIFICATION_TEMPLATES: Dict[str, Dict[str, str]] = {
         "kn": "{farmer_name} ಅವರು {topic} ಕುರಿತು ಸಲಹೆ ಕೋರಿದ್ದಾರೆ.",
         "hi": "{farmer_name} ने {topic} के बारे में परामर्श मांगा है।",
     },
+    "consultation.report.title": {"en": "Consultation report ready", "kn": "ಸಮಾಲೋಚನೆ ವರದಿ ಸಿದ್ಧ", "hi": "परामर्श रिपोर्ट तैयार"},
+    "consultation.report.body": {"en": "Your expert has saved a consultation report. Open your consultations to review it.", "kn": "ನಿಮ್ಮ ತಜ್ಞರು ವರದಿ ಉಳಿಸಿದ್ದಾರೆ. ಸಮಾಲೋಚನೆ ತೆರೆಯಿರಿ.", "hi": "आपके विशेषज्ञ ने रिपोर्ट सहेजी है। परामर्श खोलें।"},
     "consultation.reminder.title": {
         "en": "Upcoming Consultation Reminder",
         "kn": "ಮುಂಬರುವ ಸಲಹಾ ಜ್ಞಾಪನೆ",
@@ -1211,6 +1213,8 @@ async def run_scheduled_notifications(db, now_utc: Optional[datetime] = None) ->
 
     # 6. Consultation appointment reminders (within next 60 minutes)
     appts = await db["consultations"].find({"status": {"$in": ["scheduled", "confirmed", "accepted"]}}).to_list(length=100)
+    appts += await db["active_calls"].find({"status": {"$in": ["scheduled", "accepted"]},
+        "scheduled_time": {"$gte": now_dt, "$lte": now_dt + timedelta(hours=1)}}).to_list(length=100)
     for appt in appts:
         sched = _ensure_utc(appt.get("scheduled_time") or appt.get("appointment_time"))
         if not sched:
@@ -1224,7 +1228,7 @@ async def run_scheduled_notifications(db, now_utc: Optional[datetime] = None) ->
             ]:
                 if not target_uid:
                     continue
-                dedup = f"appt_rem:{aid}:{target_uid}"
+                dedup = f"appt_rem:{aid}:{target_uid}:{sched.isoformat()}"
                 if await _claim_scheduled_job(db, dedup):
                     time_str = sched.astimezone(_safe_zoneinfo(DEFAULT_TIMEZONE)).strftime("%I:%M %p")
                     res = await send_notification(
@@ -1237,7 +1241,7 @@ async def run_scheduled_notifications(db, now_utc: Optional[datetime] = None) ->
                         priority="high",
                         entity_id=aid,
                         entity_type="consultation",
-                        action_url="/consult",
+                        action_url="/expert-dashboard" if target_uid == str(appt.get("expert_id") or "") else "/consult",
                         dedup_key=dedup,
                         channels=["in_app", "push"],
                     )

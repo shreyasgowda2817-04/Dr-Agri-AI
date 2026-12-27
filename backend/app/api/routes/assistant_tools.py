@@ -371,6 +371,23 @@ async def route_question(body, user, db, lang):
         )
     if key == "expert":
         out["actions"] = ["expert", "appointments"]
+        # Read the public verified directory only for explicit matching commands.
+        if db is not None and re.search(r"find|available|match|recommend|ಹುಡುಕಿ|ತಜ್ಞ|खोज|विशेषज्ञ", q, re.I):
+            try:
+                from app.api.routes.consultations import get_experts
+                language = next((name for name, aliases in [
+                    ("kannada", ("kannada", "ಕನ್ನಡ", "कन्नड़")),
+                    ("hindi", ("hindi", "ಹಿಂದಿ", "हिंदी")),
+                    ("english", ("english", "ಇಂಗ್ಲಿಷ್", "अंग्रेजी")),
+                ] if any(alias in q.casefold() for alias in aliases)), None)
+                directory = await asyncio.wait_for(get_experts(db=db, language=language, topic=q[:500]), timeout=3)
+                names = [e["name"] for e in directory if e.get("is_available")][:3]
+                if names:
+                    out["reply"] = localized("Available verified experts:|ಲಭ್ಯವಿರುವ ಪರಿಶೀಲಿತ ತಜ್ಞರು:|उपलब्ध सत्यापित विशेषज्ञ:", lang) + " " + ", ".join(names) + ". " + localized("Open consultations to review fees and request a session.|ಶುಲ್ಕ ನೋಡಿ ಸಮಾಲೋಚನೆ ಕೋರಲು ತೆರೆಯಿರಿ.|शुल्क देखने और सत्र का अनुरोध करने के लिए परामर्श खोलें।", lang)
+                else:
+                    out["reply"] = localized("No matching verified expert is currently available. Check appointment slots.|ಹೊಂದುವ ತಜ್ಞರು ಈಗ ಲಭ್ಯವಿಲ್ಲ. ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್ ಸಮಯ ನೋಡಿ.|अभी कोई उपयुक्त सत्यापित विशेषज्ञ उपलब्ध नहीं है। अपॉइंटमेंट समय देखें।", lang)
+            except Exception:
+                out["reply"] = localized("Expert availability could not be checked. Open consultations to retry.|ತಜ್ಞರ ಲಭ್ಯತೆ ಪರಿಶೀಲಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.|विशेषज्ञ उपलब्धता जाँची नहीं जा सकी। फिर प्रयास करें।", lang)
     if key == "products":
         price = re.search(
             r"(?:under|below|within|less than|upto|up to)\s*₹?\s*([\d,]+)", q

@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import {render, screen, fireEvent} from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import {render, screen, fireEvent, act} from '@testing-library/react';
 import React from 'react';
 import WebRTCVideoCall from '../components/consultation/WebRTCVideoCall';
 import '../i18n';
@@ -13,10 +13,24 @@ vi.mock('react-toastify', () => ({
   },
 }));
 
+vi.mock('../services/api', () => ({default:{get:vi.fn()}}));
+vi.mock('../utils/authStorage', () => ({readAuthStorage: () => 'test-token'}));
+let socket;
+class FakeSocket {
+  static OPEN = 1;
+  readyState = 1;
+  send = vi.fn();
+  close = vi.fn();
+  constructor() { socket = this; }
+}
+
 describe('WebRTCVideoCall Component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubGlobal("WebSocket", FakeSocket);
   });
+
+  afterEach(() => vi.unstubAllGlobals());
 
   it('renders the call room without any third-party login prompts', () => {
     render(
@@ -62,32 +76,21 @@ describe('WebRTCVideoCall Component', () => {
     fireEvent.click(videoBtn);
   });
 
-  it('opens in-call chat and sends a message', () => {
-    render(
-      <WebRTCVideoCall
-        roomName="dragriai-room-101"
-        callType="video"
-        currentUser={{ id: 'farmer-1', name: 'Farmer Ramesh', role: 'farmer' }}
-        peerName="Dr. Swaminathan"
-        onEndCall={vi.fn()}
-        isExpert={false}
-      />
-    );
-
-    // Toggle chat
-    const chatBtn = screen.getByTitle(/In-call chat/i);
-    fireEvent.click(chatBtn);
-
-    // Chat drawer should open
-    expect(screen.getByText(/In-Call Messages/i)).toBeTruthy();
-
-    const input = screen.getByPlaceholderText(/Type note or dosage/i);
-    fireEvent.change(input, { target: { value: 'Spray Mancozeb 2g per liter' } });
-
-    const sendBtn = screen.getByRole('button', { name: /send message/i });
-    fireEvent.click(sendBtn);
-
-    expect(screen.getByText('Spray Mancozeb 2g per liter')).toBeTruthy();
+  it('authenticates before chat and marks messages only after relay acknowledgement', async () => {
+    render(<WebRTCVideoCall roomName="room-1" callType="text" currentUser={{id:'farmer-1',name:'Farmer',role:'farmer'}} onEndCall={vi.fn()} />);
+    act(() => socket.onopen());
+    expect(JSON.parse(socket.send.mock.calls[0][0])).toEqual({type:'authenticate',token:'test-token'});
+    const input = screen.getByPlaceholderText(/Type a message/i);
+    fireEvent.change(input,{target:{value:'Please inspect my crop'}});
+    const send = screen.getByRole('button',{name:/send message/i});
+    expect(send.disabled).toBe(true);
+    await act(async () => socket.onmessage({data:JSON.stringify({type:'authenticated',status:'accepted',peer_count:2})}));
+    expect(send.disabled).toBe(false);
+    fireEvent.click(send);
+    expect(screen.getByText('Please inspect my crop')).toBeTruthy();
+    const msg = JSON.parse(socket.send.mock.calls.at(-1)[0]).message;
+    await act(async () => socket.onmessage({data:JSON.stringify({type:'chat_ack',id:msg.id,relayed:false})}));
+    expect(screen.getByText(/Not relayed/)).toBeTruthy();
   });
 
   it('triggers onEndCall callback when user ends consultation', () => {

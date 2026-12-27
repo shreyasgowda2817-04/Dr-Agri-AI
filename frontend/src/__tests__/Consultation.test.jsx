@@ -62,6 +62,9 @@ describe('Consultation Component (Farmer Portal)', () => {
               name: 'Dr. Swaminathan',
               title: 'Chief Agronomist',
               rating: 4.9,
+              is_available: true,
+              price: 0,
+              verified: true,
               lang: 'Hindi, English, Kannada',
               img: 'https://example.com/expert.jpg',
             },
@@ -141,10 +144,9 @@ describe('Consultation Component (Farmer Portal)', () => {
     const videoButton = screen.getByRole('button', { name: /video/i });
     fireEvent.click(videoButton);
 
-    expect(api.post).toHaveBeenCalledWith('/consultations/call', {
-      expert_id: 'exp-1',
-      call_type: 'video',
-    });
+    expect(api.post).toHaveBeenCalledWith('/consultations/call', expect.objectContaining({
+      expert_id: 'exp-1', call_type: 'video', dispatch_queue: false, max_fee: 0,
+    }));
 
     // Active call screen with Jitsi should be rendered
     await waitFor(() => {
@@ -152,6 +154,15 @@ describe('Consultation Component (Farmer Portal)', () => {
       expect(screen.getByTestId('jitsi-room-name').textContent).toBe('dragriaiexp1farmer123timestamp');
       expect(screen.getByTestId('jitsi-user-name').textContent).toBe('Farmer Ramesh');
     });
+  });
+
+  it('does not enter a room when the server rejects a consultation', async () => {
+    api.post.mockRejectedValueOnce({response:{data:{detail:'No available expert'}}});
+    render(<Provider store={store}><Consultation /></Provider>);
+    await waitFor(() => expect(screen.getByText('Dr. Swaminathan')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button',{name:/^video$/i}));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    expect(screen.queryByTestId('jitsi-meeting-mock')).toBeNull();
   });
 
   it('allows farmer to fulfill prescription into shopping cart', async () => {

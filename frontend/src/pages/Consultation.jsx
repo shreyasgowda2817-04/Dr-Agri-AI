@@ -1,13 +1,12 @@
 import RetryPanel from '../components/ui/RetryPanel';
 import { useTranslation } from "react-i18next";
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import WebRTCVideoCall from '../components/consultation/WebRTCVideoCall';
 import { motion } from 'framer-motion';
 import { Video, Calendar, Clock, Star, PhoneCall, FileText, ShoppingCart, CheckCircle, Package, ShieldCheck, Globe, X } from 'lucide-react';
 import { useSelector, useDispatch } from 'react-redux';
 import { addItem, openCart } from '../store/slices/cartSlice';
 import api from '../services/api';
-import { resolveAbsoluteApiBaseUrl } from '../utils/apiConfig';
 import { toast } from 'react-toastify';
 import useQueryTab from '../hooks/useQueryTab';
 import PageTabBar from '../components/ui/PageTabBar';
@@ -31,12 +30,22 @@ const Consultation = () => {
 
   // Filters, Consent & Scheduling
   const [langFilter, setLangFilter] = useState('all');
+  const [topic, setTopic] = useState('');
+  const [slots, setSlots] = useState([]);
+  const [slotLoading, setSlotLoading] = useState(false);
+  const [rescheduleId, setRescheduleId] = useState(null);
+  const callRequest = useRef(null);
+  const bookRequest = useRef(null);
+  const busyRef = useRef(false);
+  const errorText = (err, fallback) => typeof err?.response?.data?.detail === 'string' ? err.response.data.detail : fallback;
+  const requestId = () => globalThis.crypto?.randomUUID?.();
   const [consentShareReports, setConsentShareReports] = useState(false);
   const [showBookModal, setShowBookModal] = useState(false);
   const [bookExpert, setBookExpert] = useState(null);
   const [bookForm, setBookForm] = useState({
     scheduled_time: '',
     topic: 'Leaf Spot / Disease Review',
+    call_type: 'video',
     notes: '',
   });
   const [bookingLoading, setBookingLoading] = useState(false);
@@ -64,74 +73,34 @@ const Consultation = () => {
     }
   };
 
+  const fetchPrescriptions = async () => {
+    try { const res = await api.get('/consultations/prescriptions'); setPrescriptions(res.data || []); } catch {}
+  };
+  const fetchHistory = async () => {
+    try { const res = await api.get('/consultations/my-history'); if (res.data?.calls) setConsultationHistory(res.data); } catch {}
+  };
+  const checkActiveSession = async () => {
+    try {
+      sessionStorage.removeItem('dragri_active_call');
+      const res = await api.get('/consultations/my-active-call');
+      setResumableCall(res.data?.has_active_call ? res.data.call : null);
+    } catch { /* no unverified local session restoration */ }
+  };
   useEffect(() => {
-    const fetchPrescriptions = async () => {
-      try {
-        const res = await api.get('/consultations/prescriptions');
-        setPrescriptions(res.data);
-      } catch (err) {
-        console.error(err);
-      }
-    };
-
-    const fetchSupplies = async () => {
-      try {
-        const res = await api.get('/marketplace/supplies');
-        setSupplies(res.data);
-      } catch (err) {
-        console.error(err);
-      }
-    };
-
-    const checkActiveSession = async () => {
-      // 1. Check local session storage for quick restore (< 90 seconds)
-      try {
-        const cached = sessionStorage.getItem('dragri_active_call');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          const ageSeconds = (Date.now() - (parsed.timestamp || 0)) / 1000;
-          if (ageSeconds < 90) {
-            setResumableCall({
-              id: parsed.id,
-              room_name: parsed.roomName,
-              call_type: parsed.callType || 'video',
-              peer_name: parsed.expertName || 'Dr. Agri AI Specialist',
-              status: 'calling'
-            });
-          } else {
-            sessionStorage.removeItem('dragri_active_call');
-          }
-        }
-      } catch {}
-
-      // 2. Query backend for active / ongoing call
-      try {
-        const res = await api.get('/consultations/my-active-call');
-        if (res.data?.has_active_call && res.data.call) {
-          setResumableCall(res.data.call);
-        } else if (!sessionStorage.getItem('dragri_active_call')) {
-          setResumableCall(null);
-        }
-      } catch {}
-    };
-
-    const fetchHistory = async () => {
-      try {
-        const res = await api.get('/consultations/my-history');
-        if (res.data?.calls) setConsultationHistory(res.data);
-      } catch {
-        // non-blocking
-      }
-    };
-
     fetchExperts();
     if (user) {
       fetchPrescriptions();
-      fetchSupplies();
+      api.get('/marketplace/supplies').then(res => setSupplies(res.data || [])).catch(() => {});
       fetchHistory();
       checkActiveSession();
-    }
+    } else { setPrescriptions([]); setConsultationHistory({calls: [], appointments: []}); setResumableCall(null); }
   }, [user]);
+  useEffect(() => {
+    if (!user || activeTab !== 'appointments') return;
+    fetchHistory();
+    const timer = setInterval(fetchHistory, 30000);
+    return () => clearInterval(timer);
+  }, [user, activeTab]);
 
   const fulfillPrescription = (prescription) => {
     let addedCount = 0;
@@ -149,13 +118,7 @@ const Consultation = () => {
       dispatch(openCart());
       toast.success(`${addedCount} prescribed items added to your cart!`);
     } else {
-      if (supplies.length > 0) {
-        dispatch(addItem({ ...supplies[0], quantity: 1 }));
-        dispatch(openCart());
-        toast.success(`Prescription medicines added to your cart!`);
-      } else {
-        toast.error("Products are currently out of stock or unavailable.");
-      }
+      toast.error('No prescribed products are available. No items were added.');
     }
   };
 
@@ -167,56 +130,71 @@ const Consultation = () => {
       return;
     }
 
+    if (busyRef.current) return;
+    busyRef.current = true;
     setCallingState({ expertId, type });
-    setSelectedExpertName(expertName || 'Dr. Agri AI Specialist');
+    setSelectedExpertName(expertName || 'Matched specialist');
     try {
-      const payload = { expert_id: expertId, call_type: type };
-      if (consentShareReports) payload.consent_share_reports = true;
+      const payload = { expert_id: expertId, call_type: type, crop_issue: topic,
+        max_fee: expertId === 'auto' ? 0 : Number(experts.find(e => e.id === expertId)?.price || 0),
+        dispatch_queue: expertId === 'auto', consent_share_reports: consentShareReports };
       if (langFilter !== 'all') payload.preferred_language = langFilter;
-
-      const res = await api.post('/consultations/call', payload);
+      const signature = JSON.stringify(payload);
+      if (callRequest.current?.signature !== signature) callRequest.current = { signature, id: requestId() };
+      const res = await api.post('/consultations/call', { ...payload, request_id: callRequest.current.id });
+      if (!res.data?.room_name || !res.data?.call_id) throw new Error('No consultation confirmed');
       setRoomName(res.data.room_name);
       setReviewCallId(res.data.call_id);
-      setCallType(type);
+      setCallType(res.data.call_type || type);
       setActiveCall(true);
       setResumableCall(null);
-      sessionStorage.setItem('dragri_active_call', JSON.stringify({
-        id: res.data.call_id,
-        roomName: res.data.room_name,
-        callType: type,
-        expertName: expertName || 'Dr. Agri AI Specialist',
-        timestamp: Date.now()
-      }));
-      const queueHint = res.data?.queue_total > 1 ? ` (Queue 1/${res.data.queue_total})` : '';
-      toast.success(`Ringing ${expertName || 'the specialist'} for a ${type} call${queueHint}...`);
+      callRequest.current = null;
+      toast.info('Request sent. Waiting for a verified expert to accept.');
     } catch (err) {
-      console.error(err);
-      toast.error("Failed to connect to expert");
+      toast.error(errorText(err, 'Could not confirm the request. Retry or check your active consultation.'));
+      checkActiveSession();
     } finally {
+      busyRef.current = false;
       setCallingState({ expertId: null, type: null });
     }
   };
 
+  const openBooking = async (expert, appointment = null) => {
+    if (!user) { toast.error('Please log in to book an appointment.'); return; }
+    setBookExpert(expert); setRescheduleId(appointment?.id || null);
+    setBookForm({ scheduled_time: '', topic: appointment?.topic || topic || 'Crop advisory', notes: appointment?.notes || '', call_type: appointment?.call_type || 'video' });
+    setSlots([]); setShowBookModal(true); setSlotLoading(true); bookRequest.current = null;
+    try {
+      const res = await api.get(`/consultations/experts/${expert.id}/slots`);
+      setSlots(res.data?.slots || []);
+    } catch (err) { toast.error(errorText(err, 'Could not load available slots. Close and retry.')); }
+    finally { setSlotLoading(false); }
+  };
+
   const handleBookAppointment = async (e) => {
     e.preventDefault();
-    if (!bookExpert || !bookForm.scheduled_time) return;
-    setBookingLoading(true);
+    if (!bookExpert || !slots.includes(bookForm.scheduled_time) || busyRef.current) return;
+    busyRef.current = true; setBookingLoading(true);
     try {
-      await api.post('/consultations/book', {
-        expert_id: bookExpert.id,
-        scheduled_time: new Date(bookForm.scheduled_time).toISOString(),
-        topic: bookForm.topic,
-        notes: bookForm.notes,
-        fee_amount: Number(bookExpert.price || 0),
-        consent_share_reports: consentShareReports,
-      });
-      toast.success(`Appointment scheduled with ${bookExpert.name}!`);
-      setShowBookModal(false);
-    } catch {
-      toast.error('Failed to schedule appointment.');
-    } finally {
-      setBookingLoading(false);
-    }
+      const payload = { expert_id: bookExpert.id, scheduled_time: bookForm.scheduled_time,
+        crop_issue: bookForm.topic, notes: bookForm.notes, call_type: bookForm.call_type,
+        max_fee: Number(bookExpert.price || 0), consent_share_reports: consentShareReports };
+      const signature = JSON.stringify(payload);
+      if (bookRequest.current?.signature !== signature) bookRequest.current = { signature, id: requestId() };
+      const res = rescheduleId
+        ? await api.patch(`/consultations/appointments/${rescheduleId}/reschedule`, {scheduled_time: payload.scheduled_time})
+        : await api.post('/consultations/book', {...payload, request_id: bookRequest.current.id});
+      if (!res.data?.scheduled_time) throw new Error('Booking unconfirmed');
+      toast.success(rescheduleId ? 'Appointment rescheduled.' : 'Appointment booked. No payment collected.');
+      setShowBookModal(false); bookRequest.current = null; fetchHistory();
+    } catch (err) { toast.error(errorText(err, 'Booking not confirmed. Please retry.')); }
+    finally { busyRef.current = false; setBookingLoading(false); }
+  };
+
+  const cancelAppointment = async (id) => {
+    if (!window.confirm('Cancel this appointment?')) return;
+    try { await api.post(`/consultations/call/${id}/cancel`); fetchHistory(); }
+    catch (err) { toast.error(errorText(err, 'Cancellation not confirmed.')); }
   };
 
   const resumeCall = () => {
@@ -231,14 +209,11 @@ const Consultation = () => {
   };
 
   const dismissAndEndResumableCall = async () => {
-    if (resumableCall?.id) {
-      try {
-        await api.post(`/consultations/call/${resumableCall.id}/cancel`);
-      } catch {}
-    }
-    sessionStorage.removeItem('dragri_active_call');
-    setResumableCall(null);
-    toast.info("Consultation session ended.");
+    if (!resumableCall?.id) return;
+    try {
+      await api.post(`/consultations/call/${resumableCall.id}/cancel`);
+      setResumableCall(null); fetchHistory();
+    } catch (err) { toast.error(errorText(err, 'Could not confirm that the session ended.')); }
   };
 
   const submitReview = async () => {
@@ -265,36 +240,22 @@ const Consultation = () => {
     }
   };
 
-  const handleEndCall = async () => {
-    sessionStorage.removeItem('dragri_active_call');
-    if (reviewCallId) {
-      try {
-        await api.post(`/consultations/call/${reviewCallId}/cancel`);
-      } catch {
-        // Ignored if already accepted/completed
-      }
-    }
-    setActiveCall(false);
-    setShowReviewModal(true); // Open review modal after call ends
-    fetchPrescriptions(); // Refresh prescriptions right after call
+  const handleEndCall = async (serverStatus) => {
+    try {
+      const status = typeof serverStatus === 'string' ? serverStatus : (await api.post(`/consultations/call/${reviewCallId}/cancel`)).data?.status;
+      if (!['completed', 'cancelled', 'missed', 'declined', 'expired'].includes(status)) throw new Error('End not confirmed');
+      setActiveCall(false);
+      setShowReviewModal(status === 'completed');
+      fetchPrescriptions(); fetchHistory(); fetchExperts();
+    } catch (err) { toast.error(errorText(err, 'End not confirmed. Retry when connected.')); }
   };
-
-  useEffect(() => {
-    const handleUnload = () => {
-      if (reviewCallId && activeCall) {
-        const beaconUrl = `${resolveAbsoluteApiBaseUrl()}/consultations/call/${reviewCallId}/leave-beacon`;
-        navigator.sendBeacon?.(beaconUrl);
-      }
-    };
-    window.addEventListener('beforeunload', handleUnload);
-    return () => window.removeEventListener('beforeunload', handleUnload);
-  }, [reviewCallId, activeCall]);
 
   if (activeCall) {
     return (
       <div className="max-w-6xl mx-auto py-4 sm:py-6 px-3 sm:px-6 w-full">
         <WebRTCVideoCall
           roomName={roomName}
+          callId={reviewCallId}
           callType={callType}
           currentUser={{
             id: user?.id,
@@ -319,7 +280,7 @@ const Consultation = () => {
           title="Ongoing Consultation in Progress"
           description={
             <>
-              Active session with <span className="font-semibold">{resumableCall.peer_name}</span> ({resumableCall.status === 'accepted' ? 'Live Call' : 'Calling'}).
+              Active session with <span className="font-semibold">{resumableCall.peer_name}</span> ({['accepted','in_progress'].includes(resumableCall.status) ? 'Accepted — reconnect' : 'Calling'}).
             </>
           }
           action={
@@ -401,6 +362,11 @@ const Consultation = () => {
         </div>
       </div>
 
+      <div className="flex flex-wrap gap-2 mb-4">
+        <input aria-label="Crop or topic" value={topic} onChange={e => setTopic(e.target.value)} maxLength={500} placeholder="Crop or problem (e.g. Ragi)" className="border rounded-xl px-3 py-2 flex-1 min-w-0" />
+        <button disabled={!!callingState.expertId} onClick={() => startCall('auto', 'text', 'Matched expert')} className="bg-[#096B50] text-white px-4 py-2 rounded-xl font-semibold">Find a free expert (chat)</button>
+      </div>
+      {!loading && !loadFailed && !experts.length && <p className="p-4 text-gray-600">No verified experts are listed yet.</p>}
       {loadFailed ? <RetryPanel retry={fetchExperts}/> : loading ? (
         <div className="flex justify-center p-10"><div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#096B50]"></div></div>
       ) : (
@@ -421,7 +387,7 @@ const Consultation = () => {
               >
                 <div className="flex items-start gap-4 mb-4">
                   <div className="relative">
-                    <img src={expert.img} alt={expert.name} className="w-16 h-16 rounded-full object-cover border-2 border-emerald-100" />
+                    <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-800 grid place-items-center text-xl font-bold">{expert.name?.slice(0,1)}</div>
                     <span
                       className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 border-white ${
                         expert.is_available ? 'bg-emerald-500' : 'bg-gray-400'
@@ -449,7 +415,7 @@ const Consultation = () => {
                 </div>
                 
                 <div className="text-sm text-gray-500 mb-6 space-y-2">
-                  <p><strong>{t("speaks_")}</strong> {expert.lang}</p>
+                  <p><strong>{t("speaks_")}</strong> {expert.lang || "Not specified"}</p><p>{expert.specializations?.join(", ")} {expert.crops?.join(", ")}</p>{expert.experience_years != null && <p>{expert.experience_years} years of experience</p>}
                   <p>
                     <strong>{t("consultation_fee_")}</strong>{' '}
                     <span className="text-[#096B50] font-bold bg-[#096B50]/10 px-2 py-0.5 rounded">
@@ -461,7 +427,7 @@ const Consultation = () => {
                 <div className="mt-auto space-y-2.5">
                   <div className="grid grid-cols-2 gap-3">
                     <button
-                      disabled={isAnyCalling}
+                      disabled={isAnyCalling || !expert.is_available}
                       onClick={() => startCall(expert.id, 'audio', expert.name)}
                       className={`w-full py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition shadow-sm hover:shadow-md ${
                         isAudioCalling
@@ -474,7 +440,7 @@ const Consultation = () => {
                       <PhoneCall size={18} /> {isAudioCalling ? 'Connecting...' : 'Voice'}
                     </button>
                     <button
-                      disabled={isAnyCalling}
+                      disabled={isAnyCalling || !expert.is_available}
                       onClick={() => startCall(expert.id, 'video', expert.name)}
                       className={`w-full py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition shadow-md hover:shadow-lg ${
                         isVideoCalling
@@ -487,9 +453,10 @@ const Consultation = () => {
                       <Video size={18} /> {isVideoCalling ? 'Connecting...' : 'Video'}
                     </button>
                   </div>
+                  <button disabled={isAnyCalling || !expert.is_available} onClick={() => startCall(expert.id, 'text', expert.name)} className="w-full py-2 rounded-xl border font-semibold text-emerald-800">Text consultation</button>
                   <button
                     type="button"
-                    onClick={() => { setBookExpert(expert); setShowBookModal(true); }}
+                    onClick={() => openBooking(expert)}
                     className="w-full py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-600 hover:border-[#096B50] hover:text-[#096B50] transition flex items-center justify-center gap-1.5"
                   >
                     <Calendar size={14} /> Schedule Appointment
@@ -528,10 +495,12 @@ const Consultation = () => {
                   <p className="text-sm text-gray-700 italic">"{prescription.notes}"</p>
                 </div>
 
+                {prescription.precautions && <p className="text-sm mb-2"><strong>Precautions:</strong> {prescription.precautions}</p>}
+                {prescription.follow_up_at && <p className="text-sm mb-2"><strong>Follow-up:</strong> {new Date(prescription.follow_up_at).toLocaleString()}</p>}
                 <div className="mb-6 flex-1">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-widest mb-3 flex items-center gap-2"><Package size={14}/>{t("recommended_products")}</p>
                   <div className="space-y-2">
-                    {prescription.prescribed_products.length > 0 ? (
+                    {(prescription.prescribed_products || []).length > 0 ? (
                       prescription.prescribed_products.map((prodId, idx) => {
                         const product = supplies.find(s => s.id === prodId);
                         if (!product) return null;
@@ -604,6 +573,10 @@ const Consultation = () => {
                   </div>
                   <div className="text-gray-600">{appt.scheduled_time ? new Date(appt.scheduled_time).toLocaleString() : ''}</div>
                   {appt.notes && <div className="text-gray-500 line-clamp-2">{appt.notes}</div>}
+                  <div className="flex flex-wrap gap-2">
+                    {appt.room_name && (appt.joinable || ['accepted','in_progress'].includes(appt.status)) && <button className="px-3 py-2 rounded-lg bg-emerald-700 text-white" onClick={() => {setRoomName(appt.room_name); setReviewCallId(appt.id); setCallType(appt.call_type || 'video'); setSelectedExpertName('Scheduled specialist'); setActiveCall(true);}}>Join</button>}
+                    {appt.status === 'scheduled' && !appt.legacy && <><button className="px-3 py-2 border rounded-lg" onClick={() => {const expert = experts.find(e => e.id === appt.expert_id); if (expert) openBooking(expert, appt); else toast.error('Expert no longer available.');}}>Reschedule</button><button className="px-3 py-2 border rounded-lg text-red-700" onClick={() => cancelAppointment(appt.id)}>Cancel</button></>}
+                  </div>
                 </div>
               ))}
             </div>
@@ -659,13 +632,10 @@ const Consultation = () => {
             <form onSubmit={handleBookAppointment} className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-gray-600 mb-1">Date & Time</label>
-                <input
-                  type="datetime-local"
-                  required
-                  value={bookForm.scheduled_time}
-                  onChange={(e) => setBookForm((p) => ({ ...p, scheduled_time: e.target.value }))}
-                  className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm"
-                />
+                <select required value={bookForm.scheduled_time} onChange={e => setBookForm(p => ({...p, scheduled_time: e.target.value}))} className="w-full border rounded-xl px-3 py-2">
+                  <option value="">{slotLoading ? 'Loading slots...' : slots.length ? 'Choose an available 30-minute slot' : 'No slots available'}</option>
+                  {slots.map(slot => <option key={slot} value={slot}>{new Date(slot).toLocaleString()}</option>)}
+                </select>
               </div>
               <div>
                 <label className="block text-xs font-bold text-gray-600 mb-1">Topic</label>
@@ -677,6 +647,7 @@ const Consultation = () => {
                   className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm"
                 />
               </div>
+              {!rescheduleId && <label className="block text-sm">Consultation type <select value={bookForm.call_type} onChange={e => setBookForm(p => ({...p, call_type:e.target.value}))} className="border rounded p-2 ml-2"><option value="video">Video</option><option value="audio">Audio</option><option value="text">Text</option></select></label>}
               <div>
                 <label className="block text-xs font-bold text-gray-600 mb-1">Fee Summary</label>
                 <div className="text-xs font-bold text-[#096B50] bg-[#096B50]/10 px-3 py-2 rounded-xl">
@@ -689,7 +660,7 @@ const Consultation = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={bookingLoading}
+                  disabled={bookingLoading || slotLoading || !bookForm.scheduled_time}
                   className="px-4 py-2 rounded-xl bg-[#096B50] text-white text-xs font-bold hover:bg-[#103D32]"
                 >
                   {bookingLoading ? 'Booking...' : 'Confirm Slot'}
