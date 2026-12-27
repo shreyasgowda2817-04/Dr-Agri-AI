@@ -495,6 +495,23 @@ export const WebRTCVideoCall = ({
       }
     };
 
+    // Both browser state events can fire for one transport failure.
+    const restartTransport = () => {
+      if (!mounted || terminalRef.current || mediaFallback || attemptedIceRestart) return;
+      attemptedIceRestart = true;
+      mediaConnected = false;
+      setCallState('reconnecting');
+      setStatusMessage(txt('reconnecting'));
+      clearTimeout(iceRestartTimer);
+      clearTimeout(mediaTimeoutTimer);
+      mediaTimeoutTimer = setTimeout(() => {
+        if (mounted && !mediaConnected) enterTextFallback(txt('errIceFailed'), 'ice_failed');
+      }, 20000);
+      if (!authenticatedRef.current || !remotePresent) return;
+      if (isExpert) sendSignal({ type: 'ice_restart' });
+      else enqueueSignal(() => sendOffer(true));
+    };
+
     const scheduleNegotiation = () => {
       if (!accepted || !remotePresent) return;
       setChatReady(true);
@@ -513,7 +530,15 @@ export const WebRTCVideoCall = ({
 
       if (!isExpert) {
         clearTimeout(offerTimer);
-        offerTimer = setTimeout(() => sendOffer(false), 150);
+        offerTimer = setTimeout(() => enqueueSignal(async () => {
+          // A reconnect can lose the answer. Re-send the pending offer with gathered candidates.
+          if (!mounted || !remotePresent || mediaFallback || !pc) return;
+          if (pc.signalingState === 'have-local-offer' && pc.localDescription) {
+            sendSignal({ type: 'offer', sdp: pc.localDescription });
+          } else if (!mediaConnected) {
+            await sendOffer(false);
+          }
+        }), 150);
       } else {
         // Backup offer from expert if farmer missed trigger or joined slowly
         clearTimeout(fallbackOfferTimer);
@@ -625,6 +650,7 @@ export const WebRTCVideoCall = ({
         if (data.type === 'peer_joined' || data.type === 'peer_ready') {
           remotePresent = true;
           if (data.type === 'peer_joined' && accepted) {
+            mediaConnected = false;
             sendSignal({ type: 'peer_ready' });
           }
           scheduleNegotiation();
@@ -632,7 +658,7 @@ export const WebRTCVideoCall = ({
         }
 
         if (data.type === 'peer_media_ready') {
-          if (mediaConnected && data.role) sendSignal({ type: 'media_ready' });
+          // Each side reports its own transport once. Never echo the peer.
           return;
         }
 
@@ -654,7 +680,7 @@ export const WebRTCVideoCall = ({
         }
 
         if (data.type === 'ice_restart' && !isExpert) {
-          enqueueSignal(() => sendOffer(true));
+          restartTransport();
           return;
         }
 
@@ -682,6 +708,7 @@ export const WebRTCVideoCall = ({
         }
 
         if (data.type === 'answer' && pc && !mediaFallback && accepted) {
+          ignoreOffer = false;
           enqueueSignal(async () => {
             if (pc.signalingState && pc.signalingState !== 'have-local-offer') return;
             await pc.setRemoteDescription(data.sdp);
@@ -799,7 +826,7 @@ export const WebRTCVideoCall = ({
         try {
           const { data } = await api.get('/consultations/ice-servers', {
             params: callId ? { call_id: callId } : undefined,
-            timeout: 3000,
+            timeout: 10000,
           });
           const normalized = normalizeIceConfig(data);
           if (mounted) {
@@ -846,20 +873,10 @@ export const WebRTCVideoCall = ({
               clearTimeout(iceRestartTimer);
               iceRestartTimer = setTimeout(() => {
                 if (!mounted || pc.connectionState !== 'disconnected' || mediaFallback) return;
-                if (!isExpert) enqueueSignal(() => sendOffer(true));
-                else sendSignal({ type: 'ice_restart' });
+                restartTransport();
               }, 2000);
             } else if (pc.connectionState === 'failed') {
-              if (!attemptedIceRestart && authenticatedRef.current && remotePresent) {
-                attemptedIceRestart = true;
-                setCallState('reconnecting');
-                setStatusMessage(txt('reconnecting'));
-                if (!isExpert) enqueueSignal(() => sendOffer(true));
-                else sendSignal({ type: 'ice_restart' });
-              } else {
-                setLastConnectionError('pc_connection_failed');
-                enterTextFallback(txt('errIceFailed'), 'pc_connection_failed');
-              }
+              restartTransport();
             }
           };
 
@@ -872,14 +889,7 @@ export const WebRTCVideoCall = ({
             } else if (pc.iceConnectionState === 'disconnected') {
               setCallState((prev) => (prev === 'ended' ? prev : 'reconnecting'));
             } else if (pc.iceConnectionState === 'failed') {
-              if (!attemptedIceRestart && authenticatedRef.current && remotePresent) {
-                attemptedIceRestart = true;
-                if (!isExpert) enqueueSignal(() => sendOffer(true));
-                else sendSignal({ type: 'ice_restart' });
-              } else {
-                setLastConnectionError('ice_failed');
-                enterTextFallback(txt('errIceFailed'), 'ice_failed');
-              }
+              restartTransport();
             }
           };
 
@@ -1394,6 +1404,7 @@ export const WebRTCVideoCall = ({
       ref={containerRef}
       data-testid={isExpert ? 'expert-jitsi-meeting' : 'jitsi-meeting-mock'}
       data-connection-status={connectionStatus}
+      data-call-state={callState}
       className="relative w-full h-[85vh] min-h-[460px] sm:min-h-[560px] bg-gray-950 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col select-none border border-gray-800"
     >
       {/* Dedicated unmuted remote audio playback element for reliable audio across video & audio-only calls */}

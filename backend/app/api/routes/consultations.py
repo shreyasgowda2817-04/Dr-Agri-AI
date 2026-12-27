@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Response, APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from typing import List, Dict, Optional, Any, Literal
 import asyncio
 import secrets
@@ -212,6 +212,7 @@ async def call_room_signaling(websocket: WebSocket, room_name: str, db=Depends(g
             pass
         if old in call_room_connections.get(room_name, []):
             call_room_connections[room_name].remove(old)
+    _room_ready.get(room_name, set()).discard(role)
     _room_members[key] = websocket
     peers = call_room_connections.setdefault(room_name, [])
     peers.append(websocket)
@@ -239,6 +240,8 @@ async def call_room_signaling(websocket: WebSocket, room_name: str, db=Depends(g
         count = 0
         while True:
             raw = await asyncio.wait_for(websocket.receive_text(), timeout=45)
+            if _room_members.get(key) is not websocket:
+                break
             latest = await db["active_calls"].find_one({"_id": call["_id"]})
             if not latest or latest.get("status") in policy.TERMINAL:
                 await websocket.close(code=4403)
@@ -285,6 +288,8 @@ async def call_room_signaling(websocket: WebSocket, room_name: str, db=Depends(g
                 continue
             if kind == "media_ready":
                 ready = _room_ready.setdefault(room_name, set())
+                if role in ready:
+                    continue  # Old clients echo peer_media_ready. Never amplify it.
                 ready.add(role)
                 for peer in list(call_room_connections.get(room_name, [])):
                     if peer != websocket:
@@ -1362,3 +1367,139 @@ async def get_farmer_consultation_history(current_user: UserResponse = Depends(g
                 "scheduled_time": row.get("scheduled_time"), "status": row.get("status", "legacy"),
                 "notes": row.get("notes"), "joinable": False, "legacy": True})
     return {"calls": out, "appointments": appointments}
+
+
+# Direct messages are independent of live invitations, media permissions and report consent.
+class ConversationRequest(BaseModel):
+    expert_id: str = Field(min_length=1, max_length=100)
+    preferred_language: Optional[str] = Field(default=None, max_length=30)
+    crop_issue: str = Field(default="", max_length=500)
+
+
+class DirectMessage(BaseModel):
+    id: UUID
+    text: str = Field(min_length=1, max_length=1500)
+
+
+_thread_index_db = None
+
+
+async def _thread_collection(db):
+    global _thread_index_db
+    rows = db["consultation_threads"]
+    if _thread_index_db is db:
+        return rows
+    async with _index_lock:
+        if _thread_index_db is not db:
+            await rows.create_index([("farmer_id", 1), ("expert_id", 1)], unique=True, name="participants")
+            for field in ("farmer_id", "expert_id"):
+                await rows.create_index([(field, 1), ("updated", -1)], name=field + "_inbox")
+            await rows.create_index([("expires", 1)], name="inactive_threads", expireAfterSeconds=0)
+            _thread_index_db = db
+    return rows
+
+
+def _summary(row, role):
+    other = "expert" if role == "farmer" else "farmer"
+    return {"id": str(row["_id"]), "name": row[other + "_name"], "updated": policy.utc(row["updated"]),
+            "version": row["version"], "unread": row.get(role + "_unread", False)}
+
+
+@router.post("/conversations")
+async def open_conversation(req: ConversationRequest, current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    _farmer(current_user)
+    auto = req.expert_id == "auto"
+    docs = await _available_expert_docs(db) if auto else [await _expert_doc(db, req.expert_id)]
+    ranked = policy.ranked_experts(docs, preferred_language=req.preferred_language, topic=req.crop_issue,
+                                   maximum_fee=0, available_only=auto)
+    if not ranked:
+        raise HTTPException(409, "No matching free expert. Try another language or book a consultation.")
+    doc = ranked[0]
+    pair = {"farmer_id": str(current_user.id), "expert_id": str(doc.get("id") or doc["_id"])}
+    if policy.same_id(pair["farmer_id"], pair["expert_id"]):
+        raise HTTPException(403, "Choose another expert")
+    rows = await _thread_collection(db)
+    now = datetime.now(timezone.utc)
+    row = await rows.find_one(pair)
+    if row and policy.utc(row["expires"]) <= now:
+        await rows.delete_one({"_id": row["_id"], "expires": {"$lte": now}})
+        row = None
+    if not row:
+        row = {**pair, "_id": ObjectId(), "farmer_name": current_user.name or "Farmer",
+               "expert_name": doc.get("name") or "Expert", "updated": now, "version": 0,
+               "expires": now + timedelta(days=30), "messages": []}
+        try:
+            await rows.insert_one(row)
+        except DuplicateKeyError:
+            row = await rows.find_one(pair)
+            if not row:
+                raise HTTPException(409, "Reopen the conversation")
+    return _summary(row, "farmer")
+
+
+@router.get("/conversations")
+async def inbox(response: Response, current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    role = "expert" if _role(current_user) in policy.EXPERT_ROLES else "farmer"
+    if role == "expert":
+        _expert(current_user)
+        await _expert_doc(db, current_user.id)
+    else:
+        _farmer(current_user)
+    query = {role + "_id": str(current_user.id), "expires": {"$gt": datetime.now(timezone.utc)}, "version": {"$gt": 0}}
+    fields = {k: 1 for k in ("farmer_name", "expert_name", "version", "updated", role + "_unread")}
+    rows = await db["consultation_threads"].find(query, fields).sort("updated", -1).limit(100).to_list(100)
+    return [_summary(row, role) for row in rows]
+
+
+async def _thread(db, thread_id, user, since=None):
+    query = {**_id(thread_id), "expires": {"$gt": datetime.now(timezone.utc)}}
+    rows = db["consultation_threads"]
+    row = None
+    if since is not None and since >= 0:
+        row = await rows.find_one({**query, "version": since},
+                                  projection={"farmer_id": 1, "expert_id": 1, "version": 1, "expert_unread": 1, "farmer_unread": 1})
+    if not row:
+        row = await rows.find_one(query)
+    if not row:
+        raise HTTPException(404, "Conversation not found")
+    role = await _participant(db, row, user)
+    if role == "farmer":
+        await _expert_doc(db, row["expert_id"])
+    return row, role
+
+
+@router.get("/conversations/{thread_id}")
+async def read_thread(thread_id: str, response: Response, since: int = -1,
+                      current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    row, role = await _thread(db, thread_id, current_user, since)
+    if row.get(role + "_unread"):
+        await db["consultation_threads"].update_one({"_id": row["_id"], "version": row["version"]},
+                                                    {"$set": {role + "_unread": False}})
+    return {"version": row["version"], "messages": None if since == row["version"] else row["messages"]}
+
+
+@router.post("/conversations/{thread_id}")
+async def send_direct(thread_id: str, req: DirectMessage, current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    text = req.text.strip()
+    if not text:
+        raise HTTPException(422, "Message cannot be blank")
+    for _ in range(4):
+        row, role = await _thread(db, thread_id, current_user)
+        mid = role + ":" + str(req.id)
+        for saved in row["messages"]:
+            if saved["id"] == mid:
+                if saved["text"] != text:
+                    raise HTTPException(409, "Message ID already used")
+                return saved
+        now = datetime.now(timezone.utc)
+        message = {"id": mid, "role": role, "text": text, "time": now.isoformat()}
+        other = "expert" if role == "farmer" else "farmer"
+        # Compare-and-swap keeps simultaneous replies and retries from overwriting each other.
+        result = await db["consultation_threads"].update_one({"_id": row["_id"], "version": row["version"]},
+            {"$set": {"version": row["version"] + 1, "updated": now, "expires": now + timedelta(days=30),
+                      other + "_unread": True, "messages": row["messages"][-199:] + [message]}})
+        if result.matched_count:
+            return message
+    raise HTTPException(409, "Conversation changed. Retry your message.")

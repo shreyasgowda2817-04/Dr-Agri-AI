@@ -47,7 +47,7 @@ class Cursor:
 
 class MockCollection:
     def __init__(self): self.docs = []; self.unique = [([("_id", 1)], {})]
-    async def create_index(self, fields, *, name, unique=False, partialFilterExpression=None):
+    async def create_index(self, fields, *, name, unique=False, partialFilterExpression=None, expireAfterSeconds=None):
         if unique and (fields, partialFilterExpression or {}) not in self.unique:
             self.unique.append((fields, partialFilterExpression or {}))
         return name
@@ -63,7 +63,7 @@ class MockCollection:
         if projection: rows = [{k:v for k,v in row.items() if k == "_id" or projection.get(k)} for row in rows]
         return Cursor(rows)
     async def find_one(self, q, sort=None, *args, **kwargs):
-        cursor = self.find(q)
+        cursor = self.find(q, kwargs.get("projection"))
         for k,d in reversed(sort or []): cursor.sort(k,d)
         rows = await cursor.to_list(1); return rows[0] if rows else None
     async def find_one_and_update(self, q, update, **kwargs):
@@ -381,8 +381,10 @@ async def test_two_peer_signaling_relays_sdp_ice_media_state_and_timer(monkeypat
             json.dumps({"type": "ice_candidate", "candidate": {"candidate": "candidate:1 1 udp 1 1.2.3.4 9 typ host", "sdpMid": "0", "sdpMLineIndex": 0}}),
             json.dumps({"type": "media_state", "audioMuted": True, "videoMuted": False}),
             json.dumps({"type": "media_ready"}),
+            json.dumps({"type": "media_ready"}),
         ])
         await c.call_room_signaling(farmer_ws, room, db)
+        assert sum(m.get("type") == "peer_media_ready" for m in expert_peer.sent) == 1
         auth_msg = next(m for m in farmer_ws.sent if isinstance(m, dict) and m.get("type") == "authenticated")
         assert auth_msg["self_role"] == "farmer" and auth_msg["peer_present"] is True
         assert any(isinstance(m, dict) and m.get("type") == "auth_refreshed" for m in farmer_ws.sent)
@@ -397,3 +399,30 @@ async def test_two_peer_signaling_relays_sdp_ice_media_state_and_timer(monkeypat
     finally:
         c.call_room_connections.pop(room, None)
         c._room_ready.pop(room, None)
+
+
+@pytest.mark.asyncio
+async def test_independent_inbox_retry_and_access():
+    db, farmer = MockDB(), user()
+    specialist = await expert(db)
+    req = c.ConversationRequest(expert_id="auto", crop_issue="Ragi")
+    tid = (await c.open_conversation(req, farmer, db))["id"]
+    assert (await c.open_conversation(req, farmer, db))["id"] == tid
+    assert await c.inbox(c.Response(), specialist, db) == []
+    msg = c.DirectMessage(id=uuid4(), text="ರಾಗಿ")
+    saved = await c.send_direct(tid, msg, farmer, db)
+    assert await c.send_direct(tid, msg, farmer, db) == saved
+    assert (await c.inbox(c.Response(), specialist, db))[0]["unread"]
+    assert (await c.read_thread(tid, c.Response(), -1, specialist, db))["messages"] == [saved]
+    assert not (await c.inbox(c.Response(), specialist, db))[0]["unread"]
+    await c.send_direct(tid, c.DirectMessage(id=uuid4(), text="Reply"), specialist, db)
+    assert (await c.read_thread(tid, c.Response(), 1, farmer, db))["messages"][1]["text"] == "Reply"
+    assert (await c.read_thread(tid, c.Response(), 2, farmer, db))["messages"] is None
+    assert not db["active_calls"].docs
+    for stranger in (user(), await expert(db)):
+        with pytest.raises(HTTPException):
+            await c.read_thread(tid, c.Response(), -1, stranger, db)
+        with pytest.raises(HTTPException):
+            await c.send_direct(tid, msg, stranger, db)
+    with pytest.raises(HTTPException):
+        await c.open_conversation(c.ConversationRequest(expert_id=(await expert(db, fee=50)).id), farmer, db)

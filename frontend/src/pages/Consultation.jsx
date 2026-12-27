@@ -1,3 +1,5 @@
+import ExpertMessages, { useInbox } from '../components/consultation/ExpertMessages';
+import { MessageCircle } from 'lucide-react';
 import RetryPanel from '../components/ui/RetryPanel';
 import { useTranslation } from "react-i18next";
 import { useState, useEffect, useRef } from 'react';
@@ -68,7 +70,7 @@ const ConsultationWorkspace = ({ user, role }) => {
     return () => { mountedRef.current = false; };
   }, []);
   const canConsult = Boolean(user && REQUESTER_ROLES.has(role) && !user.is_guest && user.is_active !== false && !serverDenied);
-  const [requestedTab, setActiveTab] = useQueryTab(['experts', 'appointments', 'history'], 'experts');
+  const [requestedTab, setActiveTab] = useQueryTab(['experts', 'messages', 'appointments', 'history'], 'experts');
   const activeTab = canConsult ? requestedTab : 'experts';
   const accessReason = serverDenied ? 'session' : !user || user.is_guest ? 'guest' : user.is_active === false ? 'disabled'
     : role === 'AGRONOMY_EXPERT' ? 'expert' : ['ADMIN', 'SUPER_ADMIN', 'WAREHOUSE_MANAGER'].includes(role) ? 'admin' : 'other';
@@ -86,6 +88,7 @@ const ConsultationWorkspace = ({ user, role }) => {
   };
 
   const [activeCall, setActiveCall] = useState(false);
+  const inbox = useInbox(canConsult && !activeCall && (user.id || user._id), activeTab === 'messages');
   const [callType, setCallType] = useState('video');
   const [roomName, setRoomName] = useState('');
   const [selectedExpertName, setSelectedExpertName] = useState('');
@@ -214,6 +217,16 @@ const ConsultationWorkspace = ({ user, role }) => {
         max_fee: expertId === 'auto' ? 0 : Number(experts.find(e => e.id === expertId)?.price || 0),
         dispatch_queue: expertId === 'auto', consent_share_reports: consentShareReports };
       if (langFilter !== 'all') payload.preferred_language = langFilter;
+      if (type === 'text' && payload.max_fee === 0) {
+        const { data } = await api.post('/consultations/conversations', {
+          expert_id: expertId, preferred_language: payload.preferred_language, crop_issue: topic,
+        });
+        if (!allowedNow()) return;
+        if (!data?.id || !data.name) throw new Error('Chat unavailable');
+        inbox.open({ ...data, draft: topic });
+        setActiveTab('messages');
+        return;
+      }
       const signature = JSON.stringify(payload);
       if (callRequest.current?.signature !== signature) callRequest.current = { signature, id: requestId() };
       const res = await api.post('/consultations/call', { ...payload, request_id: callRequest.current.id });
@@ -228,6 +241,10 @@ const ConsultationWorkspace = ({ user, role }) => {
       callRequest.current = null;
       toast.info('Request sent. Waiting for a verified expert to accept.');
     } catch (err) {
+      if (type === 'text' && !Number(experts.find(e => e.id === expertId)?.price)) {
+        showActionError(err, 'Could not open messages. Try again or select a different expert.');
+        return;
+      }
       showActionError(err, 'Could not confirm the request. Retry or check your active consultation.');
       checkActiveSession();
     } finally {
@@ -417,6 +434,7 @@ const ConsultationWorkspace = ({ user, role }) => {
       <PageTabBar
         tabs={[
           { id: 'experts', label: 'Available Experts', icon: Video, count: loading || loadFailed ? undefined : experts.length },
+          { id: 'messages', label: 'Messages', icon: MessageCircle, count: inbox.count },
           { id: 'appointments', label: 'Appointments', icon: Calendar, count: consultationHistory.appointments?.length || 0 },
           { id: 'history', label: 'Consultation History', icon: Clock, count: consultationHistory.calls?.length || 0 },
         ].filter(tab => canConsult || tab.id === 'experts')}
@@ -424,6 +442,7 @@ const ConsultationWorkspace = ({ user, role }) => {
         onChange={setActiveTab}
       />
 
+      {canConsult && activeTab === 'messages' && <ExpertMessages inbox={inbox} role="farmer" />}
       {activeTab === 'experts' && (
       <>
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
@@ -549,7 +568,7 @@ const ConsultationWorkspace = ({ user, role }) => {
                       <Video size={18} /> {isVideoCalling ? 'Connecting...' : 'Video'}
                     </button>
                   </div>
-                  <button disabled={actionsDisabled} onClick={() => startCall(expert.id, 'text', expert.name)} className="disabled:opacity-50 disabled:cursor-not-allowed w-full py-2 rounded-xl border font-semibold text-emerald-800">Text consultation</button>
+                  <button disabled={Number(expert.price) > 0 ? actionsDisabled : !canConsult || isAnyCalling} onClick={() => startCall(expert.id, 'text', expert.name)} className="disabled:opacity-50 disabled:cursor-not-allowed w-full py-2 rounded-xl border font-semibold text-emerald-800">{Number(expert.price) > 0 ? 'Live text consultation' : 'Message expert'}</button>
                   <button
                     type="button"
                     disabled={!canConsult || isAnyCalling}

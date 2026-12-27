@@ -1,3 +1,5 @@
+import ExpertMessages, { useInbox } from '../components/consultation/ExpertMessages';
+import { MessageCircle } from 'lucide-react';
 import { useTranslation } from "react-i18next";
 import { useState, useEffect, useRef, useCallback } from 'react';
 import WebRTCVideoCall from '../components/consultation/WebRTCVideoCall';
@@ -40,6 +42,7 @@ const ExpertDashboard = () => {
 
   // Live Consultation State
   const [activeCall, setActiveCall] = useState(false);
+  const inbox = useInbox(!activeCall && (user?.id || user?._id), activeTab === 'messages');
   const [roomName, setRoomName] = useState('');
   const [farmerId, setFarmerId] = useState(null);
   const [activeCallId, setActiveCallId] = useState(null);
@@ -789,6 +792,7 @@ const ExpertDashboard = () => {
       {/* ─── Clean Agricultural Tab Navigation ─── */}
       <div className="flex items-center gap-2 border-b border-gray-200 overflow-x-auto no-scrollbar pb-1">
         {[
+          { id: 'messages', label: 'Messages', icon: <MessageCircle size={16} />, badge: inbox.count || null },
           { id: 'live', label: 'Live Consultation & Queue', icon: <Video size={16} />, badge: queueLength > 0 ? queueLength : null },
           { id: 'appointments', label: 'Appointments & Requests', icon: <Calendar size={16} />, badge: appointments.length > 0 ? appointments.length : null },
           { id: 'availability', label: 'Availability & Working Hours', icon: <Clock size={16} /> },
@@ -876,6 +880,7 @@ const ExpertDashboard = () => {
       </AnimatePresence>
 
       {/* ─── TAB 1: LIVE CONSULTATION & QUEUE ─── */}
+      {activeTab === 'messages' && <ExpertMessages inbox={inbox} role="expert" />}
       {activeTab === 'live' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[550px]">
           

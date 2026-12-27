@@ -242,6 +242,11 @@ describe('Phase 16.4 WebRTC Audio, Video & Signaling Reliability', () => {
     });
     expect(screen.getByTestId('jitsi-meeting-mock').getAttribute('data-connection-status')).toBe('connected');
 
+    const readyCount = () => socket.send.mock.calls.filter(([frame]) => frame.includes('"media_ready"')).length;
+    expect(readyCount()).toBe(1);
+    act(() => socket.onmessage({data: JSON.stringify({type: 'peer_media_ready', role: 'expert'})}));
+    expect(readyCount()).toBe(1);
+
     // Verify dedicated audio element stays UNMUTED even when local user mutes their own mic
     const remoteAudioEl = screen.getByTestId('remote-audio-player');
     expect(remoteAudioEl.muted).toBe(false);
@@ -252,6 +257,14 @@ describe('Phase 16.4 WebRTC Audio, Video & Signaling Reliability', () => {
     // Verify diagnostics drawer renders real RTCPeerConnection/candidate metrics
     fireEvent.click(screen.getByTitle(/Toggle WebRTC Diagnostics Panel/i));
     expect(screen.getByTestId('webrtc-diagnostics-panel')).toBeTruthy();
+
+    act(() => {
+      pc.connectionState = 'failed';
+      pc.iceConnectionState = 'failed';
+      pc.oniceconnectionstatechange();
+      pc.onconnectionstatechange();
+    });
+    expect(screen.getByTestId('jitsi-meeting-mock').getAttribute('data-call-state')).toBe('reconnecting');
 
     // Verify hangup releases tracks and closes PeerConnection cleanly
     fireEvent.click(screen.getByTitle(/Finish Consultation/i));

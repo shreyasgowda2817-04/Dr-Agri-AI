@@ -32,6 +32,7 @@ describe('Consultation Component (Farmer Portal)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    window.history.replaceState({}, '', '/consult');
 
     store = configureStore({
       reducer: {
@@ -207,7 +208,7 @@ describe('Consultation Component (Farmer Portal)', () => {
     await screen.findByText('Dr. Swaminathan');
     expect(screen.getByText('Farmer or seller account required to request a consultation')).toBeTruthy();
     expect(api.get.mock.calls.map(([url]) => url)).toEqual(['/consultations/experts']);
-    for (const name of ['Voice', 'Video', 'Text consultation', 'Schedule Appointment']) {
+    for (const name of ['Voice', 'Video', 'Message expert', 'Schedule Appointment']) {
       const button = screen.getByRole('button', {name});
       expect(button.disabled).toBe(true);
       fireEvent.click(button);
@@ -297,16 +298,17 @@ describe('Consultation Component (Farmer Portal)', () => {
 
   it.each(['SELLER', 'NURSERY_MANAGER'])('requests free expert text chat without altering the %s account role', async (role) => {
     store.dispatch(setUser({...store.getState().auth.user, role}));
-    api.post.mockResolvedValueOnce({data: {room_name: 'confirmed-room', call_id: 'confirmed-call', call_type: 'text'}});
+    api.post.mockResolvedValueOnce({data: {id: 'confirmed-thread', name: 'Specialist'}});
     render(<Provider store={store}><Consultation /></Provider>);
     await screen.findByText('Dr. Swaminathan');
     fireEvent.change(screen.getByRole('textbox', {name: 'Crop or topic'}), {target: {value: 'Ragi'}});
     fireEvent.click(screen.getByRole('button', {name: 'Find a free expert (chat)'}));
-    expect(api.post).toHaveBeenCalledWith('/consultations/call', expect.objectContaining({expert_id: 'auto', call_type: 'text', crop_issue: 'Ragi', max_fee: 0}));
+    expect(api.post).toHaveBeenCalledWith('/consultations/conversations', expect.objectContaining({expert_id: 'auto', crop_issue: 'Ragi'}));
     expect(api.post.mock.calls[0][1]).not.toHaveProperty('farmer_id');
     expect(api.post.mock.calls[0][1]).not.toHaveProperty('role');
     expect(store.getState().auth.user.role).toBe(role);
-    await screen.findByTestId('jitsi-meeting-mock');
+    expect((await screen.findByLabelText('Message')).value).toBe('Ragi');
+    expect(screen.queryByTestId('jitsi-meeting-mock')).toBeNull();
   });
 
 });
