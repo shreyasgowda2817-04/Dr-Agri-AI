@@ -21,34 +21,37 @@ const Consultation = () => {
   return <ConsultationWorkspace key={key} user={user} role={role} />;
 };
 
+// Mirrors the backend consultation requester allowlist and existing Seller/Farmer workspace access.
+const REQUESTER_ROLES = new Set(['FARMER', 'SELLER', 'NURSERY_MANAGER']);
+
 const ACCESS_COPY = {
   en: {
-    title: 'Farmer account required to request a consultation',
-    guest: 'Sign in with a registered Farmer account to request a consultation.',
+    title: 'Farmer or seller account required to request a consultation',
+    guest: 'Sign in with a registered Farmer or seller account to request a consultation.',
     expert: 'You are signed in as an expert. Receive and manage consultations in your Expert Dashboard. To request one yourself, use a separate Farmer account.',
     admin: 'You are signed in as an administrator. Manage consultations in the admin area. To request one, sign out and use a Farmer account.',
-    other: 'Your current account cannot request a consultation. Sign out and sign in with a Farmer account.',
-    session: 'Your server session does not allow farmer consultations. Sign out and sign in again with a Farmer account.',
+    other: 'Your current account cannot request a consultation. Sign in with a Farmer or seller account.',
+    session: 'Your server session does not allow consultations. Sign out and sign in again. Contact support if the problem continues.',
     disabled: 'This account is inactive. Contact support before requesting a consultation.',
     expertLink: 'Open Expert Dashboard', adminLink: 'Open Admin Dashboard', loginLink: 'Sign in',
   },
   kn: {
-    title: 'ಸಮಾಲೋಚನೆಗಾಗಿ ರೈತರ ಖಾತೆ ಅಗತ್ಯ',
-    guest: 'ಸಮಾಲೋಚನೆ ಪಡೆಯಲು ನೋಂದಾಯಿತ ರೈತರ ಖಾತೆಗೆ ಲಾಗಿನ್ ಮಾಡಿ.',
+    title: 'ಸಮಾಲೋಚನೆಗಾಗಿ ರೈತರ ಅಥವಾ ಮಾರಾಟಗಾರರ ಖಾತೆ ಅಗತ್ಯ',
+    guest: 'ಸಮಾಲೋಚನೆ ಪಡೆಯಲು ನೋಂದಾಯಿತ ರೈತರ ಅಥವಾ ಮಾರಾಟಗಾರರ ಖಾತೆಗೆ ಲಾಗಿನ್ ಮಾಡಿ.',
     expert: 'ನೀವು ತಜ್ಞರಾಗಿ ಲಾಗಿನ್ ಆಗಿದ್ದೀರಿ. ಸಮಾಲೋಚನೆಗಳನ್ನು ನಿರ್ವಹಿಸಲು ತಜ್ಞರ ಡ್ಯಾಶ್‌ಬೋರ್ಡ್ ತೆರೆಯಿರಿ. ನಿಮಗಾಗಿ ಸಮಾಲೋಚನೆ ಪಡೆಯಲು ಪ್ರತ್ಯೇಕ ರೈತರ ಖಾತೆ ಬಳಸಿ.',
     admin: 'ನೀವು ನಿರ್ವಾಹಕರಾಗಿ ಲಾಗಿನ್ ಆಗಿದ್ದೀರಿ. ಸಮಾಲೋಚನೆಗಳನ್ನು ನಿರ್ವಾಹಕರ ವಿಭಾಗದಲ್ಲಿ ನಿರ್ವಹಿಸಿ. ಸಲಹೆ ಪಡೆಯಲು ರೈತರ ಖಾತೆಗೆ ಲಾಗಿನ್ ಮಾಡಿ.',
-    other: 'ಈ ಖಾತೆಯಿಂದ ಸಮಾಲೋಚನೆ ಪಡೆಯಲು ಸಾಧ್ಯವಿಲ್ಲ. ಲಾಗ್ ಔಟ್ ಮಾಡಿ ರೈತರ ಖಾತೆಗೆ ಲಾಗಿನ್ ಮಾಡಿ.',
-    session: 'ಈ ಸೆಷನ್‌ನಲ್ಲಿ ರೈತರ ಸಮಾಲೋಚನೆಗೆ ಅನುಮತಿ ಇಲ್ಲ. ಲಾಗ್ ಔಟ್ ಮಾಡಿ ಮತ್ತೆ ರೈತರ ಖಾತೆಗೆ ಲಾಗಿನ್ ಮಾಡಿ.',
+    other: 'ಈ ಖಾತೆಯಿಂದ ಸಮಾಲೋಚನೆ ಪಡೆಯಲು ಸಾಧ್ಯವಿಲ್ಲ. ರೈತರ ಅಥವಾ ಮಾರಾಟಗಾರರ ಖಾತೆಗೆ ಲಾಗಿನ್ ಮಾಡಿ.',
+    session: 'ಈ ಸೆಷನ್‌ನಲ್ಲಿ ಸಮಾಲೋಚನೆಗೆ ಅನುಮತಿ ಇಲ್ಲ. ಲಾಗ್ ಔಟ್ ಮಾಡಿ ಮತ್ತೆ ಲಾಗಿನ್ ಮಾಡಿ. ಸಮಸ್ಯೆ ಮುಂದುವರಿದರೆ ಸಹಾಯ ವಿಭಾಗವನ್ನು ಸಂಪರ್ಕಿಸಿ.',
     disabled: 'ಈ ಖಾತೆ ಸಕ್ರಿಯವಾಗಿಲ್ಲ. ಸಮಾಲೋಚನೆಗೆ ಮೊದಲು ಸಹಾಯ ವಿಭಾಗವನ್ನು ಸಂಪರ್ಕಿಸಿ.',
     expertLink: 'ತಜ್ಞರ ಡ್ಯಾಶ್‌ಬೋರ್ಡ್', adminLink: 'ನಿರ್ವಾಹಕರ ಡ್ಯಾಶ್‌ಬೋರ್ಡ್', loginLink: 'ಲಾಗಿನ್ ಮಾಡಿ',
   },
   hi: {
-    title: 'परामर्श के लिए किसान खाता आवश्यक है',
-    guest: 'परामर्श लेने के लिए पंजीकृत किसान खाते में साइन इन करें।',
+    title: 'परामर्श के लिए किसान या विक्रेता खाता आवश्यक है',
+    guest: 'परामर्श लेने के लिए पंजीकृत किसान या विक्रेता खाते में साइन इन करें।',
     expert: 'आप विशेषज्ञ के रूप में साइन इन हैं। परामर्श प्राप्त करने और प्रबंधित करने के लिए विशेषज्ञ डैशबोर्ड खोलें। स्वयं परामर्श लेने के लिए अलग किसान खाता इस्तेमाल करें।',
     admin: 'आप व्यवस्थापक के रूप में साइन इन हैं। परामर्श का प्रबंधन व्यवस्थापक क्षेत्र में करें। सलाह लेने के लिए किसान खाते में साइन इन करें।',
-    other: 'इस खाते से परामर्श नहीं लिया जा सकता। साइन आउट करके किसान खाते में साइन इन करें।',
-    session: 'इस सत्र में किसान परामर्श की अनुमति नहीं है। साइन आउट करके किसान खाते में दोबारा साइन इन करें।',
+    other: 'इस खाते से परामर्श नहीं लिया जा सकता। किसान या विक्रेता खाते में साइन इन करें।',
+    session: 'इस सत्र में परामर्श की अनुमति नहीं है। साइन आउट करके दोबारा साइन इन करें। समस्या जारी रहने पर सहायता से संपर्क करें।',
     disabled: 'यह खाता सक्रिय नहीं है। परामर्श से पहले सहायता से संपर्क करें।',
     expertLink: 'विशेषज्ञ डैशबोर्ड', adminLink: 'व्यवस्थापक डैशबोर्ड', loginLink: 'साइन इन करें',
   },
@@ -64,7 +67,7 @@ const ConsultationWorkspace = ({ user, role }) => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
-  const canConsult = Boolean(user && role === 'FARMER' && !user.is_guest && user.is_active !== false && !serverDenied);
+  const canConsult = Boolean(user && REQUESTER_ROLES.has(role) && !user.is_guest && user.is_active !== false && !serverDenied);
   const [requestedTab, setActiveTab] = useQueryTab(['experts', 'appointments', 'history'], 'experts');
   const activeTab = canConsult ? requestedTab : 'experts';
   const accessReason = serverDenied ? 'session' : !user || user.is_guest ? 'guest' : user.is_active === false ? 'disabled'
@@ -73,7 +76,7 @@ const ConsultationWorkspace = ({ user, role }) => {
   const handleAccessDenied = (err) => {
     const detail = err?.response?.data?.detail;
     if (err?.response?.status !== 403 || typeof detail !== 'string' ||
-      (detail !== 'Farmer account required' && !detail.startsWith('Guest demo accounts cannot '))) return false;
+      (!['Farmer account required', 'Farmer or seller account required'].includes(detail) && !detail.startsWith('Guest demo accounts cannot '))) return false;
     deniedRef.current = true;
     if (mountedRef.current) setServerDenied(true);
     return true;
