@@ -1,5 +1,5 @@
 import CallCheck from '../components/consultation/CallCheck';
-import { createPortal } from 'react-dom';
+import { IncomingCall } from '../components/consultation/CallSurface';
 import CallAlerts from '../components/consultation/CallAlerts';
 import ExpertMessages, { useInbox } from '../components/consultation/ExpertMessages';
 import { MessageCircle } from 'lucide-react';
@@ -45,7 +45,7 @@ const ExpertDashboard = () => {
 
   // Live Consultation State
   const [activeCall, setActiveCall] = useState(false);
-  const inbox = useInbox(!activeCall && (user?.id || user?._id), activeTab === 'messages');
+  const inbox = useInbox(user?.id || user?._id, activeTab === 'messages');
   const [roomName, setRoomName] = useState('');
   const [farmerId, setFarmerId] = useState(null);
   const [activeCallId, setActiveCallId] = useState(null);
@@ -333,6 +333,8 @@ const ExpertDashboard = () => {
 
     // If no active incoming call, or if this updates the currently shown incoming call
     if (!incomingCallRef.current || incomingCallRef.current.id === normalizedCall.id) {
+      // Reserve the first request before React batches the rest of this poll.
+      incomingCallRef.current = normalizedCall;
       setIncomingCall(normalizedCall);
 
       setWaitingSince(new Date(createdTime));
@@ -507,6 +509,7 @@ const ExpertDashboard = () => {
     } catch (err) {
       toast.error(typeof err.response?.data?.detail === 'string' ? err.response.data.detail : 'Acceptance not confirmed. Refresh and retry.');
       fetchAppointments();
+      return false;
     }
   };
 
@@ -523,6 +526,7 @@ const ExpertDashboard = () => {
     } catch {
       toast.error("Decline not confirmed. Please retry.");
       fetchAppointments();
+      return false;
     }
   };
 
@@ -638,9 +642,6 @@ const ExpertDashboard = () => {
     <PageContainer maxWidth="max-w-[1600px]">
       {!activeCall && !incomingCall && activeTab === "live" && <CallCheck/>}
       <CallAlerts key={user?.id || user?._id} callId={!activeCall && incomingCall?.id} showCall={() => setActiveTab('live')} />
-      {incomingCall && inbox.thread && activeTab === 'messages' && createPortal(
-        <button className="fixed z-[100010] top-2 left-1/2 -translate-x-1/2 bg-emerald-700 text-white p-3 rounded-xl"
-          onClick={() => setActiveTab('live')}>Incoming call · View</button>, document.body)}
       {/* ─── Compact Expert SaaS Header Bar ─── */}
       <div className="bg-white dark:bg-[#0F2920] rounded-2xl p-4 sm:p-5 border border-gray-200/90 dark:border-[#1E3B2F] shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
@@ -813,74 +814,11 @@ const ExpertDashboard = () => {
         ))}
       </div>
 
-      {/* ─── Global Call Alert Banner (Visible on ALL tabs when incoming call is ringing) ─── */}
-      <AnimatePresence>
-        {incomingCall && !activeCall && activeTab !== 'live' && (
-          <motion.div
-            initial={{ opacity: 0, y: -12, scale: 0.99 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -12, scale: 0.99 }}
-            className="bg-gradient-to-r from-emerald-900 via-teal-900 to-emerald-950 border-2 border-emerald-400 rounded-3xl p-4 sm:p-5 text-white shadow-2xl relative overflow-hidden"
-          >
-            <div className="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-red-500 via-emerald-400 to-teal-300 animate-pulse" />
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5 w-full sm:w-auto">
-                <div className={`w-12 h-12 ${incomingCall.callType === 'audio' ? 'bg-blue-600' : 'bg-emerald-500'} rounded-2xl flex items-center justify-center shadow-lg shrink-0 relative`}>
-                  {incomingCall.callType === 'audio' ? <PhoneCall className="w-6 h-6 text-white" /> : <Video className="w-6 h-6 text-white" />}
-                  <span className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-red-500 rounded-full animate-ping" />
-                  <span className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-red-500 rounded-full border-2 border-emerald-950" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="bg-red-500 text-white text-xs font-bold uppercase px-2 py-0.5 rounded-full animate-pulse tracking-wide">
-                      Incoming Call
-                    </span>
-                    <span className="text-xs text-emerald-300 font-semibold">
-                      Wait: {waitTimeStr}
-                    </span>
-                    {incomingCallsQueue.length > 1 && (
-                      <span className="bg-emerald-500/30 text-emerald-200 border border-emerald-400/30 text-xs font-semibold px-2 py-0.5 rounded-full">
-                        +{incomingCallsQueue.length - 1} in queue
-                      </span>
-                    )}
-                  </div>
-                  <h3 className="text-base sm:text-lg font-bold text-white mt-0.5">
-                    {incomingCall.farmerName || 'Farmer'} is calling ({incomingCall.callType === 'audio' ? 'Voice' : incomingCall.callType === 'text' ? 'Text' : 'Video'})
-                  </h3>
-                  <p className="text-xs text-emerald-200/90 font-medium">
-                    Issue: <span className="text-white font-semibold">{incomingCall.crop_issue || 'Crop Health Consultation'}</span>
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
-                <button
-                  onClick={() => declineCall(incomingCall.id)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-gray-200 hover:text-white transition flex items-center gap-1.5"
-                >
-                  <PhoneOff size={14} /> Decline
-                </button>
-                <button
-                  onClick={() => acceptCall(incomingCall.id)}
-                  className="px-5 py-2 rounded-xl text-sm font-bold bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-gray-950 transition shadow-xl flex items-center justify-center gap-2 tracking-wide font-sans cursor-pointer"
-                >
-                  <Video size={15} /> Accept & Start Call
-                </button>
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* ─── TAB 1: LIVE CONSULTATION & QUEUE ─── */}
-      {activeTab === 'messages' && <ExpertMessages inbox={inbox} role="expert" />}
-      {activeTab === 'live' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[550px]">
-          
-          {/* Main Left: Video Room / Interactive Waiting Screen */}
-          <div className="lg:col-span-8 bg-gray-900 rounded-3xl overflow-hidden shadow-2xl relative flex flex-col min-h-[420px] sm:min-h-[520px]">
-            {activeCall ? (
-              <div className="flex-1 flex flex-col h-full w-full">
+      {incomingCall && !activeCall && <IncomingCall key={incomingCall.id} call={incomingCall} queue={incomingCallsQueue}
+        wait={waitTimeStr} accept={acceptCall} decline={declineCall} select={call=>{
+          setIncomingCall(call); setWaitingSince(new Date(call.createdAt));
+        }}/>}
+      {activeCall && (
                 <WebRTCVideoCall
                   roomName={roomName}
                   callId={activeCallId}
@@ -896,127 +834,18 @@ const ExpertDashboard = () => {
                   isExpert={true}
                   initialConnectedAt={callConnectedAt}
                 />
-              </div>
-            ) : (
-              <div className="absolute inset-0 flex items-center justify-center bg-[url('https://images.unsplash.com/photo-1625246333195-78d9c38ad449?ixlib=rb-4.0.3&auto=format&fit=crop&w=1740&q=80')] bg-cover bg-center">
-                <div className="absolute inset-0 bg-gray-950/85 backdrop-blur-md"></div>
+      )}
+      {/* ─── TAB 1: LIVE CONSULTATION & QUEUE ─── */}
+      {activeTab === 'messages' && <ExpertMessages inbox={inbox} role="expert" />}
+      {activeTab === 'live' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[550px]">
 
-                <AnimatePresence>
-                  {incomingCall ? (
-                    <motion.div 
-                      initial={{ scale: 0.9, opacity: 0, y: 20 }}
-                      animate={{ scale: 1, opacity: 1, y: 0 }}
-                      exit={{ scale: 0.9, opacity: 0, y: -20 }}
-                      className="bg-white/10 backdrop-blur-xl border border-white/20 p-6 sm:p-8 rounded-3xl shadow-2xl z-20 w-full max-w-lg flex flex-col relative overflow-hidden mx-4 text-white"
-                    >
-                      <div className="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-emerald-400 via-teal-300 to-emerald-500 animate-pulse"></div>
-
-                      <div className="flex items-start justify-between mb-6">
-                        <div className="flex items-center gap-3.5">
-                          <div className={`w-12 h-12 ${incomingCall.callType === 'audio' ? 'bg-blue-500' : 'bg-emerald-500'} rounded-2xl flex items-center justify-center shadow-lg shrink-0`}>
-                            {incomingCall.callType === 'audio' ? <PhoneCall className="w-6 h-6 text-white" /> : <Video className="w-6 h-6 text-white" />}
-                          </div>
-                          <div>
-                            <h3 className="text-lg sm:text-xl font-bold text-white tracking-tight">{t("farmer_consultation_")}</h3>
-                            <p className="text-sm text-emerald-300 font-medium">
-                              {incomingCall.callType === 'audio' ? 'Voice Request' : 'Video Request'} • Wait: {waitTimeStr}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {incomingCallsQueue.length > 1 && (
-                            <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-semibold px-2 py-0.5 rounded-full">
-                              +{incomingCallsQueue.length - 1} in queue
-                            </span>
-                          )}
-                          <span className="bg-red-500/20 text-red-300 border border-red-500/30 text-xs font-semibold px-2 py-0.5 rounded-full animate-pulse">
-                            Ringing
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="bg-black/40 rounded-2xl p-4 mb-4 border border-white/5 space-y-3">
-                        <div className="flex justify-between items-center">
-                          <span className="text-xs text-gray-400 font-bold uppercase tracking-wider">{t("farmer")}</span>
-                          <span className="text-sm text-white font-bold">{incomingCall.farmerName || 'Farmer'}</span>
-                        </div>
-                        <div className="flex justify-between items-center border-t border-white/5 pt-2.5">
-                          <span className="text-xs text-gray-400 font-bold uppercase tracking-wider">{t("detected_issue")}</span>
-                          <span className="text-sm text-amber-400 font-bold">
-                            {triageData?.most_common_disease ? triageData.most_common_disease.replace(/___/g, ' ') : (loadingTriage ? 'Loading AI triage analysis...' : 'General Agronomy Consultation')}
-                          </span>
-                        </div>
-                        <div className="flex justify-between items-center border-t border-white/5 pt-2.5">
-                          <span className="text-xs text-gray-400 font-bold uppercase tracking-wider">{t("ai_confidence")}</span>
-                          <span className="text-sm text-emerald-400 font-bold">
-                            {triageData?.average_confidence ? `${(triageData.average_confidence * 100).toFixed(0)}% Match` : (loadingTriage ? 'Analyzing...' : 'Not assessed')}
-                          </span>
-                        </div>
-                      </div>
-
-                      {incomingCallsQueue.length > 1 && (
-                        <div className="mb-4">
-                          <p className="text-xs text-gray-300 font-semibold mb-2">Other queued requests:</p>
-                          <div className="flex gap-2 overflow-x-auto pb-1">
-                            {incomingCallsQueue.map(c => (
-                              <button
-                                key={c.id}
-                                onClick={() => {
-                                  setIncomingCall(c);
-
-                                  setWaitingSince(new Date(c.createdAt));
-                                }}
-                                className={`text-xs px-2.5 py-1 rounded-xl border transition shrink-0 ${
-                                  incomingCall.id === c.id 
-                                    ? 'bg-emerald-500/30 border-emerald-400 text-white font-bold' 
-                                    : 'bg-white/5 border-white/10 text-gray-300 hover:bg-white/10'
-                                }`}
-                              >
-                                {c.farmerName} • {c.callType === 'audio' ? 'Voice' : 'Video'}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="grid grid-cols-2 gap-3">
-                        <button
-                          onClick={() => declineCall()}
-                          className="py-3 bg-red-600/30 hover:bg-red-600/50 text-red-200 border border-red-500/30 font-bold rounded-xl text-sm transition"
-                        >
-                          Decline
-                        </button>
-                        <button
-                          onClick={() => acceptCall()}
-                          className="py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-sm transition shadow-lg shadow-emerald-900/50 flex items-center justify-center gap-2"
-                        >
-                          <Video size={16} />
-                          {t("accept_consultation")}
-                        </button>
-                      </div>
-                    </motion.div>
-                  ) : (
-                    <div className="text-center p-8 max-w-md z-10 text-white">
-                      <div className="w-20 h-20 bg-white/10 rounded-3xl flex items-center justify-center mx-auto mb-4 border border-white/15 backdrop-blur-md">
-                        <Clock className="w-10 h-10 text-emerald-400 animate-pulse" />
-                      </div>
-                      <h3 className="text-2xl font-bold tracking-tight mb-2">Standing By For Farmers</h3>
-                      <p className="text-sm text-gray-300 leading-relaxed mb-6">
-                        Your consultation channel is active and synced with Dr Agri AI triage. Incoming farmer requests will trigger real-time notifications here.
-                      </p>
-                      <div className="inline-flex items-center gap-2 bg-emerald-500/20 border border-emerald-500/30 text-emerald-200 px-4 py-2 rounded-full text-xs font-semibold">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-                        Auto-refresh active every 3s
-                      </div>
-                    </div>
-                  )}
-                </AnimatePresence>
-              </div>
-            )}
-          </div>
-
+          {!activeCall && <div className="lg:col-span-8 rounded-3xl bg-emerald-950 text-white p-8 grid place-content-center text-center">
+            <h3 className="font-bold text-2xl">{incomingCall?'Incoming consultation':'Standing By For Farmers'}</h3>
+            <p className="mt-3 text-emerald-100">Keep this dashboard open to receive consultation requests.</p>
+          </div>}
           {/* Right Side: AI Crop Triage & e-Prescription Action Panel */}
-          <div className="lg:col-span-4 bg-white rounded-3xl shadow-sm border border-emerald-100 p-5 sm:p-6 flex flex-col justify-between overflow-hidden">
+          <div className="lg:col-span-4 lg:only:col-span-12 bg-white rounded-3xl shadow-sm border border-emerald-100 p-5 sm:p-6 flex flex-col justify-between overflow-hidden">
             <div>
               <div className="flex items-center justify-between pb-4 border-b border-gray-100 mb-4">
                 <div className="flex items-center gap-3">
@@ -1210,49 +1039,6 @@ const ExpertDashboard = () => {
               </button>
             </div>
           </div>
-
-          {/* Active Ringing Alert in Appointments tab */}
-          {incomingCall && !activeCall && (
-            <div className="bg-gradient-to-r from-emerald-950 via-teal-900 to-emerald-900 border-2 border-emerald-400/80 rounded-2xl p-4 sm:p-5 text-white shadow-xl flex flex-col md:flex-row items-center justify-between gap-4 animate-in fade-in slide-in-from-top-2 duration-300">
-              <div className="flex items-center gap-3.5">
-                <div className={`w-12 h-12 ${incomingCall.callType === 'audio' ? 'bg-blue-600' : 'bg-emerald-500'} rounded-2xl flex items-center justify-center shadow-lg shrink-0 relative`}>
-                  {incomingCall.callType === 'audio' ? <PhoneCall className="w-6 h-6 text-white" /> : <Video className="w-6 h-6 text-white" />}
-                  <span className="absolute -top-1 -right-1 w-3 h-3 bg-red-500 rounded-full animate-ping" />
-                  <span className="absolute -top-1 -right-1 w-3 h-3 bg-red-500 rounded-full" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="bg-red-500 text-white text-xs font-bold uppercase px-2 py-0.5 rounded-full animate-pulse">
-                      Live Ringing Call
-                    </span>
-                    <span className="text-xs text-emerald-300 font-semibold">
-                      Wait: {waitTimeStr}
-                    </span>
-                  </div>
-                  <h4 className="text-base font-bold text-white mt-0.5">
-                    {incomingCall.farmerName || 'Farmer'} is waiting on the line ({incomingCall.callType === 'audio' ? 'Voice' : incomingCall.callType === 'text' ? 'Text' : 'Video'})
-                  </h4>
-                  <p className="text-xs text-emerald-200/90 font-medium">
-                    Issue: {incomingCall.crop_issue || 'Crop Inspection & Advisory'}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2.5 w-full md:w-auto justify-end">
-                <button
-                  onClick={() => declineCall(incomingCall.id)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-gray-200 hover:text-white transition"
-                >
-                  Decline
-                </button>
-                <button
-                  onClick={() => acceptCall(incomingCall.id)}
-                  className="px-5 py-2 rounded-xl text-sm font-bold bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-gray-950 transition shadow-lg flex items-center gap-2"
-                >
-                  <Video size={14} /> Accept Consultation Now
-                </button>
-              </div>
-            </div>
-          )}
 
           {/* Filter Pills */}
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">

@@ -1,3 +1,5 @@
+import { CallSurface, Identity, SelfView } from './CallSurface';
+import { ChevronDown, Leaf, ArrowUpRight } from 'lucide-react';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -1367,16 +1369,21 @@ export const WebRTCVideoCall = ({
     setNewMessage('');
   };
 
-  // Fullscreen Toggle
-  const toggleFullscreen = () => {
-    if (!containerRef.current) return;
-    if (!document.fullscreenElement) {
-      containerRef.current.requestFullscreen?.().catch(() => {});
-      setIsFullscreen(true);
-    } else {
-      document.exitFullscreen?.().catch(() => {});
-      setIsFullscreen(false);
-    }
+  const [compact,setCompact] = useState(false);
+  useEffect(() => {
+    const sync = () => setIsFullscreen(document.fullscreenElement === containerRef.current);
+    document.addEventListener('fullscreenchange',sync);
+    return () => document.removeEventListener('fullscreenchange',sync);
+  }, []);
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await containerRef.current?.requestFullscreen?.();
+    } catch { setIsFullscreen(false); }
+  };
+  const minimize = async () => {
+    if (document.fullscreenElement) await toggleFullscreen();
+    if (!document.fullscreenElement) setCompact(true);
   };
 
   // End Call Handler (releases hardware tracks and closes peer connection immediately)
@@ -1401,17 +1408,16 @@ export const WebRTCVideoCall = ({
     !remoteMediaState.videoMuted &&
     !remoteMediaState.videoUnavailable;
 
-  const isRetryVisible =
-    !isSignalingOpen || callState === 'reconnecting' || callState === 'failed' || callState === 'disconnected';
-
+  const live = callState === 'connected';
+  const retry = ['failed','disconnected','reconnecting'].includes(callState);
+  const status = live ? (remoteMediaState.audioMuted ? txt('peerMicMuted') : txt('connected'))
+    : callState==='ended' ? 'Ending call… If this stays open, tap End again.'
+    : callState==='calling' && isExpert ? 'Waiting for farmer…'
+    : callState==='ringing' ? 'Waiting for the other participant…' : txt(callState);
   return (
-    <div
-      ref={containerRef}
+    <CallSurface root={containerRef} compact={compact}
       data-testid={isExpert ? 'expert-jitsi-meeting' : 'jitsi-meeting-mock'}
-      data-connection-status={connectionStatus}
-      data-call-state={callState}
-      className="relative w-full h-[85vh] min-h-[460px] sm:min-h-[560px] bg-gray-950 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col select-none border border-gray-800"
-    >
+      data-connection-status={connectionStatus} data-call-state={callState}>
       {/* Dedicated unmuted remote audio playback element for reliable audio across video & audio-only calls */}
       <audio
         ref={remoteAudioRef}
@@ -1421,21 +1427,13 @@ export const WebRTCVideoCall = ({
         className="sr-only"
       />
 
-      {isRetryVisible && (
-        <button
-          type="button"
-          onClick={() => setConnectionAttempt((n) => n + 1)}
-          className="absolute top-16 right-3 z-40 bg-gray-800 hover:bg-gray-700 text-white border border-gray-600 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer"
-        >
-          Retry connection
+      {compact && <div className="ag-mini">
+        <button onClick={()=>setCompact(false)} aria-label="Restore consultation">
+          <ArrowUpRight/><span>{remoteDisplayName}<small>{live?formatDuration(callDuration):'Restore call'}</small></span>
         </button>
-      )}
-      {callType === 'text' && (
-        <div className="absolute top-16 left-3 z-30 text-xs text-white bg-gray-800 rounded-lg px-3 py-2">
-          Text consultation • no camera or microphone
-        </div>
-      )}
-
+        {callType!=='text' && <button aria-label={isAudioMuted?'Unmute':'Mute'} onClick={toggleAudio}>{isAudioMuted?<MicOff/>:<Mic/>}</button>}
+        <button className="ag-end" aria-label="End minimized call" onClick={handleHangup}><PhoneOff size={20}/></button>
+      </div>}
       {/* Compatibility test markers */}
       <span data-testid={isExpert ? 'expert-room-name' : 'jitsi-room-name'} className="hidden">
         {roomName}
@@ -1452,105 +1450,17 @@ export const WebRTCVideoCall = ({
         End Call
       </button>
 
-      {/* ─── Top Header Bar ─── */}
-      <div className="bg-gradient-to-b from-gray-950/90 to-gray-950/40 backdrop-blur-md px-4 py-3 flex items-center justify-between border-b border-white/10 z-20 text-white">
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className={`flex items-center gap-2 px-2.5 py-1 rounded-full border ${
-              callState === 'connected'
-                ? 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
-                : callState === 'failed' || callState === 'ended'
-                ? 'bg-red-500/20 border-red-500/30 text-red-300'
-                : 'bg-amber-500/20 border-amber-500/30 text-amber-200'
-            }`}
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                callState === 'connected'
-                  ? 'bg-emerald-400 animate-pulse'
-                  : callState === 'failed' || callState === 'ended'
-                  ? 'bg-red-400'
-                  : 'bg-amber-400 animate-pulse'
-              }`}
-            />
-            <span className="text-xs font-bold uppercase tracking-wider flex items-center gap-1 whitespace-nowrap">
-              <ShieldCheck size={12} />
-              Dr Agri AI Direct Call
-            </span>
-          </div>
-
-          <div className="hidden sm:flex items-center gap-2 text-xs text-gray-300 truncate">
-            <span className="font-semibold text-white truncate">{remoteDisplayName}</span>
-            <span>•</span>
-            <span className="text-gray-400 font-mono text-xs">
-              Room: {String(roomName || '').slice(0, 12)}...
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          {/* Accurate Call Duration (starts strictly at 00:00 once connected) */}
-          <div
-            data-testid="webrtc-call-timer"
-            className={`bg-white/10 border border-white/15 px-3 py-1 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 shadow-sm ${
-              callState === 'connected' ? 'text-emerald-400' : 'text-gray-400'
-            }`}
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                callState === 'connected' ? 'bg-emerald-400 animate-ping' : 'bg-gray-500'
-              }`}
-            />
-            {formatDuration(callDuration)}
-          </div>
-
-          {/* Diagnostics Toggle */}
-          <button
-            type="button"
-            onClick={() => setShowDiagnostics((prev) => !prev)}
-            title="Toggle WebRTC Diagnostics Panel"
-            className={`px-2.5 py-1 rounded-lg border text-xs font-mono flex items-center gap-1.5 transition cursor-pointer ${
-              showDiagnostics
-                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                : 'bg-white/10 hover:bg-white/20 text-gray-300 border-white/10'
-            }`}
-          >
-            <Activity
-              size={13}
-              className={
-                callState === 'connected'
-                  ? 'text-emerald-400'
-                  : isSignalingOpen
-                  ? 'text-amber-300'
-                  : 'text-red-400'
-              }
-            />
-            <span className="hidden sm:inline">Diagnostics</span>
-          </button>
-
-          {/* Fullscreen Button */}
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-            className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-gray-300 hover:text-white transition cursor-pointer"
-          >
-            {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-          </button>
-
-          {/* Finish Consultation Button */}
-          <button
-            type="button"
-            onClick={handleHangup}
-            className="bg-red-600 hover:bg-red-700 active:scale-95 text-white text-xs font-bold px-3.5 py-1.5 rounded-xl transition shadow-md flex items-center gap-1.5 cursor-pointer"
-          >
-            <PhoneOff size={14} />
-            <span className="hidden sm:inline">Finish Call</span>
-            <span className="sm:hidden">End</span>
-          </button>
-        </div>
-      </div>
-
+      <header className="ag-head">
+        <button onClick={minimize} aria-label="Minimize consultation"><ChevronDown/></button>
+        <Leaf size={18}/><strong>{remoteShowVideo?remoteDisplayName:'Dr Agri AI'}</strong>
+        <span className="sr-only">Dr Agri AI Direct Call</span>
+        <time data-testid="webrtc-call-timer">{formatDuration(callDuration)}</time>
+        <button title="Toggle WebRTC Diagnostics Panel" aria-label="Connection details" aria-expanded={showDiagnostics}
+          onClick={()=>setShowDiagnostics(v=>!v)}><Activity size={18} color={live?'#8ef1c1':'#fbd391'}/></button>
+        {document.fullscreenEnabled && <button onClick={toggleFullscreen} title={isFullscreen?'Exit Fullscreen':'Enter Fullscreen'}>
+          {isFullscreen?<Minimize2 size={17}/>:<Maximize2 size={17}/>}
+        </button>}
+      </header>
       {/* ─── WebRTC Diagnostics Overlay Panel ─── */}
       {showDiagnostics && (
         <div
@@ -1738,7 +1648,7 @@ export const WebRTCVideoCall = ({
         </div>
       )}
       {/* ─── Video & Participant Arena ─── */}
-      <div className="relative flex-1 w-full h-full bg-black overflow-hidden flex items-center justify-center">
+      <div className="ag-stage" data-video={remoteShowVideo}>
         {/* Remote Video Stream (muted visually because dedicated <audio> handles sound) */}
         <video
           ref={remoteVideoRef}
@@ -1751,96 +1661,10 @@ export const WebRTCVideoCall = ({
           }`}
         />
 
-        {/* Remote Avatar / Audio-Only / Connecting Screen */}
-        {!remoteShowVideo && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-white bg-gradient-to-b from-gray-900 via-gray-950 to-black">
-            <div className="relative mb-6">
-              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-emerald-600/20 border-2 border-emerald-500/40 flex items-center justify-center shadow-[0_0_50px_rgba(16,185,129,0.2)]">
-                <span className="text-3xl sm:text-4xl font-black text-emerald-400">
-                  {remoteDisplayName.slice(0, 2).toUpperCase()}
-                </span>
-              </div>
-              <span
-                className={`absolute bottom-1 right-1 w-5 h-5 rounded-full border-2 border-gray-950 ${
-                  callState === 'connected'
-                    ? 'bg-emerald-500'
-                    : callState === 'failed' || callState === 'ended' || callState === 'disconnected'
-                    ? 'bg-red-500'
-                    : 'bg-amber-400 animate-pulse'
-                }`}
-              />
-            </div>
-
-            <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white mb-2">
-              {callState === 'connected'
-                ? remoteDisplayName
-                : callState === 'connecting'
-                ? txt('connecting')
-                : callState === 'reconnecting'
-                ? txt('reconnecting')
-                : callState === 'disconnected'
-                ? txt('disconnected')
-                : callState === 'failed'
-                ? txt('failed')
-                : callState === 'ended'
-                ? txt('ended')
-                : callState === 'text'
-                ? txt('text')
-                : callState === 'ringing'
-                ? txt('ringing')
-                : txt('calling')}
-            </h3>
-
-            <p className="text-xs sm:text-sm text-gray-400 max-w-md leading-relaxed mb-6">
-              {callState === 'connected'
-                ? remoteMediaState.audioMuted
-                  ? txt('peerMicMuted')
-                  : hasRemoteAudio
-                  ? txt('peerCameraOff')
-                  : statusMessage
-                : statusMessage ||
-                  (isExpert
-                    ? 'Waiting for the farmer to join the accepted consultation.'
-                    : 'Waiting for the verified expert. Media timer starts once connected.')}
-            </p>
-
-            <div
-              className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold border ${
-                callState === 'connected'
-                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
-                  : callState === 'failed' || callState === 'ended'
-                  ? 'bg-red-500/10 border-red-500/25 text-red-300'
-                  : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
-              }`}
-            >
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  callState === 'connected'
-                    ? 'bg-emerald-400 animate-pulse'
-                    : callState === 'failed' || callState === 'ended'
-                    ? 'bg-red-400'
-                    : 'bg-amber-400 animate-pulse'
-                }`}
-              />
-              {callState === 'connected'
-                ? hasRemoteAudio
-                  ? txt(diagnostics.usingTurnRelay ? 'turnActive' : 'connected')
-                  : txt('connecting')
-                : callState === 'failed'
-                ? txt('failed')
-                : callState === 'reconnecting'
-                ? txt('reconnecting')
-                : callState === 'disconnected'
-                ? txt('disconnected')
-                : callState === 'text'
-                ? txt('text')
-                : txt(callState)}
-            </div>
-          </div>
-        )}
-
-        {/* Local Video Picture-in-Picture (PiP) */}
-        <div className="absolute bottom-20 right-4 sm:bottom-24 sm:right-6 w-32 h-44 sm:w-44 sm:h-60 bg-gray-900 rounded-2xl overflow-hidden shadow-2xl border-2 border-white/20 z-20 flex flex-col">
+        {!remoteShowVideo && <Identity name={remoteDisplayName} status={status} live={live}>
+          {retry && <button className="ag-retry" onClick={()=>setConnectionAttempt(n=>n+1)}>Retry connection</button>}
+        </Identity>}
+        <SelfView hidden={isVideoMuted || callType==='text'} draggable={remoteShowVideo}>
           <video
             ref={localVideoRef}
             data-testid="local-video-player"
@@ -1860,27 +1684,11 @@ export const WebRTCVideoCall = ({
               facingMode === 'user' ? 'transform -scale-x-100' : ''
             } ${isVideoMuted ? 'hidden' : 'block'}`}
           />
-          {isVideoMuted && (
-            <div className="w-full h-full flex flex-col items-center justify-center bg-gray-800 text-gray-400 p-2 text-center">
-              <VideoOff size={24} className="mb-1 text-gray-500" />
-              <span className="text-xs font-semibold text-gray-300">Camera Off</span>
-            </div>
-          )}
-          <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between pointer-events-none">
-            <span className="bg-black/60 backdrop-blur-md text-white text-xs font-bold px-2 py-0.5 rounded-md truncate max-w-[80px]">
-              You
-            </span>
-            {isAudioMuted && (
-              <span className="bg-red-500/80 text-white p-1 rounded-md">
-                <MicOff size={10} />
-              </span>
-            )}
-          </div>
-        </div>
+        </SelfView>
 
         {/* In-Call Chat Slide-Out Drawer */}
         {isChatOpen && (
-          <div className="absolute top-0 right-0 bottom-16 sm:bottom-20 w-80 max-w-[90vw] bg-gray-900/95 backdrop-blur-xl border-l border-white/10 z-30 flex flex-col shadow-2xl">
+          <div className="absolute top-0 right-0 bottom-0 w-80 max-w-[90vw] bg-gray-900/95 backdrop-blur-xl border-l border-white/10 z-30 flex flex-col shadow-2xl">
             <div className="p-3.5 border-b border-white/10 flex items-center justify-between text-white">
               <div className="flex items-center gap-2">
                 <MessageSquare size={16} className="text-emerald-400" />
@@ -1951,98 +1759,26 @@ export const WebRTCVideoCall = ({
         )}
       </div>
 
-      {/* ─── Bottom Floating Action Dock ─── */}
-      <div className="bg-gradient-to-t from-gray-950 via-gray-950/95 to-transparent px-4 py-3 sm:py-4 flex items-center justify-center gap-2 sm:gap-4 z-20">
-        {/* Toggle Microphone */}
-        <button
-          type="button"
-          onClick={toggleAudio}
-          title={isAudioMuted ? 'Unmute Microphone' : 'Mute Microphone'}
-          className={`p-3 sm:p-3.5 rounded-2xl transition shadow-lg flex items-center justify-center active:scale-95 cursor-pointer ${
-            isAudioMuted
-              ? 'bg-red-500/20 text-red-400 border border-red-500/40 hover:bg-red-500/30'
-              : 'bg-white/10 text-white border border-white/15 hover:bg-white/20'
-          }`}
-        >
-          {isAudioMuted ? <MicOff size={20} /> : <Mic size={20} />}
+      <div className="ag-controls">
+        {callType!=='text' && <>
+          <button title={isAudioMuted?'Unmute Microphone':'Mute Microphone'} data-off={isAudioMuted} onClick={toggleAudio}>
+            {isAudioMuted?<MicOff/>:<Mic/>}<small>{isAudioMuted?'Unmute':'Mute'}</small>
+          </button>
+          <button title={isVideoMuted?'Turn Camera On':'Turn Camera Off'} data-off={isVideoMuted} onClick={toggleVideo} disabled={changingCamera || isScreenSharing}>
+            {isVideoMuted?<VideoOff/>:<Video/>}<small>Camera</small>
+          </button>
+          <button title="Switch Camera (Front/Back)" onClick={flipCamera} disabled={isVideoMuted || changingCamera || isScreenSharing}>
+            <RefreshCw/><small>Flip</small>
+          </button>
+          {navigator.mediaDevices?.getDisplayMedia && <button title={isScreenSharing?'Stop Screen Sharing':'Share Screen'}
+            onClick={toggleScreenShare} disabled={changingCamera}><Monitor/><small>{isScreenSharing?'Stop':'Share'}</small></button>}
+        </>}
+        <button title="In-call chat" aria-expanded={isChatOpen} onClick={()=>{setIsChatOpen(!isChatOpen);setUnreadCount(0);}}>
+          <MessageSquare/><small>Chat</small>{!isChatOpen && unreadCount>0 && <b>{unreadCount}</b>}
         </button>
-
-        {/* Toggle Video */}
-        <button
-          type="button"
-          disabled={changingCamera || isScreenSharing}
-          onClick={toggleVideo}
-          title={isVideoMuted ? 'Turn Camera On' : 'Turn Camera Off'}
-          className={`p-3 sm:p-3.5 rounded-2xl transition shadow-lg flex items-center justify-center active:scale-95 cursor-pointer ${
-            isVideoMuted
-              ? 'bg-red-500/20 text-red-400 border border-red-500/40 hover:bg-red-500/30'
-              : 'bg-white/10 text-white border border-white/15 hover:bg-white/20'
-          }`}
-        >
-          {isVideoMuted ? <VideoOff size={20} /> : <Video size={20} />}
-        </button>
-
-        {/* Flip Camera (Mobile) */}
-        <button
-          type="button"
-          disabled={isVideoMuted || changingCamera || isScreenSharing}
-          onClick={flipCamera}
-          title="Switch Camera (Front/Back)"
-          className="p-3 sm:p-3.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white border border-white/15 transition shadow-lg flex items-center justify-center active:scale-95 cursor-pointer"
-        >
-          <RefreshCw size={20} />
-        </button>
-
-        {/* Screen Share */}
-        <button
-          type="button"
-          disabled={changingCamera}
-          onClick={toggleScreenShare}
-          title={isScreenSharing ? 'Stop Screen Sharing' : 'Share Screen'}
-          className={`hidden sm:flex p-3 sm:p-3.5 rounded-2xl transition shadow-lg items-center justify-center active:scale-95 cursor-pointer ${
-            isScreenSharing
-              ? 'bg-emerald-500 text-white shadow-emerald-500/30'
-              : 'bg-white/10 text-white border border-white/15 hover:bg-white/20'
-          }`}
-        >
-          <Monitor size={20} />
-        </button>
-
-        {/* In-Call Chat Drawer Toggle */}
-        <button
-          type="button"
-          onClick={() => {
-            setIsChatOpen(!isChatOpen);
-            setUnreadCount(0);
-          }}
-          title="In-call chat"
-          className={`relative p-3 sm:p-3.5 rounded-2xl transition shadow-lg flex items-center justify-center active:scale-95 cursor-pointer ${
-            isChatOpen
-              ? 'bg-emerald-500 text-white'
-              : 'bg-white/10 text-white border border-white/15 hover:bg-white/20'
-          }`}
-        >
-          <MessageSquare size={20} />
-          {unreadCount > 0 && (
-            <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 text-white text-xs font-bold flex items-center justify-center animate-bounce">
-              {unreadCount}
-            </span>
-          )}
-        </button>
-
-        {/* End Consultation Button */}
-        <button
-          type="button"
-          onClick={handleHangup}
-          title="Finish Consultation"
-          className="p-3 sm:p-3.5 px-4 sm:px-6 rounded-2xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-bold transition shadow-xl shadow-red-900/30 flex items-center gap-2 active:scale-95 cursor-pointer"
-        >
-          <PhoneOff size={20} />
-          <span className="text-sm hidden sm:inline">End Consultation</span>
-        </button>
+        <button className="ag-end" title="Finish Consultation" onClick={handleHangup}><PhoneOff/><small>End</small></button>
       </div>
-    </div>
+    </CallSurface>
   );
-};
-
+}
 export default WebRTCVideoCall;

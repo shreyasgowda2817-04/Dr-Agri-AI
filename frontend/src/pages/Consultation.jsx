@@ -89,7 +89,7 @@ const ConsultationWorkspace = ({ user, role }) => {
   };
 
   const [activeCall, setActiveCall] = useState(false);
-  const inbox = useInbox(canConsult && !activeCall && (user.id || user._id), activeTab === 'messages');
+  const inbox = useInbox(canConsult && (user.id || user._id), activeTab === 'messages');
   const [callType, setCallType] = useState('video');
   const [roomName, setRoomName] = useState('');
   const [selectedExpertName, setSelectedExpertName] = useState('');
@@ -207,7 +207,7 @@ const ConsultationWorkspace = ({ user, role }) => {
   const [callingState, setCallingState] = useState({ expertId: null, type: null });
 
   const startCall = async (expertId, type = 'video', expertName = '', fromChat = false) => {
-    if (!allowedNow()) return;
+    if (activeCall || !allowedNow()) return;
 
     if (busyRef.current) return;
     busyRef.current = true;
@@ -353,9 +353,9 @@ const ConsultationWorkspace = ({ user, role }) => {
     } catch (err) { showActionError(err, 'End not confirmed. Retry when connected.'); }
   };
 
-  if (canConsult && activeCall) {
-    return (
-      <div className="max-w-6xl mx-auto py-4 sm:py-6 px-3 sm:px-6 w-full">
+  return (
+    <PageContainer maxWidth="max-w-6xl">
+      {canConsult && activeCall && (
         <WebRTCVideoCall
           roomName={roomName}
           callId={reviewCallId}
@@ -370,14 +370,9 @@ const ConsultationWorkspace = ({ user, role }) => {
           isExpert={false}
           initialConnectedAt={callConnectedAt}
         />
-      </div>
-    );
-  }
-
-  return (
-    <PageContainer maxWidth="max-w-6xl">
+      )}
       {/* ─── Active Call Reconnection & Grace Period Banner ─── */}
-      {canConsult && resumableCall && (
+      {canConsult && !activeCall && resumableCall && (
         <CompactBanner
           icon={PhoneCall}
           tone="emerald"
@@ -445,7 +440,7 @@ const ConsultationWorkspace = ({ user, role }) => {
       />
 
       {canConsult && activeTab === 'messages' && <ExpertMessages inbox={inbox} role="farmer"
-        onCall={(thread,type) => {
+        onCall={activeCall ? undefined : (thread,type) => {
           const expert = experts.find(item => String(item.id) === thread.expert_id);
           if (!expert?.is_available || Number(expert.price) !== 0) {
             toast.info('Check current availability and fees in Available Experts.');
@@ -486,10 +481,10 @@ const ConsultationWorkspace = ({ user, role }) => {
         </div>
       </div>
 
-      {canConsult && !callingState.expertId && <CallCheck/>}
+      {canConsult && !activeCall && !callingState.expertId && <CallCheck/>}
       {canConsult && <div className="flex flex-wrap gap-2 mb-4">
         <input aria-label="Crop or topic" value={topic} onChange={e => setTopic(e.target.value)} maxLength={500} placeholder="Crop or problem (e.g. Ragi)" className="border rounded-xl px-3 py-2 flex-1 min-w-0" />
-        <button disabled={!!callingState.expertId} onClick={() => startCall('auto', 'text', 'Matched expert')} className="bg-[#096B50] text-white px-4 py-2 rounded-xl font-semibold">Find a free expert (chat)</button>
+        <button disabled={activeCall || !!callingState.expertId} onClick={() => startCall('auto', 'text', 'Matched expert')} className="bg-[#096B50] text-white px-4 py-2 rounded-xl font-semibold">Find a free expert (chat)</button>
       </div>}
       {!loading && !loadFailed && !experts.length && <p className="p-4 text-gray-600">No verified experts are listed yet.</p>}
       {loadFailed ? <RetryPanel retry={fetchExperts}/> : loading ? (
@@ -502,7 +497,7 @@ const ConsultationWorkspace = ({ user, role }) => {
             const isThisCalling = callingState.expertId === expert.id;
             const isAudioCalling = isThisCalling && callingState.type === 'audio';
             const isVideoCalling = isThisCalling && callingState.type === 'video';
-            const isAnyCalling = Boolean(callingState.expertId);
+            const isAnyCalling = activeCall || Boolean(callingState.expertId);
             const actionsDisabled = !canConsult || isAnyCalling || !expert.is_available;
 
             return (
@@ -701,7 +696,7 @@ const ConsultationWorkspace = ({ user, role }) => {
                   <div className="text-gray-600">{appt.scheduled_time ? new Date(appt.scheduled_time).toLocaleString() : ''}</div>
                   {appt.notes && <div className="text-gray-500 line-clamp-2">{appt.notes}</div>}
                   <div className="flex flex-wrap gap-2">
-                    {appt.room_name && (appt.joinable || ['accepted','in_progress'].includes(appt.status)) && <button className="px-3 py-2 rounded-lg bg-emerald-700 text-white" onClick={() => {if (!allowedNow()) return; setRoomName(appt.room_name); setReviewCallId(appt.id); setCallType(appt.call_type || 'video'); setSelectedExpertName('Scheduled specialist'); setCallConnectedAt(appt.connected_at || null); setActiveCall(true);}}>Join</button>}
+                    {appt.room_name && (appt.joinable || ['accepted','in_progress'].includes(appt.status)) && <button className="px-3 py-2 rounded-lg bg-emerald-700 text-white" onClick={() => {if (activeCall || !allowedNow()) return; setRoomName(appt.room_name); setReviewCallId(appt.id); setCallType(appt.call_type || 'video'); setSelectedExpertName('Scheduled specialist'); setCallConnectedAt(appt.connected_at || null); setActiveCall(true);}}>Join</button>}
                     {appt.status === 'scheduled' && !appt.legacy && <><button className="px-3 py-2 border rounded-lg" onClick={() => {const expert = experts.find(e => e.id === appt.expert_id); if (expert) openBooking(expert, appt); else toast.error('Expert no longer available.');}}>Reschedule</button><button className="px-3 py-2 border rounded-lg text-red-700" onClick={() => cancelAppointment(appt.id)}>Cancel</button></>}
                   </div>
                 </div>
@@ -741,7 +736,7 @@ const ConsultationWorkspace = ({ user, role }) => {
                   {c.status === 'missed' && (() => {
                     const expert = experts.find(item => String(item.id) === String(c.expert_id));
                     if (!expert) return <span>Expert unavailable</span>;
-                    return <button disabled={!!callingState.expertId} className="rounded-xl bg-emerald-700 text-white p-3"
+                    return <button disabled={activeCall || !!callingState.expertId} className="rounded-xl bg-emerald-700 text-white p-3"
                       onClick={() => expert.is_available && Number(expert.price) === 0
                         ? startCall(expert.id, c.call_type || 'audio', expert.name) : openBooking(expert)}>
                       {expert.is_available && Number(expert.price) === 0 ? 'Try again with ' : 'Book with '}{expert.name}
