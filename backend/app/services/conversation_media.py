@@ -41,6 +41,11 @@ async def _indexes(db):
 def clean_media(kind, data):
     if not data or len(data) > MAX_BYTES:
         raise HTTPException(413, "Empty or oversized attachment")
+    if kind == "pdf":
+        # Download only. Never execute, render or trust client-provided MIME types.
+        if not data.startswith(b"%PDF-") or not data.rstrip().endswith(b"%%EOF"):
+            raise HTTPException(422, "Invalid PDF")
+        return data
     if kind == "voice":
         # The client converts microphone recordings to mono 16-bit, 16 kHz PCM.
         if len(data) % 2 or len(data) < 3200:

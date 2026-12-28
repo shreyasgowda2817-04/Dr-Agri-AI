@@ -1,3 +1,4 @@
+import {useMessageCopy} from './messageCopy';
 import { useEffect, useRef, useState } from 'react';
 import { Camera, Mic, Square } from 'lucide-react';
 import api from '../../services/api';
@@ -24,12 +25,29 @@ export function Media({callId, message}) {
     } catch { setError(true); }
     finally { setLoading(false); }
   };
-  const photo = message.kind === 'photo';
+  const t=useMessageCopy();
+  const [zoom,setZoom]=useState(0);
+  const audio=useRef(null);
+  const photo = message.kind === 'photo', pdf=message.kind==='pdf';
   if (!url) return <button type="button" disabled={loading} className="min-h-11 underline" onClick={load}>
-    {loading ? 'Loading…' : error ? 'Retry attachment' : photo ? 'View crop photo' : 'Load voice note'}
+    {t(loading?'Loading…':error?'Try again':photo?'View crop photo':pdf?'PDF':'Load voice note')}
   </button>;
-  return photo ? <img className="rounded-xl max-h-72 object-contain" src={url} alt="Shared crop" />
-    : <audio controls preload="metadata" className="max-w-full w-60" src={url} />;
+  return <>
+    {photo && <button onClick={()=>setZoom(1)}><img className="rounded-xl max-h-72 object-contain" src={url} alt="Shared crop"/></button>}
+    {zoom>0 && <div role="dialog" aria-label="Zoom photo" className="fixed inset-0 z-50 bg-black flex flex-col">
+      <div className="p-3 text-white flex justify-around">
+        <button onClick={()=>setZoom(Math.max(1,zoom-1))} className="p-3">−</button>
+        <button onClick={()=>setZoom(Math.min(5,zoom+1))} className="p-3">+ </button>
+        <button onClick={()=>setZoom(0)} className="p-3">{t('Cancel')}</button>
+      </div>
+      <div className="overflow-auto flex-1"><img className="max-w-none object-contain" style={{width:zoom*100+'%'}} src={url} alt="Crop detail"/></div>
+    </div>}
+    {!photo && !pdf && <>
+      <audio ref={audio} controls preload="metadata" className="max-w-full w-60" src={url}/>
+      {[1,1.5,2].map(rate=><button key={rate} className="p-2" onClick={()=>{audio.current.playbackRate=rate;}}>{rate}×</button>)}
+    </>}
+    <a className="block underline py-2" href={url} download={'consultation.'+(photo?'jpg':pdf?'pdf':'wav')}>{t('Download')} {pdf?'PDF':''}</a>
+  </>;
 }
 
 async function preparePhoto(file) {
@@ -58,6 +76,8 @@ async function pcm(blob) {
 }
 
 export function ChatAttachments({callId, ready, onSent}) {
+  const t=useMessageCopy();
+  const pdf=useRef(null);
   const input = useRef(null);
   const recorder = useRef(null);
   const connected = useRef(ready);
@@ -87,10 +107,11 @@ export function ChatAttachments({callId, ready, onSent}) {
     setBusy(true);
     setError('');
     try {
-      const body = kind === 'photo' ? await preparePhoto(file) : await pcm(file);
+      if (kind === 'pdf' && (file.size>640000 || !file.name.toLowerCase().endsWith('.pdf'))) throw Error();
+      const body = kind==='pdf'? file : kind === 'photo' ? await preparePhoto(file) : await pcm(file);
       if (!body || body.size < (kind === 'voice' ? 3200 : 1)) throw Error();
       setDraft({kind, body, preview:kind === 'photo' ? body : file, id:crypto.randomUUID()});
-    } catch { setError(kind === 'photo' ? 'Choose a smaller JPEG or PNG (up to 12 MB).' : 'Cannot prepare recording. Please try again.'); }
+    } catch { setError(kind === 'pdf' ? 'Choose a PDF up to 640 KB.' : kind === 'photo' ? 'Choose a smaller JPEG or PNG (up to 12 MB).' : 'Cannot prepare recording. Please try again.'); }
     finally { setBusy(false); }
   };
   const record = async () => {
@@ -137,24 +158,27 @@ export function ChatAttachments({callId, ready, onSent}) {
   const canRecord = window.MediaRecorder && window.OfflineAudioContext && navigator.mediaDevices?.getUserMedia;
   return <div className="chat-attachments px-4 py-2 bg-white text-sm text-emerald-800 overflow-y-auto shrink-0 max-h-[32dvh]">
     {error && <p role="alert" className="text-amber-800">{error}</p>}
-    {draft && (draft.kind === 'photo' ? <img src={url} alt="Crop preview" className="max-h-24 rounded-xl" /> :
+    {draft && (draft.kind==='pdf'?<p className="break-all">{draft.body.name} · {Math.ceil(draft.body.size/1000)} KB</p>:draft.kind === 'photo' ? <img src={url} alt="Crop preview" className="max-h-24 rounded-xl" /> :
       <audio controls src={url} className="w-full"/>)}
     <div className="flex gap-3 items-center">
       {draft ? <>
-        <button disabled={busy} onClick={() => {setDraft(null); setError('');}}>Discard</button>
+        <button disabled={busy} onClick={() => {setDraft(null); setError('');}}>{t('Discard')}</button>
         <button disabled={!ready || busy} onClick={send} className="font-bold text-emerald-800">
-          {busy ? 'Sending…' : draft.kind === 'photo' ? 'Send photo' : 'Send voice note'}
+          {t(busy ? 'Sending…' : draft.kind==='pdf'?'Send PDF':draft.kind === 'photo' ? 'Send photo' : 'Send voice note')}
         </button>
       </> : recording ? <button onClick={stop} className="flex gap-2 items-center text-rose-700">
-        <Square size={16}/> Stop recording · 20s max
+        <Square size={16}/> {t('Stop recording')} · 20s
       </button> : <>
         <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" hidden aria-label="Choose crop photo"
           onChange={e => { const file = e.target.files[0]; e.target.value = ''; if (file) prepare('photo', file); }}/>
         <button disabled={!ready || busy} className="flex gap-1 items-center min-h-11" onClick={() => input.current.click()}>
-          <Camera size={17}/> Photo
+          <Camera size={17}/> {t('Photo')}
         </button>
+        <input ref={pdf} type="file" accept="application/pdf" hidden aria-label="Choose PDF"
+          onChange={e=>{const file=e.target.files[0];e.target.value='';if(file)prepare('pdf',file);}}/>
+        <button disabled={!ready || busy} className="min-h-11 px-1" onClick={()=>pdf.current.click()}>PDF</button>
         {canRecord && <button disabled={!ready || busy} className="flex gap-1 items-center min-h-11" onClick={record}>
-          <Mic size={17}/> Voice note
+          <Mic size={17}/> {t('Voice note')}
         </button>}
       </>}
     </div>
