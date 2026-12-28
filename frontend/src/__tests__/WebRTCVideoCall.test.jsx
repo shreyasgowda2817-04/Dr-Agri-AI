@@ -438,3 +438,13 @@ it('closes a replaced session locally without ending the replacement call',()=>{
   fireEvent.click(screen.getByTitle('Close consultation'));
   expect(end).toHaveBeenCalledWith('detached');
 });
+
+it('shows the actual accepting expert instead of the previous invitation',()=>{
+  render(<WebRTCVideoCall roomName="handover" callType="text" peerName="First expert"
+    initialInvite={{invited_expert_id:'one',queue_total:2}} directory={[{id:'one',name:'First expert'}]}/>);
+  expect(screen.getByText('First expert')).toBeTruthy();
+  act(()=>socket.onmessage({data:JSON.stringify({type:'authenticated',status:'calling'})}));
+  act(()=>socket.onmessage({data:JSON.stringify({type:'call_accepted',expert_name:'Second expert'})}));
+  expect(screen.getByText('Second expert')).toBeTruthy();
+  expect(screen.queryByText('First expert')).toBeNull();
+});

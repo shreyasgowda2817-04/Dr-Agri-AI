@@ -559,3 +559,42 @@ async def test_pdf_is_download_only_and_removed_from_chat_on_delete():
     await c.change_message(tid,c.MessageAction(message_id=msg["id"],action="delete"),farmer,db)
     with pytest.raises(HTTPException):
         await c.download_direct(tid,"farmer",mid,specialist,db)
+
+@pytest.mark.asyncio
+async def test_public_expertise_and_private_fields():
+    db = MockDB()
+    e = await expert(db, language="ಕನ್ನಡ")
+    await expert(db, verified=False)
+    db["users"].docs[0]["expert_profile"]["documents"] = ["private-certificate"]
+    await c.update_expert_availability(c.ExpertAvailabilityUpdate(
+        public_qualifications="MSc Agronomy", crops=["Rice"], specializations=["Blast"],
+        experience_years=6, bio="Private contact"), e, db)
+    result = await c.get_experts(db)
+    assert len(result) == 1
+    row = c.ExpertResponse(**result[0])
+    assert row.public_qualifications == "MSc Agronomy" and row.experience_years == 6
+    assert "kannada" in row.language_keys and "ಭತ್ತ" in row.match_groups["rice"]
+    assert "Private contact" not in str(result) and "private-certificate" not in str(result)
+    assert (await c.get_expert_overview(e,db)).public_qualifications == row.public_qualifications
+    with pytest.raises(ValueError):
+        c.ExpertAvailabilityUpdate(public_qualifications="x"*201)
+    with pytest.raises(HTTPException):
+        await c.update_expert_availability(c.ExpertAvailabilityUpdate(), user(), db)
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("topic", ["rice blast", "ಭತ್ತ blast", "धान ब्लास्ट"])
+async def test_free_matching_and_invitation_time(topic):
+    db = MockDB()
+    f = user()
+    await expert(db, uid="a", crops=["rice"])
+    target = await expert(db, uid="z", crops=["Paddy", "Blast"])
+    await expert(db, uid="b", crops=["Rice", "Blast"], fee=90)
+    await expert(db, uid="c", crops=["Rice", "Blast"], language="Hindi")
+    call = await c.initiate_call(c.CallRequest(expert_id="auto", preferred_language="kn",
+        call_type="audio", crop_issue=topic, max_fee=0), f, db)
+    assert call["invited_expert_id"] == target.id and call["fee_quote"] == 0
+    assert call["queue_total"] == 2 and call["queue_position"] == 1
+    status = await c.get_call_status(call["call_id"], f, db)
+    seconds = (status["invitation_expires_at"] - status["server_time"]).total_seconds()
+    assert 0 < seconds <= status["invite_seconds"] == c.INVITE_TIMEOUT_SECONDS
+    assert "expert_queue" not in status

@@ -192,7 +192,7 @@ describe('Phase 6-9 End-to-End Frontend Flows', () => {
     expect(screen.queryByText('Dr. Arjun')).toBeNull();
 
     fireEvent.click(screen.getByLabelText(/Share recent crop reports with expert/i));
-    fireEvent.click(screen.getByRole('button', { name: /Video/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Video$/i }));
 
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/consultations/call', expect.objectContaining({

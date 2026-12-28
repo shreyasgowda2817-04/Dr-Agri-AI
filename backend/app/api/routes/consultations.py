@@ -425,6 +425,9 @@ class ExpertResponse(BaseModel):
     experience_years: Optional[int] = None
     review_count: int = 0
     verified: bool = True
+    public_qualifications: str = ""
+    match_groups: Dict[str, List[str]] = Field(default_factory=dict)
+    language_keys: List[str] = Field(default_factory=list)
 
 class TriageSummaryResponse(BaseModel):
     farmer_id: str
@@ -468,6 +471,7 @@ class WorkingHours(BaseModel):
     timezone: str = "Asia/Kolkata"
 
 class ExpertAvailabilityUpdate(BaseModel):
+    public_qualifications: Optional[str] = Field(default=None, max_length=200)
     is_available: bool = True
     working_hours: WorkingHours = Field(default_factory=WorkingHours)
     available_days: List[str] = Field(default_factory=lambda: list(policy.DAYS[:5]), min_length=1, max_length=7)
@@ -479,6 +483,7 @@ class ExpertAvailabilityUpdate(BaseModel):
     bio: Optional[str] = Field(default="", max_length=1500)
 
 class ExpertOverviewResponse(BaseModel):
+    public_qualifications: str = ""
     total_consultations: int
     active_queue_count: int
     today_appointments_count: int
@@ -532,6 +537,9 @@ async def get_experts(db=Depends(get_mongo_db), language: Optional[str] = None, 
             "lang": ", ".join(languages) if isinstance(languages, list) else str(languages),
             "is_available": profile.get("is_available") is True and not any(policy.same_id(uid, x) for x in busy),
             "specializations": profile.get("specializations") or [], "crops": profile.get("crops") or [],
+            "public_qualifications": profile.get("public_qualifications") or "",
+            "match_groups": policy.match_groups(profile),
+            "language_keys": [key for key in sorted(set(policy.LANGUAGES.values())) if policy.profile_language(doc, key)],
             "experience_years": profile.get("experience_years"), "verified": True})
     return sorted(out, key=lambda e: not e["is_available"])
 
@@ -727,6 +735,7 @@ async def _room_event(call, message):
 def _call_result(call):
     return {"room_name": call.get("room_name"), "call_id": str(call["_id"]), "status": call["status"],
         "invited_expert_id": call.get("invited_expert_id"), "queue_position": int(call.get("queue_index", 0)) + 1,
+        "server_time": datetime.now(timezone.utc), "invite_seconds": INVITE_TIMEOUT_SECONDS,
         "queue_total": len(call.get("expert_queue") or []), "invitation_expires_at": policy.utc(call.get("invitation_expires_at")),
         "accepted_at": policy.utc(call.get("accepted_at")), "connected_at": policy.utc(call.get("connected_at")),
         "duration_seconds": call.get("duration_seconds"),
@@ -1048,6 +1057,7 @@ async def get_expert_overview(current_user: UserResponse = Depends(RequireRole([
         available_days=profile_data.get("available_days", ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]),
         specializations=profile_data.get("specializations", []),
         crops=profile_data.get("crops", []), experience_years=profile_data.get("experience_years"),
+        public_qualifications=profile_data.get("public_qualifications") or "",
         title=profile_data.get("title", "Senior Agronomy Specialist"),
         bio=profile_data.get("bio", "")
     )
@@ -1300,6 +1310,7 @@ async def get_expert_availability(current_user: UserResponse = Depends(RequireRo
         "title": profile_data.get("title", "Senior Agronomy Specialist"),
         "specializations": profile_data.get("specializations", []),
         "crops": profile_data.get("crops", []), "experience_years": profile_data.get("experience_years"),
+        "public_qualifications": profile_data.get("public_qualifications") or "",
         "bio": profile_data.get("bio", "")
     }
 

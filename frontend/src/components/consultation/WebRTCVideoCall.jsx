@@ -1,3 +1,4 @@
+import {InvitationProgress} from './ConsultationGuide';
 import { useCallWindow } from './ConsultationOutlet';
 import { CallSurface, Identity, SelfView } from './CallSurface';
 import { ChevronDown, Leaf, ArrowUpRight } from 'lucide-react';
@@ -46,6 +47,8 @@ export const WebRTCVideoCall = ({
   callType = 'video',
   currentUser = {},
   peerName = '',
+  initialInvite = null,
+  directory = [],
   onEndCall,
   isExpert = false,
   initialConnectedAt = null,
@@ -164,7 +167,11 @@ export const WebRTCVideoCall = ({
         ? currentUser.name
         : `Dr. ${currentUser?.name || 'Agronomist'}`
       : currentUser?.name || 'Farmer');
-  const remoteDisplayName = peerName || (isExpert ? 'Farmer' : 'Dr. Agri AI Specialist');
+  const [invitation,setInvitation] = useState(initialInvite);
+  const [acceptedName,setAcceptedName] = useState('');
+  const assigned = !isExpert && invitation?.invited_expert_id &&
+    directory.find(expert=>expert.id===invitation.invited_expert_id);
+  const remoteDisplayName = acceptedName || assigned?.name || (invitation?.queue_total>1 ? 'Agronomy expert' : peerName) || (isExpert ? 'Farmer' : 'Dr. Agri AI Specialist');
 
   const formatDuration = (totalSeconds) => {
     const minutes = Math.floor(totalSeconds / 60);
@@ -679,6 +686,7 @@ export const WebRTCVideoCall = ({
         }
 
         if (data.type === 'call_accepted') {
+          if (!isExpert && typeof data.expert_name==='string') setAcceptedName(data.expert_name.trim());
           accepted = true;
           if (!mediaConnected) {
             setCallState(remotePresent ? 'connecting' : 'ringing');
@@ -1036,6 +1044,9 @@ export const WebRTCVideoCall = ({
           try {
             const { data } = await api.get(`/consultations/call/${callId}/status`, {timeout:10000});
             if (!mounted || terminalRef.current) return;
+            if (!isExpert && data.invited_expert_id && (!accepted || data.status!=='calling')) {
+              setInvitation({...data,receivedAt:Date.now()});
+            }
             if (data.connected_at) serverConnectedAtRef.current = data.connected_at;
             if (['completed', 'cancelled', 'missed', 'declined', 'expired'].includes(data.status)) {
               finishTerminal(data.status);
@@ -1703,6 +1714,8 @@ export const WebRTCVideoCall = ({
         />
 
         {!remoteShowVideo && <Identity name={remoteDisplayName} status={status} live={live}>
+          {!isExpert && callState==='calling' && invitation?.status==='calling' &&
+            <InvitationProgress invite={invitation}/>}
           {retry && <button className="ag-retry" onClick={()=>setConnectionAttempt(n=>n+1)}>Retry connection</button>}
         </Identity>}
         <SelfView hidden={isVideoMuted || callType==='text'} draggable={remoteShowVideo}>
