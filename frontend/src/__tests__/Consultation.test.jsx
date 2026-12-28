@@ -145,7 +145,7 @@ describe('Consultation Component (Farmer Portal)', () => {
     });
 
     // Find and click the Video call button
-    const videoButton = screen.getByRole('button', { name: /video/i });
+    const videoButton = screen.getByRole('button', { name: /^video$/i });
     fireEvent.click(videoButton);
 
     expect(api.post).toHaveBeenCalledWith('/consultations/call', expect.objectContaining({
@@ -311,4 +311,33 @@ describe('Consultation Component (Farmer Portal)', () => {
     expect(screen.queryByTestId('jitsi-meeting-mock')).toBeNull();
   });
 
+  it.each([['Free voice call','audio'],['Free video call','video']])('enforces zero cost and consent defaults for %s', async (label,type)=>{
+    api.post.mockRejectedValueOnce({response:{status:409,data:{detail:'No free experts'}}});
+    render(<Provider store={store}><Consultation /></Provider>);
+    await screen.findByText('Dr. Swaminathan');
+    fireEvent.change(screen.getByLabelText('Crop or topic'),{target:{value:'ರಾಗಿ'}});
+    fireEvent.change(screen.getByLabelText('Filter experts by language'),{target:{value:'kannada'}});
+    fireEvent.click(screen.getByRole('button',{name:label}));
+    await waitFor(()=>expect(api.post).toHaveBeenCalledWith('/consultations/call',expect.objectContaining({
+      expert_id:'auto', max_fee:0, dispatch_queue:true, call_type:type, crop_issue:'ರಾಗಿ',
+      preferred_language:'kannada', consent_share_reports:false,
+    })));
+    expect(screen.queryByTestId('jitsi-meeting-mock')).toBeNull();
+  });
+
+  it('refreshes a taken slot without submitting a replacement',async()=>{
+    const original = api.get.getMockImplementation();
+    const slots = ['2030-06-01T08:30:00Z','2030-06-02T09:00:00Z'];
+    let index = 0;
+    api.get.mockImplementation(url=>url.endsWith('/slots') ? Promise.resolve({data:{slots:[slots[index++]]}}) : original(url));
+    api.post.mockRejectedValueOnce({response:{status:409}});
+    render(<Provider store={store}><Consultation /></Provider>);
+    fireEvent.click(await screen.findByText('Schedule Appointment'));
+    const select=await screen.findByLabelText('All available times');
+    fireEvent.change(select,{target:{value:slots[0]}});
+    fireEvent.click(screen.getByText('Confirm Slot'));
+    await screen.findByRole('option',{name:new Date(slots[1]).toLocaleString()});
+    expect(screen.getByText('Confirm Slot').disabled).toBe(true);
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
 });

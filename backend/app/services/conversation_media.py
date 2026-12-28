@@ -72,6 +72,11 @@ def clean_media(kind, data):
         raise HTTPException(422, "Invalid crop photo")
 
 
+async def prepare_image(raw):
+    async with _slots:
+        return await asyncio.to_thread(clean_media, "photo", raw)
+
+
 async def read_media(request, kind):
     async with _slots:
         body = bytearray()

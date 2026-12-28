@@ -559,3 +559,137 @@ async def test_pdf_is_download_only_and_removed_from_chat_on_delete():
     await c.change_message(tid,c.MessageAction(message_id=msg["id"],action="delete"),farmer,db)
     with pytest.raises(HTTPException):
         await c.download_direct(tid,"farmer",mid,specialist,db)
+
+@pytest.mark.asyncio
+async def test_public_expertise_and_private_fields():
+    db = MockDB()
+    e = await expert(db, language="ಕನ್ನಡ")
+    await expert(db, verified=False)
+    db["users"].docs[0]["expert_profile"]["documents"] = ["private-certificate"]
+    await c.update_expert_availability(c.ExpertAvailabilityUpdate(
+        public_qualifications="MSc Agronomy", crops=["Rice"], specializations=["Blast"],
+        experience_years=6, bio="Private contact"), e, db)
+    result = await c.get_experts(db)
+    assert len(result) == 1
+    row = c.ExpertResponse(**result[0])
+    assert row.public_qualifications == "MSc Agronomy" and row.experience_years == 6
+    assert "kannada" in row.language_keys and "ಭತ್ತ" in row.match_groups["rice"]
+    assert "Private contact" not in str(result) and "private-certificate" not in str(result)
+    assert (await c.get_expert_overview(e,db)).public_qualifications == row.public_qualifications
+    with pytest.raises(ValueError):
+        c.ExpertAvailabilityUpdate(public_qualifications="x"*201)
+    with pytest.raises(HTTPException):
+        await c.update_expert_availability(c.ExpertAvailabilityUpdate(), user(), db)
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("topic", ["rice blast", "ಭತ್ತ blast", "धान ब्लास्ट"])
+async def test_free_matching_and_invitation_time(topic):
+    db = MockDB()
+    f = user()
+    await expert(db, uid="a", crops=["rice"])
+    target = await expert(db, uid="z", crops=["Paddy", "Blast"])
+    await expert(db, uid="b", crops=["Rice", "Blast"], fee=90)
+    await expert(db, uid="c", crops=["Rice", "Blast"], language="Hindi")
+    call = await c.initiate_call(c.CallRequest(expert_id="auto", preferred_language="kn",
+        call_type="audio", crop_issue=topic, max_fee=0), f, db)
+    assert call["invited_expert_id"] == target.id and call["fee_quote"] == 0
+    assert call["queue_total"] == 2 and call["queue_position"] == 1
+    status = await c.get_call_status(call["call_id"], f, db)
+    seconds = (status["invitation_expires_at"] - status["server_time"]).total_seconds()
+    assert 0 < seconds <= status["invite_seconds"] == c.INVITE_TIMEOUT_SECONDS
+    assert "expert_queue" not in status
+
+async def treatment_case():
+    db, farmer = MockDB(), user()
+    assigned = await expert(db)
+    cid = (await c.initiate_call(c.CallRequest(expert_id=assigned.id), farmer, db))["call_id"]
+    await c.accept_call(cid, assigned, db)
+    await c.issue_prescription(c.PrescriptionRequest(call_id=cid, farmer_id=farmer.id, diagnosis="Leaf spots",
+        notes="Check for changes", follow_up_at=datetime.now(timezone.utc)+timedelta(hours=2)),assigned,db)
+    return db, farmer, assigned, cid
+
+class UpdateBody:
+    def __init__(self, **fields):
+        self.fields = {"request_id":str(uuid4()), "condition":"improving", "share_with_expert":True, **fields}
+
+    async def stream(self):
+        import json
+        yield json.dumps(self.fields).encode()
+
+
+@pytest.mark.asyncio
+async def test_recovery_consent_isolation_retries_and_review():
+    import base64, io
+    from PIL import Image
+    db, farmer, assigned, cid = await treatment_case()
+    stranger, other = user(), await expert(db)
+    for invalid in [UpdateBody(share_with_expert=False), UpdateBody(share_with_expert=1),
+                    UpdateBody(photo="not-a-photo"), UpdateBody(condition="unknown")]:
+        with pytest.raises(HTTPException) as err:
+            await c.add_progress(cid,invalid,farmer,db)
+        assert err.value.status_code == 422
+    scan = await db["disease_reports"].insert_one({"user_id":farmer.id,"crop_name":"Ragi",
+        "disease_name":"Blast","image_url":"not public","notes":"secret"})
+    scan_id = str(scan.inserted_id)
+    assert not await c.recovery_scans(c.Response(),stranger,db)
+    bad = await db["disease_reports"].insert_one({"user_id":stranger.id,"crop_name":"Rice"})
+    with pytest.raises(HTTPException):
+        await c.add_progress(cid,UpdateBody(scan_id=str(bad.inserted_id)),farmer,db)
+    photo = io.BytesIO()
+    Image.new('RGB',(5,5),'green').save(photo,format='JPEG')
+    body = UpdateBody(photo=base64.b64encode(photo.getvalue()).decode(),scan_id=scan_id)
+    with pytest.raises(HTTPException):
+        await c.add_progress(cid,body,stranger,db)
+    for _ in range(2):
+        result = await c.add_progress(cid,body,farmer,db)
+        assert len(result["progress"]) == 1
+        assert "secret" not in str(result) and "not public" not in str(result)
+    assert len(db["conversation_media"].docs)==1
+    mid = body.fields["request_id"]
+    for denied in [other,stranger]:
+        with pytest.raises(HTTPException):
+            await c.progress_photo(cid,mid,denied,db)
+    for allowed in [assigned,farmer]:
+        image = await c.progress_photo(cid,mid,allowed,db)
+        assert image.media_type=="image/jpeg" and "no-store" in image.headers["cache-control"]
+    assert not await c.expert_followups(c.Response(),other,db)
+    assert (await c.expert_followups(c.Response(),assigned,db))[0]["needs_review"]
+    with pytest.raises(HTTPException):
+        await c.acknowledge_progress(cid,1,other,db)
+    await c.add_progress(cid,UpdateBody(),farmer,db)
+    with pytest.raises(HTTPException):
+        await c.acknowledge_progress(cid,1,assigned,db)
+    await c.acknowledge_progress(cid,2,assigned,db)
+    assert not (await c.get_prescriptions(farmer,db))[0]["needs_review"]
+    db["conversation_media"].docs[0]["expires"]=datetime.now(timezone.utc)-timedelta(minutes=1)
+    with pytest.raises(HTTPException):
+        await c.progress_photo(cid,mid,assigned,db)
+
+
+@pytest.mark.asyncio
+async def test_followup_reminder_only_once_when_due(monkeypatch):
+    from app.services import notification_service as service
+    db,farmer,assigned,cid = await treatment_case()
+    sent=[]
+    async def capture(db,uid,**kwargs):
+        sent.append((uid,kwargs))
+        return {"id":"notice"}
+    monkeypatch.setattr(service,"send_notification",capture)
+    now=datetime.now(timezone.utc)
+    assert await service.send_due_followups(db,now)==0
+    assert await service.send_due_followups(db,now+timedelta(hours=3))==1
+    assert await service.send_due_followups(db,now+timedelta(hours=4))==0
+    assert sent[0][0]==farmer.id and sent[0][1]["channels"]==["in_app","push"]
+    assert "Leaf spots" not in str(sent)
+
+@pytest.mark.asyncio
+async def test_history_only_offers_review_for_completed_case():
+    db,farmer,assigned,cid = await treatment_case()
+    async def history():
+        return (await c.get_farmer_consultation_history(farmer,db))["calls"][0]
+    assert not (await history())["can_review"]
+    await db["active_calls"].update_one({"_id":ObjectId(cid)},{"$set":{"status":"completed"}})
+    assert (await history())["can_review"]
+    await c.submit_review(cid,c.ReviewRequest(rating=4),farmer,db)
+    assert not (await history())["can_review"] and (await history())["rating"]==4
+    assert (await c.get_expert_reviews(assigned,db))[0]["verified_consultation"]

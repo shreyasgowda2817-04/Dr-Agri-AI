@@ -1,3 +1,4 @@
+import base64
 from fastapi import Request, Response, APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from typing import List, Dict, Optional, Any, Literal
 import asyncio
@@ -12,7 +13,7 @@ from app.api.dependencies import get_current_user, RequireRole
 from app.models.user import UserResponse
 from app.core.database import get_mongo_db
 from app.models.mongo_models import UserRole
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from datetime import datetime, timezone, timedelta
 from bson import ObjectId
 
@@ -37,6 +38,10 @@ async def _ensure_indexes(db):
         if _index_db is db:
             return
         try:
+            plans = db["prescriptions"]
+            await plans.create_index([("expert_id",1),("follow_up_at",1)], name="expert_followups")
+            await plans.create_index([("follow_up_at",1)], name="due_followups")
+            await plans.create_index([("farmer_id",1),("created_at",-1)], name="farmer_plans")
             c = db["active_calls"]
             for name, fields, partial in [
                 ("consult_live_farmer", [("live_farmer_id", 1)], {"live_farmer_id": {"$type": "string"}}),
@@ -425,6 +430,9 @@ class ExpertResponse(BaseModel):
     experience_years: Optional[int] = None
     review_count: int = 0
     verified: bool = True
+    public_qualifications: str = ""
+    match_groups: Dict[str, List[str]] = Field(default_factory=dict)
+    language_keys: List[str] = Field(default_factory=list)
 
 class TriageSummaryResponse(BaseModel):
     farmer_id: str
@@ -468,6 +476,7 @@ class WorkingHours(BaseModel):
     timezone: str = "Asia/Kolkata"
 
 class ExpertAvailabilityUpdate(BaseModel):
+    public_qualifications: Optional[str] = Field(default=None, max_length=200)
     is_available: bool = True
     working_hours: WorkingHours = Field(default_factory=WorkingHours)
     available_days: List[str] = Field(default_factory=lambda: list(policy.DAYS[:5]), min_length=1, max_length=7)
@@ -479,6 +488,7 @@ class ExpertAvailabilityUpdate(BaseModel):
     bio: Optional[str] = Field(default="", max_length=1500)
 
 class ExpertOverviewResponse(BaseModel):
+    public_qualifications: str = ""
     total_consultations: int
     active_queue_count: int
     today_appointments_count: int
@@ -532,6 +542,9 @@ async def get_experts(db=Depends(get_mongo_db), language: Optional[str] = None, 
             "lang": ", ".join(languages) if isinstance(languages, list) else str(languages),
             "is_available": profile.get("is_available") is True and not any(policy.same_id(uid, x) for x in busy),
             "specializations": profile.get("specializations") or [], "crops": profile.get("crops") or [],
+            "public_qualifications": profile.get("public_qualifications") or "",
+            "match_groups": policy.match_groups(profile),
+            "language_keys": [key for key in sorted(set(policy.LANGUAGES.values())) if policy.profile_language(doc, key)],
             "experience_years": profile.get("experience_years"), "verified": True})
     return sorted(out, key=lambda e: not e["is_available"])
 
@@ -580,9 +593,10 @@ async def issue_prescription(req: PrescriptionRequest, current_user: UserRespons
     if existing:
         return {"message": "Treatment record already issued", "id": str(existing["_id"])}
     doc = {"_id": "consultation-report:" + call_id, "call_id": call_id,
+        "expert_name": current_user.name or "Agronomy expert", "farmer_name": call.get("farmer_name") or "Farmer",
         "expert_id": str(current_user.id), "farmer_id": str(call["farmer_id"]), "diagnosis": req.diagnosis,
         "prescribed_products": list(dict.fromkeys(req.prescribed_products)), "notes": req.notes,
-        "precautions": req.precautions, "follow_up_at": req.follow_up_at, "status": "issued", "created_at": now}
+        "precautions": req.precautions, "follow_up_at": policy.utc(req.follow_up_at), "status": "issued", "created_at": now}
     try:
         res = await db["prescriptions"].insert_one(doc)
     except DuplicateKeyError:
@@ -591,9 +605,11 @@ async def issue_prescription(req: PrescriptionRequest, current_user: UserRespons
     return {"message": "Prescription issued successfully", "id": str(res.inserted_id)}
 
 @router.get("/prescriptions")
-async def get_prescriptions(current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db)):
-    _farmer(current_user)
+async def get_prescriptions(current_user: UserResponse = Depends(get_current_user), db = Depends(get_mongo_db), response: Response = None):
     """Farmer retrieves their own prescriptions."""
+    _farmer(current_user)
+    if response is not None:
+        response.headers["Cache-Control"] = "private, no-store"
     cursor = db["prescriptions"].find({
         "$or": [{"farmer_id": str(current_user.id)}, {"farmer_id": policy.identity(current_user.id)}]
     }).sort("created_at", -1)
@@ -602,8 +618,144 @@ async def get_prescriptions(current_user: UserResponse = Depends(get_current_use
     result = []
     for p in prescriptions:
         p["_id"] = str(p["_id"])
+        for field in ("created_at", "follow_up_at", "reviewed_at", "last_update_at"):
+            if isinstance(p.get(field), datetime):
+                p[field] = policy.utc(p[field])
+        for event in p.get("progress") or []:
+            event["created_at"] = policy.utc(event.get("created_at"))
+            if event.get("scan"):
+                event["scan"]["created_at"] = policy.utc(event["scan"].get("created_at"))
         result.append(p)
     return result
+
+
+class ProgressUpdate(BaseModel):
+    request_id: UUID
+    share_with_expert: StrictBool
+    condition: Literal["improving", "unchanged", "worse", "recovered"]
+    note: str = Field(default="", max_length=700)
+    scan_id: Optional[str] = Field(default=None, max_length=80)
+    photo: Optional[str] = Field(default=None, max_length=854000)
+
+
+async def _plan_access(db, call_id, user):
+    call = await _call(db, call_id)
+    role = await _participant(db, call, user)
+    if not call.get("accepted_by") or call["status"] not in ("accepted", "in_progress", "completed"):
+        raise HTTPException(404, "Treatment plan unavailable")
+    plan = await db["prescriptions"].find_one({"call_id": str(call["_id"]),
+        "farmer_id": str(call["farmer_id"]), "expert_id": str(call["accepted_by"])})
+    if not plan:
+        raise HTTPException(404, "Treatment plan unavailable")
+    return role, plan
+
+
+def _scan_excerpt(doc):
+    return {k: str(doc[k])[:160] for k in ("crop_name", "disease_name", "severity") if doc.get(k)}
+
+
+@router.get("/follow-ups/scans")
+async def recovery_scans(response: Response, current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    _farmer(current_user)
+    response.headers["Cache-Control"] = "private, no-store"
+    rows = await db["disease_reports"].find({"user_id": str(current_user.id)},
+        {"crop_name": 1, "disease_name": 1, "severity": 1, "created_at": 1}).sort("created_at", -1).limit(10).to_list(10)
+    return [{"id": str(r["_id"]), **_scan_excerpt(r), "created_at": policy.utc(r.get("created_at"))}
+            for r in rows if _scan_excerpt(r)]
+
+
+@router.post("/follow-ups/{call_id}")
+async def add_progress(call_id: str, request: Request, current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    _farmer(current_user)
+    _, plan = await _plan_access(db, call_id, current_user)
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 870000:
+            raise HTTPException(413, "Choose a smaller crop photo")
+        body.extend(chunk)
+    try:
+        update = ProgressUpdate.model_validate_json(bytes(body))
+    except ValueError:
+        raise HTTPException(422, "Check the update and confirm sharing with your expert")
+    if not update.share_with_expert:
+        raise HTTPException(422, "Confirm sharing with your expert")
+    mid = str(update.request_id)
+    events = plan.get("progress") or []
+    if any(e["id"] == mid for e in events):
+        return {"progress": events}
+    if len(events) >= 24:
+        raise HTTPException(409, "This plan already has 24 updates. Start a new consultation.")
+    event = {"id": mid, "condition": update.condition, "note": update.note.strip(),
+             "created_at": datetime.now(timezone.utc)}
+    if update.scan_id:
+        scan = await db["disease_reports"].find_one({"user_id": plan["farmer_id"],
+            "_id": ObjectId(update.scan_id) if ObjectId.is_valid(update.scan_id) else update.scan_id})
+        if not scan or not _scan_excerpt(scan):
+            raise HTTPException(404, "Scan unavailable")
+        event["scan"] = {**_scan_excerpt(scan), "created_at": policy.utc(scan.get("created_at"))}
+    if update.photo:
+        try:
+            raw = base64.b64decode(update.photo, validate=True)
+        except ValueError:
+            raise HTTPException(422, "Invalid crop photo")
+        pixels = await media.prepare_image(raw)
+        await media.store(db, {"_id": "progress-" + plan["call_id"]}, "farmer", mid, "photo", pixels)
+        event["photo"] = True
+    # Compare-and-set prevents simultaneous updates from overwriting each other.
+    updated = await db["prescriptions"].find_one_and_update(
+        {"_id": plan["_id"], "progress_version": plan.get("progress_version")},
+        {"$set": {"progress": events + [event], "progress_version": len(events)+1,
+                  "last_update_at": event["created_at"], "needs_review": True}},
+        return_document=ReturnDocument.AFTER)
+    if not updated:
+        raise HTTPException(409, "This plan changed. Refresh the page before retrying.")
+    await _send_consult_notice(db, plan["expert_id"], plan["call_id"], "progress", "", "", "progress:"+mid)
+    return {"progress": updated["progress"]}
+
+
+@router.get("/follow-ups/{call_id}/photos/{mid}")
+async def progress_photo(call_id: str, mid: UUID, current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    _, plan = await _plan_access(db, call_id, current_user)
+    if not any(e["id"] == str(mid) and e.get("photo") for e in plan.get("progress", [])):
+        raise HTTPException(404, "Photo unavailable")
+    key = f"progress-{plan['call_id']}:farmer:{mid}"
+    item = await db["conversation_media"].find_one({"_id": key, "kind":"photo",
+        "expires":{"$gt":datetime.now(timezone.utc)}})
+    if not item:
+        raise HTTPException(404, "Photo expired or unavailable")
+    return Response(item["body"], media_type="image/jpeg",
+                    headers={"Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff"})
+
+
+@router.get("/expert/follow-ups")
+async def expert_followups(response: Response, current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    _expert(current_user)
+    await _expert_doc(db, current_user.id)
+    response.headers["Cache-Control"] = "private, no-store"
+    rows = await db["prescriptions"].find({"expert_id": str(current_user.id),
+        "$or": [{"progress_version":{"$gt":0}}, {"follow_up_at":{"$ne":None}}]}).sort("created_at",-1).limit(100).to_list(100)
+    for p in rows:
+        for field in ("created_at", "follow_up_at", "reviewed_at"):
+            p[field] = policy.utc(p.get(field))
+        for event in p.get("progress") or []:
+            event["created_at"] = policy.utc(event.get("created_at"))
+            if event.get("scan"):
+                event["scan"]["created_at"] = policy.utc(event["scan"].get("created_at"))
+    return [{key: p.get(key) for key in ("call_id", "farmer_name", "diagnosis", "notes", "precautions",
+          "follow_up_at", "created_at", "progress", "needs_review", "reviewed_at")} for p in rows]
+
+
+@router.post("/expert/follow-ups/{call_id}/reviewed")
+async def acknowledge_progress(call_id: str, version: int, current_user=Depends(get_current_user), db=Depends(get_mongo_db)):
+    _expert(current_user)
+    _, plan = await _plan_access(db, call_id, current_user)
+    if version < 1 or version != plan.get("progress_version"):
+        raise HTTPException(409, "Refresh to see the latest progress")
+    result = await db["prescriptions"].update_one({"_id": plan["_id"], "progress_version":version},
+        {"$set":{"needs_review":False, "reviewed_at":datetime.now(timezone.utc)}})
+    if not result.matched_count:
+        raise HTTPException(409, "Refresh to see the latest progress")
+    return {"reviewed":True}
 
 
 class AppointmentBookingRequest(BaseModel):
@@ -625,7 +777,7 @@ async def _send_consult_notice(db, uid, call_id, kind, name, topic, dedup):
         await asyncio.wait_for(send_notification(db, str(uid), category="consultation",
             title_key=f"consultation.{kind}.title", body_key=f"consultation.{kind}.body",
             params={"farmer_name": name, "topic": topic}, priority="high", entity_id=call_id,
-            entity_type="consultation", action_url="/consult" if dedup == "report" else "/expert-dashboard",
+            entity_type="consultation", action_url="/consult?tab=plans" if kind=="report" else "/expert-dashboard?tab=history" if kind=="progress" else "/expert-dashboard",
             dedup_key=f"consult:{call_id}:{dedup}", channels=["in_app", "push"]), 3)
     except Exception:
         pass
@@ -727,6 +879,7 @@ async def _room_event(call, message):
 def _call_result(call):
     return {"room_name": call.get("room_name"), "call_id": str(call["_id"]), "status": call["status"],
         "invited_expert_id": call.get("invited_expert_id"), "queue_position": int(call.get("queue_index", 0)) + 1,
+        "server_time": datetime.now(timezone.utc), "invite_seconds": INVITE_TIMEOUT_SECONDS,
         "queue_total": len(call.get("expert_queue") or []), "invitation_expires_at": policy.utc(call.get("invitation_expires_at")),
         "accepted_at": policy.utc(call.get("accepted_at")), "connected_at": policy.utc(call.get("connected_at")),
         "duration_seconds": call.get("duration_seconds"),
@@ -1048,6 +1201,7 @@ async def get_expert_overview(current_user: UserResponse = Depends(RequireRole([
         available_days=profile_data.get("available_days", ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]),
         specializations=profile_data.get("specializations", []),
         crops=profile_data.get("crops", []), experience_years=profile_data.get("experience_years"),
+        public_qualifications=profile_data.get("public_qualifications") or "",
         title=profile_data.get("title", "Senior Agronomy Specialist"),
         bio=profile_data.get("bio", "")
     )
@@ -1269,6 +1423,7 @@ async def get_expert_reviews(current_user: UserResponse = Depends(RequireRole([U
 
         result.append({
             "id": str(r["_id"]),
+            "verified_consultation": bool(r.get("call_id") and str(r["_id"]) == "consultation-review:"+str(r["call_id"])),
             "farmer_name": farmer_name,
             "farmer_location": farmer_location,
             "rating": r.get("rating", 0),
@@ -1300,6 +1455,7 @@ async def get_expert_availability(current_user: UserResponse = Depends(RequireRo
         "title": profile_data.get("title", "Senior Agronomy Specialist"),
         "specializations": profile_data.get("specializations", []),
         "crops": profile_data.get("crops", []), "experience_years": profile_data.get("experience_years"),
+        "public_qualifications": profile_data.get("public_qualifications") or "",
         "bio": profile_data.get("bio", "")
     }
 
@@ -1349,9 +1505,14 @@ async def get_farmer_consultation_history(current_user: UserResponse = Depends(g
     calls = await db["active_calls"].find({"farmer_id": uid}).sort("created_at", -1).limit(50).to_list(50)
     now = datetime.now(timezone.utc)
     out, appointments = [], []
+    completed = [str(c["_id"]) for c in calls if c.get("accepted_by") and c["status"]=="completed"]
+    ratings = await db["reviews"].find({"farmer_id":uid, "call_id":{"$in":completed}},
+        {"call_id":1,"rating":1}).limit(50).to_list(50) if completed else []
+    scores = {r["call_id"]:r["rating"] for r in ratings}
     for row in calls:
         item = {k: row.get(k) for k in ("expert_id", "call_type", "status", "crop_issue", "notes", "scheduled_time", "created_at", "fee_quote")}
         item.update(id=str(row["_id"]), topic=row.get("crop_issue"), scheduled_time=policy.utc(row.get("scheduled_time")), created_at=policy.utc(row.get("created_at")))
+        item.update(rating=scores.get(item["id"]), can_review=item["id"] in completed and item["id"] not in scores)
         if row["status"] == "scheduled" or row.get("scheduled_time"):
             item["joinable"] = row["status"] == "scheduled" and policy.appointment_joinable(row, now)
             if item["joinable"] or row["status"] in ("accepted", "in_progress"):

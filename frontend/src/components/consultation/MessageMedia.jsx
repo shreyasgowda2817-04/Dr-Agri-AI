@@ -5,7 +5,7 @@ import api from '../../services/api';
 
 export const chatPath = id => '/consultations/conversations/' + encodeURIComponent(id);
 
-export function Media({callId, message}) {
+export function Media({callId, message, photoPath}) {
   const [url, setUrl] = useState('');
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -19,7 +19,7 @@ export function Media({callId, message}) {
     request.current = controller;
     setLoading(true);
     try {
-      const result = await api.get(chatPath(callId) + '/media/' + message.role + '/' + encodeURIComponent(message.id.split(":").at(-1)),
+      const result = await api.get(photoPath || chatPath(callId) + '/media/' + message.role + '/' + encodeURIComponent(message.id.split(":").at(-1)),
         {responseType:'blob', signal:controller.signal});
       if (!controller.signal.aborted) setUrl(URL.createObjectURL(result.data));
     } catch { setError(true); }
@@ -50,7 +50,7 @@ export function Media({callId, message}) {
   </>;
 }
 
-async function preparePhoto(file) {
+export async function preparePhoto(file) {
   if (!file.type.startsWith('image/') || file.size > 12000000) throw Error();
   const bitmap = await createImageBitmap(file);
   const canvas = document.createElement('canvas');

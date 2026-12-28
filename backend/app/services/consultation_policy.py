@@ -75,15 +75,41 @@ def fee(doc):
     except (TypeError, ValueError):
         return None
 
+# Whole words only. Preserve combining marks in Kannada and Hindi.
+TOPICS = {
+    "ragi": ("finger millet", "ರಾಗಿ", "रागी", "मंडुआ"),
+    "rice": ("paddy", "ಭತ್ತ", "धान", "चावल"),
+    "maize": ("corn", "ಮೆಕ್ಕೆಜೋಳ", "मक्का"),
+    "tomato": ("tomatoes", "ಟೊಮೇಟೊ", "ಟೊಮಾಟೊ", "टमाटर"),
+    "potato": ("potatoes", "ಆಲೂಗಡ್ಡೆ", "आलू"),
+    "cotton": ("ಹತ್ತಿ", "कपास"),
+    "sugarcane": ("ಕಬ್ಬು", "गन्ना"),
+    "onion": ("ಈರುಳ್ಳಿ", "प्याज"),
+    "blast": ("ಬೆಂಕಿ ರೋಗ", "ब्लास्ट"),
+    "blight": ("अंगमारी", "झुलसा"),
+    "rust": ("ತುಕ್ಕು", "रतुआ"),
+    "pest": ("pests", "ಕೀಟ", "कीट"),
+    "irrigation": ("ನೀರಾವರಿ", "सिंचाई"),
+    "soil": ("ಮಣ್ಣು", "मिट्टी"),
+    "fertilizer": ("fertiliser", "ಗೊಬ್ಬರ", "उर्वरक"),
+    "disease": ("diseases", "ರೋಗ", "रोग"),
+}
+
+def topic_terms(value):
+    words = " " + " ".join(re.findall(r"[a-z0-9\u0900-\u097f\u0c80-\u0cff]+", str(value).casefold())) + " "
+    for key, aliases in TOPICS.items():
+        for alias in aliases:
+            words = words.replace(" " + alias + " ", " " + key + " ")
+    return {word for word in words.split() if len(word) >= 3 and word not in {"the", "and", "for", "with", "crop", "help"}}
+
+def match_groups(profile):
+    # Only derive hints from fields already in the public directory.
+    labels = [*(profile.get("crops") or []), *(profile.get("specializations") or [])]
+    return {term: [term, *TOPICS.get(term, ())] for term in sorted(topic_terms(" ".join(map(str, labels))))}
+
 def ranked_experts(docs, *, preferred_language=None, topic="", maximum_fee=None, busy=(), selected=None, available_only=True):
     """Match only genuine verified experts; language and price are hard constraints."""
     busy_ids = {identity(x) for x in busy}
-    def topic_terms(value):
-        raw = str(value).casefold()
-        terms = {w for w in re.findall(r"[\w]+", raw) if len(w) >= 3}
-        if any(alias in raw for alias in ("ragi", "finger millet", "ರಾಗಿ", "रागी", "मंडुआ")):
-            terms.add("ragi")
-        return terms
     terms = topic_terms(topic)
     entries = []
     for doc in docs:
@@ -96,8 +122,7 @@ def ranked_experts(docs, *, preferred_language=None, topic="", maximum_fee=None,
             continue
         if not profile_language(doc, preferred_language) or (maximum_fee is not None and price > maximum_fee):
             continue
-        specialties = " ".join(str(x) for x in profile.get("specializations") or []) + " " + " ".join(str(x) for x in profile.get("crops") or [])
-        score = len(terms.intersection(topic_terms(specialties)))
+        score = len(terms.intersection(match_groups(profile))) if terms else 0
         entries.append((0 if selected and same_id(selected, uid) else 1, -score, price, uid, doc))
     return [entry[-1] for entry in sorted(entries, key=lambda x: x[:-1])]
 

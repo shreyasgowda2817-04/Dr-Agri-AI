@@ -1,3 +1,4 @@
+import {FollowUps} from '../components/consultation/Recovery';
 import CallCheck from '../components/consultation/CallCheck';
 import { IncomingCall } from '../components/consultation/CallSurface';
 import CallAlerts from '../components/consultation/CallAlerts';
@@ -41,7 +42,7 @@ const ExpertDashboard = () => {
   const user = useSelector(state => state.auth.user);
 
   // Active Tab: 'live' | 'appointments' | 'availability' | 'history' | 'reviews' | 'earnings'
-  const [activeTab, setActiveTab] = useState('live');
+  const [activeTab, setActiveTab] = useState(()=>new URLSearchParams(window.location.search).get('tab')==='history'?'history':'live');
 
   // Live Consultation State
   const [activeCall, setActiveCall] = useState(false);
@@ -112,6 +113,7 @@ const ExpertDashboard = () => {
     title: 'Agronomy specialist',
     specializations: [],
     crops: [],
+    public_qualifications: '',
     experience_years: null,
     bio: ''
   });
@@ -160,6 +162,7 @@ const ExpertDashboard = () => {
           title: res.data.title || prev.title,
           specializations: res.data.specializations || prev.specializations,
           crops: res.data.crops || prev.crops,
+          public_qualifications: res.data.public_qualifications || '',
           experience_years: res.data.experience_years ?? null,
           bio: res.data.bio || prev.bio
         }));
@@ -1334,6 +1337,12 @@ const ExpertDashboard = () => {
             </div>
 
             <div className="grid sm:grid-cols-2 gap-3">
+              <label className="block sm:col-span-2 text-sm font-semibold">Public qualifications
+                <input maxLength={200} value={availabilityForm.public_qualifications || ''}
+                  onChange={e=>setAvailabilityForm(prev=>({...prev,public_qualifications:e.target.value}))}
+                  placeholder="e.g. MSc in Agronomy" className="w-full border rounded-xl p-3 mt-1"/>
+                <small className="block font-normal mt-1">Shown on your public profile. Leave out certificate numbers and contact details.</small>
+              </label>
               <label className="block text-sm font-semibold">Specializations (comma-separated)
                 <input value={availabilityForm.specializations.join(',')} onChange={e => setAvailabilityForm(p => ({...p,specializations:e.target.value.split(',')}))} className="w-full border rounded-xl p-2 mt-1" />
               </label>
@@ -1368,6 +1377,7 @@ const ExpertDashboard = () => {
       )}
 
       {/* ─── TAB 4: CONSULTATION HISTORY & PRESCRIPTIONS ─── */}
+      {activeTab === 'history' && <FollowUps key={user?.id || user?._id}/>}
       {activeTab === 'history' && (
         <div className="bg-white rounded-3xl p-6 border border-emerald-100 shadow-sm space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
@@ -1490,7 +1500,8 @@ const ExpertDashboard = () => {
                       </div>
                       <span className="text-xs text-gray-400 font-medium">{new Date(rev.created_at).toLocaleDateString()}</span>
                     </div>
-                    <p className="text-sm text-gray-700 italic leading-relaxed mb-4">"{rev.comment}"</p>
+                    {rev.verified_consultation && <p className="mb-2 text-xs font-semibold text-emerald-800">Verified consultation</p>}
+                    {rev.comment && <p className="text-sm text-gray-700 italic leading-relaxed mb-4">"{rev.comment}"</p>}
                   </div>
                   <div className="pt-3 border-t border-emerald-100/60 flex items-center justify-between text-xs">
                     <span className="font-bold text-gray-900">{rev.farmer_name}</span>

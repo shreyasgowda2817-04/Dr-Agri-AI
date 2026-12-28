@@ -315,6 +315,10 @@ NOTIFICATION_TEMPLATES: Dict[str, Dict[str, str]] = {
     },
     "consultation.report.title": {"en": "Consultation report ready", "kn": "ಸಮಾಲೋಚನೆ ವರದಿ ಸಿದ್ಧ", "hi": "परामर्श रिपोर्ट तैयार"},
     "consultation.report.body": {"en": "Your expert has saved a consultation report. Open your consultations to review it.", "kn": "ನಿಮ್ಮ ತಜ್ಞರು ವರದಿ ಉಳಿಸಿದ್ದಾರೆ. ಸಮಾಲೋಚನೆ ತೆರೆಯಿರಿ.", "hi": "आपके विशेषज्ञ ने रिपोर्ट सहेजी है। परामर्श खोलें।"},
+    "consultation.progress.title": {"en":"Crop recovery update", "kn":"ಬೆಳೆ ಚೇತರಿಕೆ ಮಾಹಿತಿ", "hi":"फसल की प्रगति"},
+    "consultation.progress.body": {"en":"A farmer shared an update. Open consultation history.", "kn":"ರೈತರು ಮಾಹಿತಿ ಹಂಚಿಕೊಂಡಿದ್ದಾರೆ. ಸಮಾಲೋಚನೆ ಇತಿಹಾಸ ತೆರೆಯಿರಿ.", "hi":"किसान ने जानकारी साझा की है। परामर्श इतिहास खोलें।"},
+    "consultation.followup.title": {"en":"Crop follow-up due", "kn":"ಬೆಳೆಯ ಸ್ಥಿತಿ ಪರಿಶೀಲಿಸಿ", "hi":"फसल की जाँच का समय"},
+    "consultation.followup.body": {"en":"Open your treatment plan and check your crop’s progress.", "kn":"ಚಿಕಿತ್ಸಾ ಯೋಜನೆ ತೆರೆದು ಬೆಳೆ ಪರಿಶೀಲಿಸಿ.", "hi":"उपचार योजना खोलें और फसल की प्रगति देखें।"},
     "consultation.reminder.title": {
         "en": "Upcoming Consultation Reminder",
         "kn": "ಮುಂಬರುವ ಸಲಹಾ ಜ್ಞಾಪನೆ",
@@ -1004,6 +1008,30 @@ async def _claim_scheduled_job(db, job_key: str, ttl_days: int = 14) -> bool:
         return False
 
 
+async def send_due_followups(db, now):
+    # Catch up after a sleeping worker without replaying old plans.
+    rows = await db["prescriptions"].find({"status":"issued", "reminder_processed":{"$ne":True},
+        "follow_up_at":{"$gte":now-timedelta(days=2), "$lte":now}},
+        {"farmer_id":1,"call_id":1,"follow_up_at":1}).sort("follow_up_at",1).limit(100).to_list(100)
+    sent = 0
+    for row in rows:
+        uid = row.get("farmer_id")
+        cid = row.get("call_id")
+        if not uid or not cid:
+            continue
+        key = f"consult:followup:{cid}:{uid}"
+        try:
+            notice = await send_notification(db, str(uid), category="consultation",
+                title_key="consultation.followup.title", body_key="consultation.followup.body",
+                entity_id=cid, entity_type="consultation", action_url="/consult?tab=plans",
+                dedup_key=key, channels=["in_app","push"])
+            await db["prescriptions"].update_one({"_id":row["_id"]},{"$set":{"reminder_processed":True}})
+            sent += int(bool(notice))
+        except Exception:
+            logger.warning("Consultation reminder deferred.")
+    return sent
+
+
 async def run_scheduled_notifications(db, now_utc: Optional[datetime] = None) -> Dict[str, int]:
     """
     Restart-safe periodic alert generator backed strictly by real MongoDB records
@@ -1247,6 +1275,11 @@ async def run_scheduled_notifications(db, now_utc: Optional[datetime] = None) ->
                     )
                     if res:
                         created_counts["consultations"] += 1
+
+    try:
+        created_counts["consultations"] += await send_due_followups(db,now_dt)
+    except Exception:
+        logger.warning("Consultation follow-up pass unavailable.")
 
     # Phase 13: reuse this existing worker, with bounded opt-in batches and no paid channels.
     try:
