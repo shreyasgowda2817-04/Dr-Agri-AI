@@ -355,6 +355,7 @@ const ExpertDashboard = () => {
       pollCount++;
       try {
         const res = await api.get('/consultations/active-calls');
+        if (!isPolling) return;
         const calls = res.data || [];
         setQueueLength(calls.length);
 
@@ -410,12 +411,23 @@ const ExpertDashboard = () => {
     let reconnectTimeout = null;
     let isMounted = true;
     let retries = 0;
+    let awaitingPong = false;
+    let deadline;
+    let retryPending = false;
+    const resume = () => {
+      if (!isMounted || !retryPending || navigator.onLine === false) return;
+      clearTimeout(reconnectTimeout);
+      retryPending = false;
+      connectExpertWs();
+    };
 
     const connectExpertWs = () => {
       try {
         const wsUrl = resolveWsUrl(`/api/v1/consultations/ws/experts/${expertUserId}`);
 
         ws = new WebSocket(wsUrl);
+        deadline = setTimeout(()=>ws.close(),20000);
+        awaitingPong = false;
 
         ws.onopen = () => {
           if (!isMounted) return;
@@ -427,11 +439,18 @@ const ExpertDashboard = () => {
         ws.onmessage = (event) => {
           if (!isMounted) return;
           try {
-            if (event.data === "pong") return;
+            if (event.data === "pong") { awaitingPong = false; return; }
             const data = JSON.parse(event.data);
             if (data.type === 'authenticated') {
               if (pingInterval) clearInterval(pingInterval);
-              pingInterval = setInterval(() => { if (ws?.readyState === WebSocket.OPEN) ws.send('ping'); }, 15000);
+              clearTimeout(deadline);
+              retries = 0;
+              pingInterval = setInterval(() => {
+                if (ws?.readyState !== WebSocket.OPEN) return;
+                if (awaitingPong) { ws.close(); return; }
+                awaitingPong = true;
+                ws.send('ping');
+              },15000);
             } else if (data.type === 'incoming_call' && !activeCallRef.current) {
               registerIncomingCall(data);
               toast.info(`Incoming consultation from ${data.farmer_name || 'Farmer'}!`, { autoClose: 6000 });
@@ -451,11 +470,11 @@ const ExpertDashboard = () => {
 
         ws.onerror = () => {};
         ws.onclose = (event) => {
+          clearTimeout(deadline);
           if (pingInterval) clearInterval(pingInterval);
           if (isMounted && retries < 4 && ![4401,4403,4409].includes(event.code)) {
-            reconnectTimeout = setTimeout(() => {
-              if (isMounted) connectExpertWs();
-            }, 1000 * 2 ** retries++);
+            retryPending = true;
+            reconnectTimeout = setTimeout(resume, 1000 * 2 ** retries++);
           }
         };
       } catch (err) {
@@ -463,9 +482,12 @@ const ExpertDashboard = () => {
       }
     };
 
+    window.addEventListener('online',resume);
     connectExpertWs();
 
     return () => {
+      window.removeEventListener('online',resume);
+      clearTimeout(deadline);
       isMounted = false;
       if (pingInterval) clearInterval(pingInterval);
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
@@ -532,6 +554,13 @@ const ExpertDashboard = () => {
 
   // Mark Consultation Complete
   const handleConsultationEnd = async (serverStatus) => {
+    if (serverStatus==='detached') {
+      setActiveCall(false); setActiveCallId(null); setActivePeerName('Farmer'); setCallConnectedAt(null);
+      caseGeneration.current++;
+      setTriageData(null); setFarmerCrops([]); setSelectedCropImage(null); setCaseId(null); setFarmerId(null);
+      setPrescriptionForm({diagnosis:'',notes:'',precautions:'',follow_up_at:''});
+      return;
+    }
     if (!activeCallId) return;
     try {
       const status = typeof serverStatus === 'string' ? serverStatus : (await api.post(`/consultations/call/${activeCallId}/complete`)).data?.status;

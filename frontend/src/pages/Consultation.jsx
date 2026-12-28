@@ -341,6 +341,10 @@ const ConsultationWorkspace = ({ user, role }) => {
   };
 
   const handleEndCall = async (serverStatus) => {
+    if (serverStatus==='detached') {
+      setActiveCall(false); setReviewCallId(null); setCallConnectedAt(null); setResumableCall(null);
+      return;
+    }
     if (!allowedNow()) return;
     try {
       const status = typeof serverStatus === 'string' ? serverStatus : (await api.post(`/consultations/call/${reviewCallId}/cancel`)).data?.status;

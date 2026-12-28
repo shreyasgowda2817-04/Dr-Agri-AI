@@ -1,9 +1,21 @@
+import {enableBrowserPushNotifications} from '../../services/pushService';
 import { useEffect, useRef, useState } from 'react';
 import { Bell } from 'lucide-react';
 
 export default function CallAlerts({ callId, showCall }) {
   const [enabled, setEnabled] = useState(false);
   const [error, setError] = useState('');
+  const [push,setPush] = useState(null);
+  const [pending,setPending] = useState(false);
+  async function subscribe() {
+    if (pending) return;
+    setPending(true);
+    try {
+      const result = await enableBrowserPushNotifications();
+      setPush(result);
+    } catch { setPush({message:'Could not enable browser notifications. Please retry.'}); }
+    finally { setPending(false); }
+  }
   const audio = useRef(null);
   const open = useRef(showCall);
   open.current = showCall;
@@ -16,15 +28,12 @@ export default function CallAlerts({ callId, showCall }) {
       await audio.current.resume();
       setEnabled(true);
       setError('');
-      if (window.Notification?.permission === 'default') {
-        await window.Notification.requestPermission().catch(() => {});
-      }
     } catch { setError('Audio unavailable. Keep the dashboard open for incoming calls.'); }
   }
   useEffect(() => {
     if (!enabled || !callId) return;
     let notice;
-    if (document.hidden && window.Notification?.permission === 'granted') {
+    if (document.hidden && !(push?.ok && !push.foregroundOnly) && window.Notification?.permission === 'granted') {
       try {
         notice = new Notification('Incoming Dr Agri AI consultation', {tag:'dr-agri-incoming'});
         notice.onclick = () => { window.focus(); open.current(); notice.close(); };
@@ -55,11 +64,15 @@ export default function CallAlerts({ callId, showCall }) {
       oscillator?.stop();
       notice?.close();
     };
-  }, [callId, enabled]);
+  }, [callId, enabled, push]);
   return <div>
     <button className="flex items-center gap-2 min-h-11 text-emerald-800 dark:text-emerald-200" onClick={toggle} aria-pressed={enabled}>
-      <Bell size={17}/>{enabled ? 'Mute call alerts' : 'Enable call alerts'}
+      <Bell size={17}/>{enabled ? 'Mute ringtone' : 'Enable call alerts'}
     </button>
+    <button className="text-sm underline min-h-11" disabled={pending} onClick={subscribe}>
+      {pending?'Checking notification access…':'Enable browser notifications'}
+    </button>
+    {push && <p role="status" className="text-sm">{push.message}</p>}
     {error && <small role="alert">{error}</small>}
   </div>;
 }

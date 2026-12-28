@@ -428,3 +428,13 @@ it('detects silent signaling loss and reconnects once when the network returns',
     expect(socket).toBe(second);
   } finally { vi.useRealTimers(); }
 });
+
+it('closes a replaced session locally without ending the replacement call',()=>{
+  const end = vi.fn();
+  render(<WebRTCVideoCall roomName="replaced" callType="text" onEndCall={end}/>);
+  act(()=>socket.onclose({code:4409}));
+  expect(screen.getByText(/Call opened elsewhere/)).toBeTruthy();
+  expect(screen.queryByText('Retry connection')).toBeNull();
+  fireEvent.click(screen.getByTitle('Close consultation'));
+  expect(end).toHaveBeenCalledWith('detached');
+});

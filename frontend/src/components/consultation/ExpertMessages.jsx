@@ -1,3 +1,4 @@
+import { useConversationCovered } from './ConsultationOutlet';
 import { Avatar, Bubble, summary } from './ConversationTools';
 import { useMessageCopy } from './messageCopy';
 import { Phone, Video, Search, Plus } from 'lucide-react';
@@ -63,6 +64,7 @@ export default function ExpertMessages({ inbox, role, onCall }) {
 }
 
 function Conversation({ thread, role, close, onCall }) {
+  const covered = useConversationCovered();
   const t=useMessageCopy();
   const [presence,setPresence]=useState({});
   const [contact,setContact]=useState({});
@@ -168,7 +170,7 @@ function Conversation({ thread, role, close, onCall }) {
     let stopped = false, timer;
     async function acknowledge() {
       try {
-        await api.post(url + '/receipt', {version:loaded, opened:focused && atEnd});
+        await api.post(url + '/receipt', {version:loaded, opened:!covered && focused && atEnd});
       } catch (error) {
         if (!stopped && (!error.response || error.response.status >= 500))
           timer = setTimeout(acknowledge, 10000);
@@ -176,7 +178,7 @@ function Conversation({ thread, role, close, onCall }) {
     }
     acknowledge();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [loaded, focused, atEnd, url, panel, query]);
+  }, [loaded, focused, atEnd, url, panel, query, covered]);
   function append(data) {
     posted.current += 1;
     follow.current = true;
@@ -258,7 +260,7 @@ function Conversation({ thread, role, close, onCall }) {
   const stamp=date=>day(date)===day(today)?t('Today'):day(date)===day(yesterday)?t('Yesterday'):new Date(date).toLocaleDateString();
   const small='min-h-10 px-3 py-1 rounded-xl text-sm font-medium bg-emerald-50 text-emerald-900';
   const switchPanel=name=>{setQuery('');setMenu(null);setPanel(panel===name?'':name);};
-  return createPortal(<div role="dialog" aria-label={t('Direct messages')} className="fixed inset-0 z-[100000] bg-slate-950/60 grid place-items-center">
+  return createPortal(<div hidden={covered} style={covered?{display:"none"}:undefined} role="dialog" aria-label={t('Direct messages')} className="fixed inset-0 z-[100000] bg-slate-950/60 grid place-items-center">
     <section className="w-full max-w-2xl flex flex-col bg-[#f2f7f4] text-slate-900 h-[100dvh] sm:h-[87dvh] sm:rounded-3xl overflow-hidden">
       <header className="bg-emerald-800 text-white flex items-center gap-1 px-2 pb-3 pt-[max(12px,env(safe-area-inset-top))]">
         <button onClick={close} aria-label="Back to messages" className="p-2"><ArrowLeft size={20}/></button>

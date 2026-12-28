@@ -1,3 +1,4 @@
+import { useCallWindow } from './ConsultationOutlet';
 import { CallSurface, Identity, SelfView } from './CallSurface';
 import { ChevronDown, Leaf, ArrowUpRight } from 'lucide-react';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
@@ -51,7 +52,10 @@ export const WebRTCVideoCall = ({
 }) => {
   const { i18n } = useTranslation();
   const uiLang = i18n?.language || currentUser?.preferred_language || 'en';
-  const txt = useCallback((key) => callText(key, uiLang), [uiLang]);
+  // Changing the UI language must not tear down an active peer connection.
+  const language = useRef(uiLang);
+  language.current = uiLang;
+  const txt = useCallback(key => callText(key, language.current), []);
 
   // Media state
   const [localStream, setLocalStream] = useState(null);
@@ -83,6 +87,8 @@ export const WebRTCVideoCall = ({
   const [signalingState, setSignalingState] = useState('stable');
   const [peerConnectionState, setPeerConnectionState] = useState('new');
   const [iceConnectionState, setIceConnectionState] = useState('new');
+  const [revoked,setRevoked] = useState(false);
+  const [signalIssue,setSignalIssue] = useState('');
   const [isSignalingOpen, setIsSignalingOpen] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
@@ -255,7 +261,7 @@ export const WebRTCVideoCall = ({
       setStatusMessage(txt('connecting'));
 
       if (!navigator?.mediaDevices?.getUserMedia) {
-        const info = parseMediaError({ name: 'UnsupportedError' }, uiLang);
+        const info = parseMediaError({ name: 'UnsupportedError' }, language.current);
         setPermissionError(info.message);
         setLastConnectionError(info.code);
         setIsChatOpen(true);
@@ -332,12 +338,12 @@ export const WebRTCVideoCall = ({
             if (!attached) return null;
             setIsVideoMuted(true);
             isVideoMutedRef.current = true;
-            const info = parseMediaError(err, uiLang);
+            const info = parseMediaError(err, language.current);
             setLastConnectionError(`video_fallback:${info.code}`);
             return attached;
           } catch (audioErr) {
             if (runId !== undefined && setupRunRef.current !== runId) return null;
-            const parsed = parseMediaError(audioErr, uiLang);
+            const parsed = parseMediaError(audioErr, language.current);
             setPermissionError(parsed.message);
             setLastConnectionError(parsed.code);
             setIsVideoMuted(true);
@@ -345,14 +351,14 @@ export const WebRTCVideoCall = ({
             return null;
           }
         }
-        const parsed = parseMediaError(err, uiLang);
+        const parsed = parseMediaError(err, language.current);
         setPermissionError(parsed.message);
         setLastConnectionError(parsed.code);
         setIsChatOpen(true);
         return null;
       }
     },
-    [startMicActivityMeter, txt, uiLang]
+    [startMicActivityMeter, txt]
   );
 
   // 2. Main WebSocket Signaling & Perfect-Negotiation RTCPeerConnection Lifecycle
@@ -389,6 +395,8 @@ export const WebRTCVideoCall = ({
     authenticatedRef.current = false;
     localConnectedAtRef.current = null;
     setIsSignalingOpen(false);
+    setSignalIssue('');
+    setIsScreenSharing(false);
     setHasRemoteAudio(false);
     setHasRemoteVideo(false);
     setAudioPlaybackBlocked(false);
@@ -630,9 +638,11 @@ export const WebRTCVideoCall = ({
           authenticatedRef.current = true;
           setIsSignalingOpen(true);
           retries = 0;
+          setSignalIssue('');
           if (data.connected_at) serverConnectedAtRef.current = data.connected_at;
           accepted = ['accepted', 'in_progress'].includes(data.status);
           remotePresent = Boolean(data.peer_present || data.peer_count >= 2);
+          if (mediaConnected) setCallState('connected');
           if (!mediaConnected) {
             setCallState(mediaFallback ? 'text' : accepted ? (remotePresent ? 'connecting' : 'ringing') : 'calling');
             setStatusMessage(txt(mediaFallback ? 'text' : accepted ? (remotePresent ? 'connecting' : 'ringing') : 'calling'));
@@ -682,7 +692,10 @@ export const WebRTCVideoCall = ({
         if (data.type === 'peer_joined' || data.type === 'peer_ready') {
           remotePresent = true;
           if (data.type === 'peer_joined' && accepted) {
-            mediaConnected = false;
+            // A signaling reconnect alone does not invalidate working media.
+            if (pc?.connectionState !== 'connected' && !['connected','completed'].includes(pc?.iceConnectionState)) {
+              mediaConnected = false;
+            }
             sendSignal({ type: 'peer_ready' });
           }
           scheduleNegotiation();
@@ -823,6 +836,16 @@ export const WebRTCVideoCall = ({
         );
         if (terminalRef.current) return;
         if ([4403, 4409].includes(event.code)) {
+          terminalRef.current = true;
+          clearTimeout(mediaTimeoutTimer);
+          clearTimeout(iceRestartTimer);
+          releaseAllMedia();
+          pc?.close?.();
+          setRevoked(true);
+          setIsChatOpen(false);
+          setPermissionError(null);
+          setMicDisconnected(false);
+          setSignalIssue(event.code===4409 ? 'Call opened elsewhere. Media stopped.' : 'Access changed. Media stopped.');
           setCallState('failed');
           setLastConnectionError(`ws_closed_${event.code}`);
           setStatusMessage('Session access changed. Check consultation status or sign in again.');
@@ -839,6 +862,7 @@ export const WebRTCVideoCall = ({
           setCallState((prev) => (prev === 'ended' ? 'ended' : 'reconnecting'));
           setStatusMessage(txt('reconnecting'));
         }
+        setSignalIssue('Reconnecting call controls…');
         if (retries < 5) {
           const forceRefresh = event.code === 4401;
           const delay = Math.min(8000, 800 * 2 ** retries);
@@ -851,7 +875,8 @@ export const WebRTCVideoCall = ({
           };
           retryTimer = setTimeout(resumeSocket, delay);
         } else {
-          setCallState('failed');
+          if (!p2pStillLive) setCallState('failed');
+          setSignalIssue('Call controls disconnected. Check your network and retry.');
           setLastConnectionError('ws_max_retries');
           setStatusMessage(txt('failed'));
         }
@@ -902,7 +927,7 @@ export const WebRTCVideoCall = ({
           };
 
           pc.onconnectionstatechange = () => {
-            if (!mounted) return;
+            if (!mounted || terminalRef.current) return;
             setPeerConnectionState(pc.connectionState);
             if (pc.connectionState === 'connected') {
               attemptedIceRestart = false;
@@ -922,7 +947,7 @@ export const WebRTCVideoCall = ({
           };
 
           pc.oniceconnectionstatechange = () => {
-            if (!mounted) return;
+            if (!mounted || terminalRef.current) return;
             setIceConnectionState(pc.iceConnectionState);
             if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
               attemptedIceRestart = false;
@@ -1003,11 +1028,14 @@ export const WebRTCVideoCall = ({
     window.addEventListener('online', resumeOnline);
     setup();
 
+    let polling = false;
     const statusPollTimer = callId
       ? setInterval(async () => {
+          if (polling || terminalRef.current || navigator.onLine === false) return;
+          polling = true;
           try {
-            const { data } = await api.get(`/consultations/call/${callId}/status`);
-            if (!mounted) return;
+            const { data } = await api.get(`/consultations/call/${callId}/status`, {timeout:10000});
+            if (!mounted || terminalRef.current) return;
             if (data.connected_at) serverConnectedAtRef.current = data.connected_at;
             if (['completed', 'cancelled', 'missed', 'declined', 'expired'].includes(data.status)) {
               finishTerminal(data.status);
@@ -1019,7 +1047,7 @@ export const WebRTCVideoCall = ({
             }
           } catch {
             // HTTP poll glitch is not terminal
-          }
+          } finally { polling = false; }
         }, 4000)
       : null;
 
@@ -1162,12 +1190,17 @@ export const WebRTCVideoCall = ({
 
   // Reconnect Microphone after unplug / permission retry
   const reconnectMicrophone = async () => {
+    if (terminalRef.current) return;
+    const run = setupRunRef.current;
+    const stale = () => terminalRef.current || run !== setupRunRef.current;
+    let newAudioTrack;
     try {
       const newAudioStream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         video: false,
       });
-      const newAudioTrack = newAudioStream.getAudioTracks()[0];
+      newAudioTrack = newAudioStream.getAudioTracks()[0];
+      if (stale()) { newAudioTrack?.stop(); return; }
       if (!newAudioTrack) return;
       newAudioTrack.onended = () => setMicDisconnected(true);
 
@@ -1180,6 +1213,7 @@ export const WebRTCVideoCall = ({
         peerConnection.current.addTrack(newAudioTrack, newAudioStream);
       }
 
+      if (stale()) { newAudioTrack.stop(); return; }
       const merged = mergeTrackIntoStream(streamRef.current, newAudioTrack);
       streamRef.current = merged;
       setLocalStream(merged);
@@ -1190,7 +1224,8 @@ export const WebRTCVideoCall = ({
       sendMediaState(false, isVideoMutedRef.current);
       toast.success(txt('micUnmuted'), { autoClose: 1500 });
     } catch (err) {
-      setPermissionError(parseMediaError(err, uiLang).message);
+      newAudioTrack?.stop();
+      if (!stale()) setPermissionError(parseMediaError(err, language.current).message);
     }
   };
 
@@ -1293,45 +1328,40 @@ export const WebRTCVideoCall = ({
         .getSenders?.()
         ?.find((s) => s.track && s.track.kind === 'video');
       if (sender) {
-        sender.replaceTrack(originalVideoTrackRef.current);
+        sender.replaceTrack(originalVideoTrackRef.current).catch(()=>setPermissionError('Camera could not resume. Retry the connection.'));
       }
       if (localVideoRef.current && streamRef.current) {
         localVideoRef.current.srcObject = streamRef.current;
       }
     }
     setIsScreenSharing(false);
+    sendMediaState(isAudioMutedRef.current,isVideoMutedRef.current,false);
     toast.info('Screen sharing stopped');
   };
 
   const toggleScreenShare = async () => {
+    if (terminalRef.current) return;
     if (!isScreenSharing) {
+      const pc = peerConnection.current;
+      const sender = pc?.getSenders?.().find(s=>s.track?.kind==='video');
+      if (!sender || !navigator.mediaDevices?.getDisplayMedia) return;
+      let track;
       try {
-        if (!navigator?.mediaDevices?.getDisplayMedia) {
-          toast.error('Screen sharing is not supported on this device/browser');
-          return;
-        }
-        const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-        const screenTrack = screenStream.getVideoTracks()[0];
-        screenTrackRef.current = screenTrack;
-
-        if (peerConnection.current) {
-          const sender = peerConnection.current
-            .getSenders?.()
-            ?.find((s) => s.track && s.track.kind === 'video');
-          if (sender) {
-            sender.replaceTrack(screenTrack);
-          }
-        }
-
-        if (localVideoRef.current) {
-          localVideoRef.current.srcObject = screenStream;
-        }
-
-        screenTrack.onended = () => stopScreenShare();
+        const stream = await navigator.mediaDevices.getDisplayMedia({video:true});
+        track = stream.getVideoTracks()[0];
+        const stale = () => terminalRef.current || peerConnection.current!==pc;
+        if (stale() || screenTrackRef.current) { track.stop(); return; }
+        screenTrackRef.current = track;
+        await sender.replaceTrack(track);
+        if (stale()) { track.stop(); return; }
+        if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+        track.onended = stopScreenShare;
         setIsScreenSharing(true);
-        toast.success('Sharing screen with peer');
-      } catch (err) {
-        console.warn('Screen share cancelled/failed:', err);
+        sendMediaState(isAudioMutedRef.current,false,false);
+      } catch {
+        if (screenTrackRef.current===track) screenTrackRef.current = null;
+        track?.stop();
+        toast.info('Screen sharing did not start.');
       }
     } else {
       stopScreenShare();
@@ -1369,7 +1399,7 @@ export const WebRTCVideoCall = ({
     setNewMessage('');
   };
 
-  const [compact,setCompact] = useState(false);
+  const [compact,setCompact] = useCallWindow();
   useEffect(() => {
     const sync = () => setIsFullscreen(document.fullscreenElement === containerRef.current);
     document.addEventListener('fullscreenchange',sync);
@@ -1388,6 +1418,7 @@ export const WebRTCVideoCall = ({
 
   // End Call Handler (releases hardware tracks and closes peer connection immediately)
   const handleHangup = () => {
+    if (revoked) { onEndCall?.('detached'); return; }
     terminalRef.current = true;
     releaseAllMedia();
     peerConnection.current?.close?.();
@@ -1397,6 +1428,7 @@ export const WebRTCVideoCall = ({
       // Ignore socket close error
     }
     setCallState('ended');
+    setSignalIssue('');
     if (onEndCall) {
       onEndCall();
     }
@@ -1409,8 +1441,8 @@ export const WebRTCVideoCall = ({
     !remoteMediaState.videoUnavailable;
 
   const live = callState === 'connected';
-  const retry = ['failed','disconnected','reconnecting'].includes(callState);
-  const status = live ? (remoteMediaState.audioMuted ? txt('peerMicMuted') : txt('connected'))
+  const retry = !terminalRef.current && ['failed','disconnected','reconnecting'].includes(callState);
+  const status = terminalRef.current && signalIssue ? signalIssue : live ? (remoteMediaState.audioMuted ? txt('peerMicMuted') : txt('connected'))
     : callState==='ended' ? 'Ending call… If this stays open, tap End again.'
     : callState==='calling' && isExpert ? 'Waiting for farmer…'
     : callState==='ringing' ? 'Waiting for the other participant…' : txt(callState);
@@ -1429,10 +1461,19 @@ export const WebRTCVideoCall = ({
 
       {compact && <div className="ag-mini">
         <button onClick={()=>setCompact(false)} aria-label="Restore consultation">
-          <ArrowUpRight/><span>{remoteDisplayName}<small>{live?formatDuration(callDuration):'Restore call'}</small></span>
+          <ArrowUpRight/><span>{remoteDisplayName}<small>{signalIssue || (live?formatDuration(callDuration):status)}</small></span>
         </button>
-        {callType!=='text' && <button aria-label={isAudioMuted?'Unmute':'Mute'} onClick={toggleAudio}>{isAudioMuted?<MicOff/>:<Mic/>}</button>}
-        <button className="ag-end" aria-label="End minimized call" onClick={handleHangup}><PhoneOff size={20}/></button>
+        {!revoked && callType!=='text' && (isScreenSharing
+          ? <button aria-label="Stop sharing screen" className="ag-sharing" onClick={stopScreenShare}><Monitor size={19}/></button>
+          : <button disabled={changingCamera} aria-label={isVideoMuted?'Enable camera':'Pause camera'} onClick={toggleVideo}>
+              {isVideoMuted?<VideoOff size={19}/>:<Video size={19}/>}
+            </button>)}
+        {!revoked && callType!=='text' && <button aria-label={isAudioMuted?'Unmute':'Mute'} onClick={toggleAudio}>{isAudioMuted?<MicOff/>:<Mic/>}</button>}
+        <button className="ag-end" aria-label={revoked?'Close minimized call':'End minimized call'} onClick={handleHangup}><PhoneOff size={20}/></button>
+      </div>}
+      {signalIssue && (live || remoteShowVideo || isChatOpen) && <div role="status" className="text-center text-sm py-2 bg-amber-100 text-amber-950">
+        {signalIssue}
+        {lastConnectionError==='ws_max_retries' && <button className="underline ml-3" onClick={()=>setConnectionAttempt(n=>n+1)}>Reconnect</button>}
       </div>}
       {/* Compatibility test markers */}
       <span data-testid={isExpert ? 'expert-room-name' : 'jitsi-room-name'} className="hidden">
@@ -1760,7 +1801,7 @@ export const WebRTCVideoCall = ({
       </div>
 
       <div className="ag-controls">
-        {callType!=='text' && <>
+        {!revoked && callType!=='text' && <>
           <button title={isAudioMuted?'Unmute Microphone':'Mute Microphone'} data-off={isAudioMuted} onClick={toggleAudio}>
             {isAudioMuted?<MicOff/>:<Mic/>}<small>{isAudioMuted?'Unmute':'Mute'}</small>
           </button>
@@ -1771,12 +1812,12 @@ export const WebRTCVideoCall = ({
             <RefreshCw/><small>Flip</small>
           </button>
           {navigator.mediaDevices?.getDisplayMedia && <button title={isScreenSharing?'Stop Screen Sharing':'Share Screen'}
-            onClick={toggleScreenShare} disabled={changingCamera}><Monitor/><small>{isScreenSharing?'Stop':'Share'}</small></button>}
+            onClick={toggleScreenShare} disabled={changingCamera || (!isScreenSharing && !streamRef.current?.getVideoTracks?.().length)}><Monitor/><small>{isScreenSharing?'Stop':'Share'}</small></button>}
         </>}
         <button title="In-call chat" aria-expanded={isChatOpen} onClick={()=>{setIsChatOpen(!isChatOpen);setUnreadCount(0);}}>
           <MessageSquare/><small>Chat</small>{!isChatOpen && unreadCount>0 && <b>{unreadCount}</b>}
         </button>
-        <button className="ag-end" title="Finish Consultation" onClick={handleHangup}><PhoneOff/><small>End</small></button>
+        <button className="ag-end" title={revoked?'Close consultation':'Finish Consultation'} onClick={handleHangup}><PhoneOff/><small>{revoked?'Close':'End'}</small></button>
       </div>
     </CallSurface>
   );

@@ -88,3 +88,12 @@
   .ag-type,.ag-ring footer {margin:5px 0}
   .ag-ring footer button {min-height:44px}
 }
+
+.ag-mini button.ag-sharing {background:#ffd382;color:#12322d}
+.ag-mini button:first-child span {min-width:0}
+.ag-mini button:first-child svg {flex:none}
+.ag-mini small {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:420px) {
+  .ag-mini {gap:4px;padding-inline:6px}
+  .ag-mini button:first-child {gap:3px;font-size:14px}
+}
